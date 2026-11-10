@@ -1,0 +1,100 @@
+package com.dosth.backend.auth;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+
+import java.util.Locale;
+
+import com.dosth.backend.security.LoginAttemptLimiter;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/admin/auth")
+public class AdminAuthController {
+
+    private final AdminAuthService adminAuthService;
+    private final LoginAttemptLimiter loginAttemptLimiter;
+
+    public AdminAuthController(AdminAuthService adminAuthService, LoginAttemptLimiter loginAttemptLimiter) {
+        this.adminAuthService = adminAuthService;
+        this.loginAttemptLimiter = loginAttemptLimiter;
+    }
+
+    // Step 1: Username and password authentication.
+    @PostMapping("/login")
+    public ResponseEntity<AdminLoginResponse> login(
+            @Valid @RequestBody AdminLoginRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        String normalizedUsername = request.username() != null
+                ? request.username().trim().toLowerCase(Locale.ROOT)
+                : null;
+        // Behind a reverse proxy getRemoteAddr is the proxy address, and X-Forwarded-For must not be trusted unless the team configures server.forward-headers-strategy.
+        loginAttemptLimiter.consume(normalizedUsername, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(adminAuthService.login(request));
+    }
+
+    // Step 2: Start TOTP enrollment.
+    @PostMapping("/totp/enroll")
+    public ResponseEntity<AdminTotpEnrollmentResponse> startTotpEnrollment(
+            @Valid @RequestBody AdminTotpEnrollmentRequest request
+    ) {
+        return ResponseEntity.ok(
+                adminAuthService.startTotpEnrollment(request)
+        );
+    }
+
+    // Step 3: Verify TOTP, activate enrollment, and retrieve initial recovery codes.
+    @PostMapping("/totp/enroll/verify")
+    public ResponseEntity<AdminTotpEnrollmentVerifyResponse> verifyTotpEnrollment(
+            @Valid @RequestBody AdminTotpEnrollmentVerifyRequest request
+    ) {
+        return ResponseEntity.ok(
+                adminAuthService.verifyTotpEnrollment(request)
+        );
+    }
+
+    // Step 4: Normal login TOTP verification.
+    @PostMapping("/totp/verify")
+    public ResponseEntity<AdminTokenResponse> verifyTotp(
+            @Valid @RequestBody AdminTotpVerifyRequest request
+    ) {
+        return ResponseEntity.ok(
+                adminAuthService.verifyTotp(request)
+        );
+    }
+
+    // Step 5: Normal login recovery code verification.
+    @PostMapping("/recovery/verify")
+    public ResponseEntity<AdminTokenResponse> verifyRecoveryCode(
+            @Valid @RequestBody AdminRecoveryCodeVerifyRequest request
+    ) {
+        return ResponseEntity.ok(
+                adminAuthService.verifyRecoveryCode(request)
+        );
+    }
+
+    // Step 6: Refresh access and refresh tokens.
+    @PostMapping("/refresh")
+    public ResponseEntity<AdminTokenResponse> refreshToken(
+            @Valid @RequestBody AdminRefreshTokenRequest request
+    ) {
+        return ResponseEntity.ok(
+                adminAuthService.refreshToken(request)
+        );
+    }
+
+    // Step 7: Logout and revoke refresh token.
+    @PostMapping("/logout")
+    public ResponseEntity<AdminMessageResponse> logout(
+            @Valid @RequestBody AdminLogoutRequest request
+    ) {
+        return ResponseEntity.ok(
+                adminAuthService.logout(request)
+        );
+    }
+}
