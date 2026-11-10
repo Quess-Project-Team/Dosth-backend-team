@@ -1,0 +1,280 @@
+# Dosth backend - local setup (Windows / PowerShell)
+
+This guide takes you from a fresh `git clone` to a running backend with a working admin login. Every command is meant to be run in PowerShell from the repository root.
+
+## Quick start (fresh clone)
+
+```powershell
+git clone https://github.com/Quess-Project-Team/Dosth-backend-team.git
+cd Dosth-backend-team
+.\scripts\setup-dev-secrets.ps1
+```
+
+Now close PowerShell, open a NEW PowerShell window in the same folder (this loads the secrets), then:
+
+```powershell
+docker compose up -d --build
+curl.exe http://localhost:8080/actuator/health
+```
+
+Expected: `{"status":"UP"}` (the first start takes a few minutes while Maven downloads dependencies; if curl says "Empty reply", wait 30 seconds and retry).
+
+Everything below explains each step and the extra things you may need (sample data, tests, creating an admin, troubleshooting).
+
+## 1. Prerequisites
+
+- Git
+- JDK 21 - check with `java -version` (must say 21)
+- Docker Desktop, running (the whale icon must not say "starting")
+- PowerShell (Windows PowerShell 5.1 or PowerShell 7)
+- These ports free on your machine: 8080 (API), 5432 (PostgreSQL), 6379 (Redis), 5672 (RabbitMQ)
+
+## 2. Get the code
+
+```powershell
+git clone https://github.com/Quess-Project-Team/Dosth-backend-team.git
+cd Dosth-backend-team
+git checkout main
+git pull
+```
+
+To work on a feature, create your own branch from an up-to-date main. Branch names must start with `feat/`, `fix/` or similar; CI watches `feat/**` pushes and all pull requests to `main`:
+
+```powershell
+git checkout -b feat/your-feature-name
+```
+
+## 3. One-time secrets
+
+The backend needs two secrets at startup. They are never committed and there is no `.env` file; each developer generates their own on their own machine.
+
+| Variable | What it is for |
+| --- | --- |
+| `JWT_SECRET` | signs the login tokens |
+| `ADMIN_TOTP_ENCRYPTION_KEY` | encrypts admins' authenticator secrets in the database |
+
+Run the setup script once per machine:
+
+```powershell
+.\scripts\setup-dev-secrets.ps1
+```
+
+The script generates random values, saves them to your Windows user environment, never overwrites existing values and never prints them. If PowerShell blocks the script ("running scripts is disabled"), run this and then run the script again:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+```
+
+Then open a NEW PowerShell window (and restart VS Code / your IDE), because already-open windows do not see new variables. Check (prints lengths only, never the values):
+
+```powershell
+$env:JWT_SECRET.Length; $env:ADMIN_TOTP_ENCRYPTION_KEY.Length
+```
+
+Expected output: `44` and `44`. If you see `0`, you are in an old window.
+
+Important: never change `ADMIN_TOTP_ENCRYPTION_KEY` after admins have enrolled an authenticator, because their stored authenticator secrets could no longer be decrypted. Your secrets are per machine: another developer's database cannot be opened with your key and vice versa.
+
+## 4. Start the services
+
+Start everything (database, Redis, RabbitMQ and the API):
+
+```powershell
+docker compose up -d --build
+```
+
+Or start only the infrastructure and run the API yourself from the IDE:
+
+```powershell
+docker compose up -d db redis rabbitmq
+```
+
+Check that everything is healthy:
+
+```powershell
+docker compose ps
+curl.exe http://localhost:8080/actuator/health
+```
+
+The database schema is created automatically by Flyway when the API (or the tests) first start. Redis must be running because the admin login rate limiter uses it.
+
+Useful while developing:
+
+```powershell
+docker compose logs -f api      # follow the API log (Ctrl+C to stop following)
+docker compose up -d --build api   # rebuild and restart only the API after code changes
+```
+
+## 5. Run the tests
+
+The tests need db, redis and rabbitmq running (section 4):
+
+```powershell
+.\mvnw.cmd -B clean verify
+```
+
+Expected: `BUILD SUCCESS` and 0 failures. Run this before every push; it is the same check CI runs.
+
+## 6. Load the dev sample data (optional, local only)
+
+`database-design/dev-seed-data.sql` contains sample users, helpers and bookings for local development. It is for LOCAL use only, never CI or production. Load it once on a fresh database, after the API or the tests have started at least once (so Flyway has created the tables):
+
+```powershell
+Get-Content database-design\dev-seed-data.sql | docker compose exec -T db psql -U dosth -d dosth
+```
+
+Do not run it twice on the same database. The seed contains no admin credentials; you create those yourself in section 7.
+
+## 7. Create your first admin (local)
+
+An admin account belongs to an existing user row (the sample data contains user `10001`). Admin passwords are never stored in git or in seed files; you choose one in a hidden prompt.
+
+Build the jar, then run the provisioning runner in a real PowerShell window (it needs a real console for the password prompt):
+
+```powershell
+.\mvnw.cmd -B -DskipTests package
+java -jar target\dosth-backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --admin.provision.enabled=true --user-id=10001
+```
+
+Follow the prompts and remember the username and password you chose. The database must be running and your secrets must be loaded.
+
+## 8. Try the admin login
+
+Admin login has two steps: username + password, then a 6-digit code from an authenticator app (Google Authenticator or Microsoft Authenticator). A brand-new admin must first enroll the authenticator once.
+
+### 8.1 First-time authenticator enrollment
+
+Replace `<username>` with your admin username. The challenge from the login step is valid for 10 minutes.
+
+```powershell
+$base = 'http://localhost:8080/api/v1/admin/auth'
+$sec  = Read-Host 'Admin password' -AsSecureString
+$pw   = [System.Net.NetworkCredential]::new('', $sec).Password
+
+$login = Invoke-RestMethod -Method Post -Uri "$base/login" -ContentType 'application/json' -Body (@{username='<username>'; password=$pw} | ConvertTo-Json)
+$login.nextStep                      # a new admin is told to enroll
+
+$enroll = Invoke-RestMethod -Method Post -Uri "$base/totp/enroll" -ContentType 'application/json' -Body (@{challenge=$login.challenge} | ConvertTo-Json)
+$enroll.secret                       # type this key into the authenticator app (Add account -> Enter a setup key)
+
+$code = Read-Host 'Code from the authenticator app'
+$done = Invoke-RestMethod -Method Post -Uri "$base/totp/enroll/verify" -ContentType 'application/json' -Body (@{challenge=$login.challenge; code=$code} | ConvertTo-Json)
+$done.recoveryCodes                  # SAVE THESE NOW: 10 single-use codes, shown only once
+$pw = $null
+```
+
+### 8.2 Normal login (after enrollment)
+
+This is the flow you use every time, and it also checks token refresh and logout. It never prints tokens or your password.
+
+```powershell
+$base = 'http://localhost:8080/api/v1/admin/auth'
+$sec  = Read-Host 'Admin password' -AsSecureString
+$pw   = [System.Net.NetworkCredential]::new('', $sec).Password
+
+# step 1: password
+$login = Invoke-RestMethod -Method Post -Uri "$base/login" -ContentType 'application/json' -Body (@{username='<username>'; password=$pw} | ConvertTo-Json)
+"nextStep: $($login.nextStep)"
+
+# step 2: 6-digit code from the authenticator app
+$code = Read-Host 'Authenticator code'
+$tok  = Invoke-RestMethod -Method Post -Uri "$base/totp/verify" -ContentType 'application/json' -Body (@{challenge=$login.challenge; code=$code} | ConvertTo-Json)
+"tokenType: $($tok.tokenType)  expiresIn: $($tok.expiresIn)"    # expect Bearer / 900
+
+# refresh rotates the refresh token
+$tok2 = Invoke-RestMethod -Method Post -Uri "$base/refresh" -ContentType 'application/json' -Body (@{refreshToken=$tok.refreshToken} | ConvertTo-Json)
+"refresh OK: $([bool]$tok2.accessToken)"
+
+# the OLD refresh token must now be rejected (401)
+try {
+  Invoke-RestMethod -Method Post -Uri "$base/refresh" -ContentType 'application/json' -Body (@{refreshToken=$tok.refreshToken} | ConvertTo-Json) | Out-Null
+  "FAIL: old refresh token still works"
+} catch { "old refresh reuse -> HTTP $($_.Exception.Response.StatusCode.value__)  (expect 401)" }
+
+# logout revokes the refresh token
+Invoke-RestMethod -Method Post -Uri "$base/logout" -ContentType 'application/json' -Body (@{refreshToken=$tok2.refreshToken} | ConvertTo-Json) | Out-Null
+try {
+  Invoke-RestMethod -Method Post -Uri "$base/refresh" -ContentType 'application/json' -Body (@{refreshToken=$tok2.refreshToken} | ConvertTo-Json) | Out-Null
+  "FAIL: refresh works after logout"
+} catch { "refresh after logout -> HTTP $($_.Exception.Response.StatusCode.value__)  (expect 401)" }
+$pw = $null
+```
+
+A code can be used only once and expires every 30 seconds. If one is rejected, wait for the next code.
+
+If you lose the authenticator, use one of your 10 recovery codes (`POST /api/v1/admin/auth/recovery/verify` with `{"challenge": "...", "recoveryCode": "..."}`); each recovery code works once.
+
+### 8.3 Admin API reference
+
+All endpoints are `POST` under `/api/v1/admin/auth`:
+
+| Endpoint | Body | Returns |
+| --- | --- | --- |
+| `/login` | `username`, `password` | `challenge`, `nextStep`, `expiresInSeconds` |
+| `/totp/enroll` | `challenge` | `secret`, `otpAuthUri`, `nextStep` |
+| `/totp/enroll/verify` | `challenge`, `code` | `message`, `recoveryCodes` |
+| `/totp/verify` | `challenge`, `code` | `accessToken`, `refreshToken`, `tokenType`, `expiresIn` |
+| `/recovery/verify` | `challenge`, `recoveryCode` | tokens (as above) |
+| `/refresh` | `refreshToken` | new tokens (old refresh token is revoked) |
+| `/logout` | `refreshToken` | confirmation message |
+
+Everything under `/api/v1/admin/**` other than these auth endpoints requires `Authorization: Bearer <accessToken>` and the ADMIN role.
+
+Limits: at most 5 login attempts per username and 20 per IP address in every 15 minutes (the 6th returns HTTP 429 with a `Retry-After` header). If Redis is down, login returns 503 instead of letting attempts through.
+
+## 9. Automated smoke test (local only)
+
+`scripts/admin-auth-smoke-test.ps1` runs the whole admin flow against your running API in 12 steps (wrong password, enrollment, TOTP, tokens, refresh reuse, logout, recovery codes, TOTP replay, rate limit) and prints `PASS` or `FAIL` for each. It generates the authenticator codes itself, so it works on an admin that has NOT enrolled an authenticator yet (reset one first with section 10.1 if needed):
+
+```powershell
+.\scripts\admin-auth-smoke-test.ps1 -Username <username> -ResetLimiter
+```
+
+`-ResetLimiter` is required for the full run: it clears the login limiter keys in Redis between steps so the 5-attempts limit does not stop the run early. The script only talks to localhost and asks for the admin password in a hidden prompt. Never run it against a shared or production server.
+
+## 10. Local resets (development only, never production)
+
+### 10.1 Reset one admin's authenticator
+
+Use this to enroll again (for example to re-run the smoke test). The password stays the same; the old authenticator entry and recovery codes stop working.
+
+```powershell
+docker compose exec -T db psql -U dosth -d dosth -c "UPDATE admin_credentials SET totp_enabled=false, totp_secret_encrypted=NULL, last_totp_step=NULL WHERE username='<username>'; DELETE FROM admin_recovery_codes WHERE admin_credential_id=(SELECT id FROM admin_credentials WHERE username='<username>');"
+```
+
+### 10.2 Clear the login rate limiter
+
+If you see HTTP 429 and do not want to wait up to 15 minutes:
+
+```powershell
+docker compose exec -T redis redis-cli --scan --pattern "admin-login:*" | ForEach-Object { docker compose exec -T redis redis-cli del $_ }
+```
+
+### 10.3 Stop, restart and wipe
+
+```powershell
+docker compose stop            # stop containers, keep data
+docker compose up -d           # start them again
+docker compose down            # remove containers, keep database data
+docker compose down -v         # remove containers AND all local data (you must redo sections 6 and 7)
+```
+
+## 11. Troubleshooting
+
+- **Secrets empty, or the api container exits right after starting** - you are in a window opened before the setup script ran. Open a NEW PowerShell window, check section 3, then `docker compose up -d --build api`.
+- **`curl: (52) Empty reply from server` right after starting** - the API is still booting. Wait 30 seconds and retry; if it persists, run `docker compose logs --tail 40 api`.
+- **"docker compose" unknown command, or access denied on `.docker\config.json`** - run the command in your own PowerShell (not inside an IDE assistant's shell) with Docker Desktop running.
+- **Login returns 503** - Redis is not running (the limiter fails closed): `docker compose up -d redis`.
+- **Login returns 429** - rate limit reached; wait up to 15 minutes or clear the keys (section 10.2).
+- **Port already in use (8080, 5432, 6379, 5672)** - stop the other program using it, or stop a leftover stack with `docker compose down`.
+- **Tests fail with "connection refused"** - start db, redis and rabbitmq first: `docker compose up -d db redis rabbitmq`.
+- **Authenticator code rejected** - the code was already used or has expired (30 seconds); wait for the next one and make sure your phone's clock is set to automatic.
+- **Admin's authenticator can no longer be verified after you changed `ADMIN_TOTP_ENCRYPTION_KEY` or moved to a new machine** - the stored secret cannot be decrypted with the new key; reset that admin's authenticator (section 10.1) and enroll again.
+- **Git says "LF will be replaced by CRLF"** - harmless Windows line-ending warning.
+
+## 12. Rules for contributing
+
+- Never commit secrets, passwords, tokens, recovery codes or a `.env` file.
+- Do not use `git add .` blindly; check `git status` first so build output (`target/`) and local notes are not committed.
+- CI creates its own throwaway secrets on every run (you do not configure anything in GitHub for the tests), and it runs the same `mvnw clean verify` as section 5.
+- Run the tests (section 5) before pushing and open a pull request to `main` from your `feat/...` branch.
