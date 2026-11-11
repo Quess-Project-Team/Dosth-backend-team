@@ -2,8 +2,10 @@ package com.dosth.backend.helpers;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class HelperDirectoryService {
@@ -22,7 +24,15 @@ public class HelperDirectoryService {
                 .toList());
     }
 
-    private HelperDirectoryItemResponse toResponse(HelperDirectoryProjection row) {
+    @Transactional(readOnly = true)
+    public HelperDirectoryItemResponse getHelper(Long id) {
+        return helperProfileRepository.findDirectoryItem(id)
+                .map(this::toResponse)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Helper not found"));
+    }
+
+    HelperDirectoryItemResponse toResponse(HelperDirectoryProjection row) {
         return new HelperDirectoryItemResponse(
                 row.userId(),
                 row.fullName(),
