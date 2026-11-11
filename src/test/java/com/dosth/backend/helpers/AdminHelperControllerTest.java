@@ -24,6 +24,9 @@ class AdminHelperControllerTest {
     @MockitoBean
     private HelperDirectoryService service;
 
+    @MockitoBean
+    private HelperManagementService managementService;
+
     @Test
     void returnsEmptyDataEnvelope() throws Exception {
         when(service.listHelpers()).thenReturn(new HelperDirectoryResponse(List.of()));
