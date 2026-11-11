@@ -54,4 +54,13 @@ public class User {
     public OffsetDateTime getUpdatedAt() {
         return updatedAt;
     }
+
+    public void changeStatus(UserStatus status) {
+        this.status = status;
+        this.updatedAt = OffsetDateTime.now();
+    }
+
+    public void markUpdated() {
+        this.updatedAt = OffsetDateTime.now();
+    }
 }
