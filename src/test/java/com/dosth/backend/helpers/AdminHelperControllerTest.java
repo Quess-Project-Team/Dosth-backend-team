@@ -1,0 +1,46 @@
+package com.dosth.backend.helpers;
+
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+@WebMvcTest(controllers = AdminHelperController.class)
+@AutoConfigureMockMvc(addFilters = false)
+class AdminHelperControllerTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private HelperDirectoryService service;
+
+    @Test
+    void returnsEmptyDataEnvelope() throws Exception {
+        when(service.listHelpers()).thenReturn(new HelperDirectoryResponse(List.of()));
+
+        mockMvc.perform(get("/api/v1/admin/helpers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void databaseFailureIsNotReportedAsEmptySuccess() throws Exception {
+        when(service.listHelpers()).thenThrow(new DataAccessResourceFailureException("database unavailable"));
+
+        mockMvc.perform(get("/api/v1/admin/helpers"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
+}
