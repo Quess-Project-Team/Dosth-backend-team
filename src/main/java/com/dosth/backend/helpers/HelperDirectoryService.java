@@ -1,6 +1,5 @@
 package com.dosth.backend.helpers;
 
-import com.dosth.backend.users.UserRole;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import org.springframework.stereotype.Service;
@@ -17,7 +16,7 @@ public class HelperDirectoryService {
 
     @Transactional(readOnly = true)
     public HelperDirectoryResponse listHelpers() {
-        return new HelperDirectoryResponse(helperProfileRepository.findDirectoryByRole(UserRole.HELPER)
+        return new HelperDirectoryResponse(helperProfileRepository.findDirectory()
                 .stream()
                 .map(this::toResponse)
                 .toList());
