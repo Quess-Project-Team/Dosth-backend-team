@@ -2,16 +2,29 @@ package com.dosth.backend.common.exception;
 
 import java.time.Instant;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import com.dosth.backend.security.LoginRateLimitExceededException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     private ResponseEntity<ApiError> buildError(
             HttpStatus status,
@@ -30,10 +43,77 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(error);
     }
 
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException ex,
+            HttpServletRequest request) {
+
+        log.warn("Malformed request body for {}", request.getRequestURI());
+
+        return buildError(
+            HttpStatus.BAD_REQUEST,
+            "MALFORMED_REQUEST",
+            "Malformed request body",
+            request
+        );
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiError> handleHttpRequestMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex,
+            HttpServletRequest request) {
+
+        return buildError(
+            HttpStatus.METHOD_NOT_ALLOWED,
+            "METHOD_NOT_ALLOWED",
+            ex.getMessage() != null ? ex.getMessage() : "Request method not supported",
+            request
+        );
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiError> handleNoResourceFound(
+            NoResourceFoundException ex,
+            HttpServletRequest request) {
+
+        return buildError(
+            HttpStatus.NOT_FOUND,
+            "NOT_FOUND",
+            ex.getMessage() != null ? ex.getMessage() : "Resource not found",
+            request
+        );
+    }
+
+    @ExceptionHandler(LoginRateLimitExceededException.class)
+    public ResponseEntity<ApiError> handleLoginRateLimitExceeded(
+            LoginRateLimitExceededException ex,
+            HttpServletRequest request) {
+
+        ResponseEntity<ApiError> response = buildError(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "TOO_MANY_REQUESTS",
+            "Too many login attempts. Try again later.",
+            request
+        );
+
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(response.getBody());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(
             MethodArgumentNotValidException ex,
             HttpServletRequest request) {
+
+        log.warn(
+            "Request validation failed for {}: {}",
+            request.getRequestURI(),
+            ex.getBindingResult().getFieldErrors().stream()
+                    .map(FieldError::getField)
+                    .distinct()
+                    .toList()
+        );
 
         return buildError(
             HttpStatus.BAD_REQUEST,
@@ -43,10 +123,41 @@ public class GlobalExceptionHandler {
         );
     }
 
+    // Preserve the HTTP status thrown by the service layer
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiError> handleResponseStatus(
+            ResponseStatusException ex,
+            HttpServletRequest request) {
+
+        HttpStatus status = HttpStatus.valueOf(
+                ex.getStatusCode().value()
+        );
+
+        String message = ex.getReason() != null
+                ? ex.getReason()
+                : "Request failed";
+
+        return buildError(
+            status,
+            status == HttpStatus.UNAUTHORIZED
+                    ? "AUTHENTICATION_FAILED"
+                    : "REQUEST_FAILED",
+            message,
+            request
+        );
+    }
+
+    // Handle unexpected exceptions
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleGeneral(
             Exception ex,
             HttpServletRequest request) {
+
+        log.error(
+            "Unhandled exception while processing {}",
+            request.getRequestURI(),
+            ex
+        );
 
         return buildError(
             HttpStatus.INTERNAL_SERVER_ERROR,

@@ -32,6 +32,15 @@ jobs:
       - name: Configure Maven wrapper
         run: chmod +x mvnw
 
+      - name: Generate CI-only secrets
+        run: |
+          JWT=$(openssl rand -base64 32)
+          TOTP=$(openssl rand -base64 32)
+          echo "::add-mask::$JWT"
+          echo "::add-mask::$TOTP"
+          echo "JWT_SECRET=$JWT" >> "$GITHUB_ENV"
+          echo "ADMIN_TOTP_ENCRYPTION_KEY=$TOTP" >> "$GITHUB_ENV"
+
       - name: Validate Docker Compose
         run: docker compose config --quiet
 

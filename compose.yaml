@@ -56,6 +56,8 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: dosth
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-local_rabbit_password}
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_TOTP_ENCRYPTION_KEY: ${ADMIN_TOTP_ENCRYPTION_KEY}
     depends_on:
       db:
         condition: service_healthy
@@ -68,3 +70,4 @@ volumes:
   postgres_data:
   redis_data:
   rabbitmq_data:
+

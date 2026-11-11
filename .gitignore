@@ -32,3 +32,6 @@ build/
 .vscode/
 
 .env
+BOOT-INF/
+api-build.log
+*.bak

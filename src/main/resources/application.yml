@@ -1,4 +1,4 @@
-﻿spring:
+spring:
   application:
     name: dosth-backend
 
@@ -39,3 +39,16 @@ management:
   endpoint:
     health:
       show-details: never
+jwt:
+  secret: ${JWT_SECRET}
+  access-token-expiration: 900
+  refresh-token-expiration: 604800
+  issuer: dosth-backend
+  audience: dosth-admin
+
+admin:
+  totp-encryption-key: ${ADMIN_TOTP_ENCRYPTION_KEY}
+  login:
+    window-seconds: 900
+    max-attempts-per-username: 5
+    max-attempts-per-ip: 20
