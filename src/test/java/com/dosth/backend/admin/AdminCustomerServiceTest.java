@@ -1,0 +1,186 @@
+package com.dosth.backend.admin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.dosth.backend.users.CustomerProfile;
+import com.dosth.backend.users.CustomerProfileRepository;
+import com.dosth.backend.users.CustomerSummaryProjection;
+import com.dosth.backend.users.User;
+import com.dosth.backend.users.UserRepository;
+import com.dosth.backend.users.UserRole;
+import com.dosth.backend.users.UserStatus;
+
+@ExtendWith(MockitoExtension.class)
+class AdminCustomerServiceTest {
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private CustomerProfileRepository customerProfileRepository;
+
+    @Mock
+    private AdminCustomerAuditRepository auditRepository;
+
+    @InjectMocks
+    private AdminCustomerService service;
+
+    @Test
+    void listCustomersUsesSearchFiltersAndReturnsPageMetadata() {
+        CustomerSummaryProjection result = org.mockito.Mockito.mock(CustomerSummaryProjection.class);
+        when(result.getId()).thenReturn(42L);
+        when(result.getFullName()).thenReturn("Test Customer");
+        when(result.getPhone()).thenReturn("+910000000042");
+        when(result.getStatus()).thenReturn("ACTIVE");
+        when(result.getRegisteredAt()).thenReturn(OffsetDateTime.parse("2026-01-02T03:04:05Z"));
+        when(userRepository.searchCustomers(
+                "ACTIVE",
+                "test",
+                null,
+                null,
+                "fullName",
+                "ASC",
+                PageRequest.of(1, 10)
+        )).thenReturn(new PageImpl<>(List.of(result), PageRequest.of(1, 10), 11));
+
+        AdminCustomerPageResponse response = service.listCustomers(
+                1, 10, " test ", UserStatus.ACTIVE, null, null, "fullName", "asc"
+        );
+
+        assertThat(response.content()).singleElement().satisfies(customerResponse -> {
+            assertThat(customerResponse.id()).isEqualTo(42L);
+            assertThat(customerResponse.fullName()).isEqualTo("Test Customer");
+            assertThat(customerResponse.status()).isEqualTo(UserStatus.ACTIVE);
+        });
+        assertThat(response.page()).isEqualTo(1);
+        assertThat(response.totalElements()).isEqualTo(11);
+        assertThat(response.totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void getCustomerDoesNotExposeNonCustomerUsers() {
+        User helper = org.mockito.Mockito.mock(User.class);
+        when(userRepository.findById(42L)).thenReturn(Optional.of(helper));
+        when(helper.getRole()).thenReturn(UserRole.HELPER);
+
+        assertThatThrownBy(() -> service.getCustomer(42L))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(exception -> assertThat(
+                        ((ResponseStatusException) exception).getStatusCode()
+                ).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(customerProfileRepository, never()).findById(any());
+    }
+
+    @Test
+    void getCustomerReturnsNotFoundForUnknownIds() {
+        when(userRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getCustomer(999L))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(exception -> assertThat(
+                        ((ResponseStatusException) exception).getStatusCode()
+                ).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void updateCustomerChangesOnlyProfileAndAuditsTheModification() {
+        User customer = customer();
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        CustomerProfile profile = new CustomerProfile(42L, "Old Name");
+        when(customerProfileRepository.findById(42L)).thenReturn(Optional.of(profile));
+
+        AdminCustomerResponse response = service.updateCustomer(
+                1L,
+                42L,
+                new AdminCustomerUpdateRequest("New Name")
+        );
+
+        assertThat(response.fullName()).isEqualTo("New Name");
+        verify(customerProfileRepository).save(profile);
+        verify(auditRepository).recordProfileUpdate(1L, 42L);
+        verify(customer, never()).changeStatus(any());
+    }
+
+    @Test
+    void updateCustomerCreatesAMissingProfile() {
+        User customer = customer();
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        when(customerProfileRepository.findById(42L)).thenReturn(Optional.empty());
+
+        AdminCustomerResponse response = service.updateCustomer(
+                1L,
+                42L,
+                new AdminCustomerUpdateRequest("New Name")
+        );
+
+        assertThat(response.fullName()).isEqualTo("New Name");
+        verify(customerProfileRepository).save(any(CustomerProfile.class));
+        verify(auditRepository).recordProfileUpdate(1L, 42L);
+    }
+
+    @Test
+    void updateCustomerStatusPersistsAndAuditsOnlyARealTransition() {
+        User customer = customer();
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        AtomicReference<UserStatus> status = new AtomicReference<>(UserStatus.ACTIVE);
+        when(customer.getStatus()).thenAnswer(invocation -> status.get());
+        doAnswer(invocation -> {
+            status.set(invocation.getArgument(0));
+            return null;
+        }).when(customer).changeStatus(any(UserStatus.class));
+
+        AdminCustomerResponse response = service.updateCustomerStatus(
+                1L,
+                42L,
+                UserStatus.SUSPENDED
+        );
+
+        assertThat(response.status()).isEqualTo(UserStatus.SUSPENDED);
+        verify(userRepository).save(customer);
+        verify(auditRepository).recordStatusChange(
+                1L, 42L, UserStatus.ACTIVE, UserStatus.SUSPENDED
+        );
+    }
+
+    @Test
+    void listCustomersRejectsUnsupportedSortFields() {
+        assertThatThrownBy(() -> service.listCustomers(
+                0, 20, null, null, null, null, "phone; drop table users", "ASC"
+        ))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(exception -> assertThat(
+                        ((ResponseStatusException) exception).getStatusCode()
+                ).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    private User customer() {
+        User customer = org.mockito.Mockito.mock(User.class);
+        when(customer.getId()).thenReturn(42L);
+        when(customer.getRole()).thenReturn(UserRole.CUSTOMER);
+        when(customer.getPhone()).thenReturn("+910000000042");
+        when(customer.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(customer.getCreatedAt()).thenReturn(OffsetDateTime.parse("2026-01-02T03:04:05Z"));
+        return customer;
+    }
+}

@@ -88,7 +88,7 @@ class AdminAccessControlIntegrationTest {
     @Test
     @DisplayName("1. Request without Authorization header returns 401 Unauthorized")
     void testMissingAuthorizationHeaderReturns401() throws Exception {
-        mockMvc.perform(get("/api/v1/admin/test-protected"))
+        mockMvc.perform(get("/api/v1/admin/customers"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -97,14 +97,13 @@ class AdminAccessControlIntegrationTest {
     void testValidAdminAccessTokenPassesSecurity() throws Exception {
         String token = createValidAdminAccessToken();
 
-        MvcResult result = mockMvc.perform(get("/api/v1/admin/test-protected")
+        MvcResult result = mockMvc.perform(get("/api/v1/admin/customers")
                         .header("Authorization", "Bearer " + token))
                 .andReturn();
 
         int statusCode = result.getResponse().getStatus();
 
-        // Valid admin token passes security filter; unmapped protected path returns 404 NOT_FOUND.
-        assertThat(statusCode).isEqualTo(404);
+        assertThat(statusCode).isEqualTo(200);
     }
 
     @Test
@@ -120,7 +119,25 @@ class AdminAccessControlIntegrationTest {
                 now.plusSeconds(900)
         );
 
-        mockMvc.perform(get("/api/v1/admin/test-protected")
+        mockMvc.perform(get("/api/v1/admin/customers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("Customer Management rejects a Helper role")
+    void testHelperRoleReturns403() throws Exception {
+        Instant now = Instant.now();
+        String token = createToken(
+                defaultIssuer,
+                defaultAudience,
+                "access",
+                List.of("HELPER"),
+                now,
+                now.plusSeconds(900)
+        );
+
+        mockMvc.perform(get("/api/v1/admin/customers")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
     }
