@@ -1,5 +1,6 @@
 package com.dosth.backend.common.exception;
 
+import com.dosth.backend.dto.ApiError;
 import java.time.Instant;
 
 import org.slf4j.Logger;
