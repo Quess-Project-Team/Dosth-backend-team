@@ -1,5 +1,10 @@
 package com.dosth.backend.helpers;
 
+import com.dosth.backend.dto.HelperDirectoryItemResponse;
+import com.dosth.backend.dto.HelperDirectoryProjection;
+import com.dosth.backend.entity.HelperApprovalStatus;
+import com.dosth.backend.repository.HelperProfileRepository;
+import com.dosth.backend.service.HelperDirectoryService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;

@@ -1,5 +1,6 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.service.AdminCredentialProvisioningService;
 import java.io.ByteArrayOutputStream;
 import java.io.Console;
 import java.io.PrintStream;

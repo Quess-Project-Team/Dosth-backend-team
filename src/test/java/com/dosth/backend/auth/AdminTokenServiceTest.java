@@ -1,5 +1,9 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.dto.AdminTokenResponse;
+import com.dosth.backend.entity.RefreshToken;
+import com.dosth.backend.repository.RefreshTokenRepository;
+import com.dosth.backend.service.AdminTokenService;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -23,9 +27,9 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.dosth.backend.users.User;
-import com.dosth.backend.users.UserRole;
-import com.dosth.backend.users.UserStatus;
+import com.dosth.backend.entity.User;
+import com.dosth.backend.entity.UserRole;
+import com.dosth.backend.entity.UserStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

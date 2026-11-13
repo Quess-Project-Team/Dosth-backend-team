@@ -1,5 +1,19 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.Controller.AdminAuthController;
+import com.dosth.backend.dto.AdminLoginRequest;
+import com.dosth.backend.dto.AdminLoginResponse;
+import com.dosth.backend.dto.AdminLogoutRequest;
+import com.dosth.backend.dto.AdminMessageResponse;
+import com.dosth.backend.dto.AdminRecoveryCodeVerifyRequest;
+import com.dosth.backend.dto.AdminRefreshTokenRequest;
+import com.dosth.backend.dto.AdminTokenResponse;
+import com.dosth.backend.dto.AdminTotpEnrollmentRequest;
+import com.dosth.backend.dto.AdminTotpEnrollmentResponse;
+import com.dosth.backend.dto.AdminTotpEnrollmentVerifyRequest;
+import com.dosth.backend.dto.AdminTotpEnrollmentVerifyResponse;
+import com.dosth.backend.dto.AdminTotpVerifyRequest;
+import com.dosth.backend.service.AdminAuthService;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
@@ -26,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.dosth.backend.security.LoginAttemptLimiter;
+import com.dosth.backend.service.LoginAttemptLimiter;
 import com.dosth.backend.security.LoginRateLimitExceededException;
 
 @WebMvcTest(controllers = AdminAuthController.class)

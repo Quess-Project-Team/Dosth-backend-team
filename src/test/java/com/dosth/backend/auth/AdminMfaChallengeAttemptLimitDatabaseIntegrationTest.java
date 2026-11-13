@@ -1,5 +1,9 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.entity.AdminCredential;
+import com.dosth.backend.entity.AdminMfaChallenge;
+import com.dosth.backend.repository.AdminCredentialRepository;
+import com.dosth.backend.service.AdminMfaChallengeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

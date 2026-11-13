@@ -1,6 +1,6 @@
 package com.dosth.backend.security;
 
-import com.dosth.backend.auth.AdminCredentialProvisioningService;
+import com.dosth.backend.service.AdminCredentialProvisioningService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

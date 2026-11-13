@@ -1,5 +1,23 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.dto.AdminLoginRequest;
+import com.dosth.backend.dto.AdminLoginResponse;
+import com.dosth.backend.dto.AdminLogoutRequest;
+import com.dosth.backend.dto.AdminMessageResponse;
+import com.dosth.backend.dto.AdminRecoveryCodeVerifyRequest;
+import com.dosth.backend.dto.AdminRefreshTokenRequest;
+import com.dosth.backend.dto.AdminTokenResponse;
+import com.dosth.backend.dto.AdminTotpEnrollmentVerifyRequest;
+import com.dosth.backend.dto.AdminTotpEnrollmentVerifyResponse;
+import com.dosth.backend.dto.AdminTotpVerifyRequest;
+import com.dosth.backend.entity.AdminCredential;
+import com.dosth.backend.entity.AdminMfaChallenge;
+import com.dosth.backend.entity.AdminRecoveryCode;
+import com.dosth.backend.repository.AdminCredentialRepository;
+import com.dosth.backend.repository.AdminRecoveryCodeRepository;
+import com.dosth.backend.service.AdminAuthService;
+import com.dosth.backend.service.AdminMfaChallengeService;
+import com.dosth.backend.service.AdminTokenService;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -21,11 +39,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.dosth.backend.security.TotpSecretEncryptionService;
-import com.dosth.backend.security.TotpService;
-import com.dosth.backend.users.User;
-import com.dosth.backend.users.UserRole;
-import com.dosth.backend.users.UserStatus;
+import com.dosth.backend.service.TotpSecretEncryptionService;
+import com.dosth.backend.service.TotpService;
+import com.dosth.backend.entity.User;
+import com.dosth.backend.entity.UserRole;
+import com.dosth.backend.entity.UserStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

@@ -1,5 +1,7 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.repository.AdminCredentialRepository;
+import com.dosth.backend.service.AdminCredentialProvisioningService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

@@ -1,5 +1,8 @@
 package com.dosth.backend.helpers;
 
+import com.dosth.backend.dto.HelperDirectoryProjection;
+import com.dosth.backend.entity.HelperApprovalStatus;
+import com.dosth.backend.repository.HelperProfileRepository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
