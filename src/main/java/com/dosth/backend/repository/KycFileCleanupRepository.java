@@ -18,7 +18,7 @@ public class KycFileCleanupRepository {
     }
     public void cancel(String key) { jdbc.update("DELETE FROM kyc_file_cleanup WHERE object_key=?",key); }
     public List<String> due() {
-        return jdbc.query("SELECT object_key FROM kyc_file_cleanup WHERE available_at<=now() ORDER BY available_at LIMIT 100",
+        return jdbc.query("SELECT object_key FROM kyc_file_cleanup WHERE available_at<=now() ORDER BY available_at LIMIT 100 FOR UPDATE SKIP LOCKED",
             (r,n)->r.getString(1));
     }
     public void retry(String key) {
