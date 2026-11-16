@@ -58,6 +58,9 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-local_rabbit_password}
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_TOTP_ENCRYPTION_KEY: ${ADMIN_TOTP_ENCRYPTION_KEY}
+      DOSTH_KYC_UPLOAD_DIR: /app/uploads/kyc
+    volumes:
+      - ./uploads/kyc:/app/uploads/kyc
     depends_on:
       db:
         condition: service_healthy

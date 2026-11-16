@@ -1,0 +1,1762 @@
+{
+  "info": {
+    "name": "DOSTH Helper KYC — PROVISIONAL",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "PROVISIONAL: Pooja K Yadav approval is required before frontend handoff. Local private storage only. Import the blank environment or generate a private, short-lived local fixture environment. Do not share generated tokens. Read docs/HELPER_KYC_API.md. Run folders 1–4 in order; folder 0 is optional existing Admin MFA. All documents must be synthetic."
+  },
+  "item": [
+    {
+      "name": "0 Existing Admin MFA — optional",
+      "item": [
+        {
+          "name": "Admin password login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/admin/auth/login",
+            "description": "Existing authentication endpoint. For an enrolled ACTIVE ADMIN; stores MFA challenge, not an access token. First-time enrollment remains documented in LOCAL_SETUP.md.\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{admin_username}}\",\n  \"password\": \"{{admin_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin TOTP verification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/admin/auth/totp/verify",
+            "description": "Enter a fresh authenticator code. Saves existing camelCase accessToken response.\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challenge\": \"{{admin_mfa_challenge}}\",\n  \"code\": \"{{admin_totp_code}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1 Helper draft and document submission",
+      "item": [
+        {
+          "name": "Retrieve draft and status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save personal information",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc",
+            "description": "Optional/null draft fields are supported. Phone is read-only and is not claimed OTP-verified.\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}},\"full_legal_name\":\"Synthetic Test Helper\",\"date_of_birth\":\"1995-01-01\",\"address_line1\":\"Synthetic Street\",\"address_line2\":null,\"city\":\"Test City\",\"state\":\"Test State\",\"pin_code\":\"560001\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Available and selected work categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/categories",
+            "description": "Choose an active category_id from available. IDs are database-generated.\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save selected categories",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/categories",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}},\"category_ids\":[{{category_id}}]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload GOVERNMENT_ID_FRONT",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/GOVERNMENT_ID_FRONT",
+            "description": "\nExpected HTTP 201. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "expected_version",
+                  "value": "{{kyc_version}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a synthetic JPEG/PNG. The local fixture exporter fills this path."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload GOVERNMENT_ID_BACK",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/GOVERNMENT_ID_BACK",
+            "description": "\nExpected HTTP 201. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "expected_version",
+                  "value": "{{kyc_version}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a synthetic JPEG/PNG. The local fixture exporter fills this path."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload ADDRESS_PROOF",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/ADDRESS_PROOF",
+            "description": "\nExpected HTTP 201. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "expected_version",
+                  "value": "{{kyc_version}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a synthetic JPEG/PNG. The local fixture exporter fills this path."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload SELFIE_WITH_ID",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/SELFIE_WITH_ID",
+            "description": "\nExpected HTTP 201. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "expected_version",
+                  "value": "{{kyc_version}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a synthetic JPEG/PNG. The local fixture exporter fills this path."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read document metadata",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/{{document_id}}",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "View owned document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/{{document_id}}/content",
+            "description": "Binary attachment, no-store, nosniff. No public URL.\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit complete KYC",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/submissions",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2 Admin review and rejection",
+      "item": [
+        {
+          "name": "Pending KYC queue",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/kyc/applications?status=SUBMITTED&page=0&size=20",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open helper KYC",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "View submitted document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/documents/{{document_id}}/content",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review history and immutable snapshots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/history",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/review",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}},\"submission_number\":{{submission_number}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject one document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/decision",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}},\"submission_number\":{{submission_number}},\"decision\":\"REJECTED\",\"remarks\":\"Synthetic image is unclear; replace the identified document\",\"document_decisions\":{{document_decisions}},\"correction_fields\":[]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const docs = JSON.parse(pm.environment.get('kyc_documents') || '[]');",
+                  "if (docs.length !== 4) throw new Error('Retrieve the application with four current documents first');",
+                  "pm.environment.set('document_decisions', JSON.stringify(docs.map((d, i) => ({document_id:d.document_id,status:i === 0 ? 'REJECTED' : 'APPROVED',reason:i === 0 ? 'Synthetic image unclear' : null}))));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3 Helper correction and resubmission",
+      "item": [
+        {
+          "name": "Retrieve rejection reasons",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replace rejected document",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/{{rejected_document_type}}",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "expected_version",
+                  "value": "{{kyc_version}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a synthetic JPEG/PNG. The local fixture exporter fills this path."
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resubmit corrected application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/submissions",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4 Admin approval and compatibility",
+      "item": [
+        {
+          "name": "Open resubmitted helper KYC",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start second review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/review",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}},\"submission_number\":{{submission_number}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve all four revisions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/decision",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}},\"submission_number\":{{submission_number}},\"decision\":\"APPROVED\",\"remarks\":\"Synthetic documents reviewed\",\"document_decisions\":{{document_decisions}},\"correction_fields\":[]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const docs = JSON.parse(pm.environment.get('kyc_documents') || '[]');",
+                  "if (docs.length !== 4) throw new Error('Retrieve the application with four current documents first');",
+                  "pm.environment.set('document_decisions', JSON.stringify(docs.map((d, i) => ({document_id:d.document_id,status:'APPROVED',reason:null}))));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review preserved rejection and approval history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}/kyc/history",
+            "description": "\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Existing Helper Management detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/helpers/{{helper_id}}",
+            "description": "Existing response contract is preserved. approval_status becomes APPROVED; user account suspension is never cleared.\nExpected HTTP 200. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5 Expected security and state errors — after approval",
+      "item": [
+        {
+          "name": "Reject document deletion after approval",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/documents/{{document_id}}?expected_version={{kyc_version}}",
+            "description": "\nExpected HTTP 409. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', function () { pm.response.to.have.status(409); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject duplicate submission",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc/submissions",
+            "description": "\nExpected HTTP 409. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expected_version\":{{kyc_version}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', function () { pm.response.to.have.status(409); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject unauthenticated KYC access",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/helpers/me/kyc",
+            "description": "\nExpected HTTP 401. Contract PROVISIONAL.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', function () { pm.response.to.have.status(401); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject helper access to Admin queue",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/admin/kyc/applications",
+            "description": "\nExpected HTTP 403. Contract PROVISIONAL.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helper_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', function () { pm.response.to.have.status(403); });",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let j; try { j = pm.response.json(); } catch (_) { j = null; }",
+                  "  if (j) {",
+                  "    if (Number.isInteger(j.version)) pm.environment.set('kyc_version', String(j.version));",
+                  "    if (Number.isInteger(j.application_version)) pm.environment.set('kyc_version', String(j.application_version));",
+                  "    if (Number.isInteger(j.submission_number)) pm.environment.set('submission_number', String(j.submission_number));",
+                  "    if (j.helper_id) pm.environment.set('helper_id', String(j.helper_id));",
+                  "    if (j.document_id) pm.environment.set('document_id', String(j.document_id));",
+                  "    if (Array.isArray(j.documents)) {",
+                  "      pm.environment.set('kyc_documents', JSON.stringify(j.documents));",
+                  "      const rejected = j.documents.find(d => d.status === 'REJECTED');",
+                  "      if (rejected) { pm.environment.set('rejected_document_type', rejected.document_type); pm.environment.set('document_id', String(rejected.document_id)); }",
+                  "    }",
+                  "    if (j.challenge) pm.environment.set('admin_mfa_challenge', j.challenge);",
+                  "    if (j.accessToken) pm.environment.set('admin_access_token', j.accessToken);",
+                  "    if (j.refreshToken) pm.environment.set('admin_refresh_token', j.refreshToken);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
