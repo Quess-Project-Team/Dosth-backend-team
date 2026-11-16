@@ -47,6 +47,8 @@ public class SecurityConfig {
 
                 .requestMatchers("/actuator/health").permitAll()
 
+                .requestMatchers("/api/v1/helpers/me/kyc", "/api/v1/helpers/me/kyc/**").hasRole("HELPER")
+
                 // Admin-only access
                 .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 
