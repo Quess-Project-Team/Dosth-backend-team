@@ -35,3 +35,6 @@ build/
 BOOT-INF/
 api-build.log
 *.bak
+
+# Private identity documents must never enter Git.
+/uploads/

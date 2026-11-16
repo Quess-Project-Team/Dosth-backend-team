@@ -1,4 +1,9 @@
 spring:
+  servlet:
+    multipart:
+      max-file-size: ${DOSTH_KYC_MAX_FILE_BYTES:5242880}B
+      max-request-size: ${DOSTH_KYC_MAX_REQUEST_SIZE:6MB}
+      location: ${DOSTH_KYC_UPLOAD_DIR:uploads/kyc}/.multipart
   application:
     name: dosth-backend
 
@@ -52,3 +57,11 @@ admin:
     window-seconds: 900
     max-attempts-per-username: 5
     max-attempts-per-ip: 20
+
+kyc:
+  storage:
+    root: ${DOSTH_KYC_UPLOAD_DIR:uploads/kyc}
+    max-file-bytes: ${DOSTH_KYC_MAX_FILE_BYTES:5242880}
+    max-pixels: ${DOSTH_KYC_MAX_PIXELS:20000000}
+    allowed-media-types: image/jpeg,image/png
+    retired-retention-days: ${DOSTH_KYC_RETIRED_RETENTION_DAYS:30}
