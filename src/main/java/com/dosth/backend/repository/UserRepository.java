@@ -26,7 +26,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
             FROM users u
             LEFT JOIN customer_profiles cp ON cp.user_id = u.id
             WHERE u.role = 'CUSTOMER'
-              AND (CAST(:status AS text) IS NULL OR u.status::text = CAST(:status AS text))
+              AND (
+                    CAST(:status AS text) IS NULL
+                    OR (
+                        CAST(:status AS text) = 'BLOCKED'
+                        AND u.status::text IN ('SUSPENDED', 'DEACTIVATED')
+                    )
+                    OR u.status::text = CAST(:status AS text)
+              )
               AND (
                     CAST(:search AS text) IS NULL
                     OR LOWER(COALESCE(cp.full_name, '')) LIKE LOWER(CONCAT('%', CAST(:search AS text), '%'))
@@ -39,8 +46,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
               CASE WHEN :sortBy = 'fullName' AND :sortDirection = 'DESC' THEN LOWER(cp.full_name) END DESC NULLS LAST,
               CASE WHEN :sortBy = 'phone' AND :sortDirection = 'ASC' THEN u.phone END ASC NULLS LAST,
               CASE WHEN :sortBy = 'phone' AND :sortDirection = 'DESC' THEN u.phone END DESC NULLS LAST,
-              CASE WHEN :sortBy = 'status' AND :sortDirection = 'ASC' THEN u.status::text END ASC NULLS LAST,
-              CASE WHEN :sortBy = 'status' AND :sortDirection = 'DESC' THEN u.status::text END DESC NULLS LAST,
+              CASE WHEN :sortBy = 'status' AND :sortDirection = 'ASC'
+                   THEN CASE WHEN u.status::text = 'ACTIVE' THEN 'ACTIVE' ELSE 'BLOCKED' END END ASC NULLS LAST,
+              CASE WHEN :sortBy = 'status' AND :sortDirection = 'DESC'
+                   THEN CASE WHEN u.status::text = 'ACTIVE' THEN 'ACTIVE' ELSE 'BLOCKED' END END DESC NULLS LAST,
               CASE WHEN :sortBy = 'createdAt' AND :sortDirection = 'ASC' THEN u.created_at END ASC NULLS LAST,
               CASE WHEN :sortBy = 'createdAt' AND :sortDirection = 'DESC' THEN u.created_at END DESC NULLS LAST,
               u.id ASC
@@ -50,7 +59,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
             FROM users u
             LEFT JOIN customer_profiles cp ON cp.user_id = u.id
             WHERE u.role = 'CUSTOMER'
-              AND (CAST(:status AS text) IS NULL OR u.status::text = CAST(:status AS text))
+              AND (
+                    CAST(:status AS text) IS NULL
+                    OR (
+                        CAST(:status AS text) = 'BLOCKED'
+                        AND u.status::text IN ('SUSPENDED', 'DEACTIVATED')
+                    )
+                    OR u.status::text = CAST(:status AS text)
+              )
               AND (
                     CAST(:search AS text) IS NULL
                     OR LOWER(COALESCE(cp.full_name, '')) LIKE LOWER(CONCAT('%', CAST(:search AS text), '%'))
