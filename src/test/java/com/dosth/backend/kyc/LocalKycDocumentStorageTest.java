@@ -40,6 +40,12 @@ class LocalKycDocumentStorageTest {
             assertThatThrownBy(()->storage.write(key,new byte[]{1})).hasMessageNotContaining(temp.toString());
         }
     }
+    @Test void refusesPublicAndRepositoryRoots(){
+        properties.setRoot(temp.resolve("public/kyc").toString());
+        assertThatThrownBy(()->new LocalKycDocumentStorage(properties)).isInstanceOf(IllegalStateException.class);
+        properties.setRoot(Path.of("").toAbsolutePath().toString());
+        assertThatThrownBy(()->new LocalKycDocumentStorage(properties)).isInstanceOf(IllegalStateException.class);
+    }
     @Test void doesNotOverwriteExistingEvidence(){
         String key=storage.newKey(1,KycDocumentType.ADDRESS_PROOF,"png");storage.write(key,new byte[]{1});
         assertThatThrownBy(()->storage.write(key,new byte[]{2})).hasMessageContaining("unavailable");

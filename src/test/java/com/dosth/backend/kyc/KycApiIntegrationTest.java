@@ -108,6 +108,8 @@ class KycApiIntegrationTest {
         mvc.perform(put(BASE+"/categories").header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":0,\"category_ids\":[9223372036854775807]}")).andExpect(status().isBadRequest());
     }
     @Test void rejectsInvalidAndOversizedUploadsWithoutSuccess()throws Exception{
+        mvc.perform(put(BASE+"/documents/ADDRESS_PROOF").header("Authorization",helper)
+            .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnsupportedMediaType());
         mvc.perform(multipart(HttpMethod.PUT,BASE+"/documents/ADDRESS_PROOF").file(new org.springframework.mock.web.MockMultipartFile("file","id.jpg","image/jpeg","fake".getBytes()))
             .param("expected_version","0").header("Authorization",helper)).andExpect(status().isUnsupportedMediaType());
         mvc.perform(multipart(HttpMethod.PUT,BASE+"/documents/ADDRESS_PROOF").file(new org.springframework.mock.web.MockMultipartFile("file",new byte[5*1024*1024+1]))

@@ -16,6 +16,12 @@ public class LocalKycDocumentStorage {
     public LocalKycDocumentStorage(KycStorageProperties properties) {
         try {
             Path configured=Path.of(properties.getRoot()).toAbsolutePath().normalize();
+            Path working=Path.of("").toAbsolutePath().normalize();
+            if(configured.equals(configured.getRoot())||working.startsWith(configured)
+                    ||configured.startsWith(working.resolve("src"))
+                    ||configured.startsWith(working.resolve("target/classes"))
+                    ||configured.startsWith(working.resolve("target/test-classes")))throw new IOException();
+            for(Path part:configured)if(Set.of("static","public","webapp").contains(part.toString().toLowerCase(Locale.ROOT)))throw new IOException();
             createPrivateDirectories(configured);
             root=configured.toRealPath();
             if(!root.equals(configured)) throw new IOException();
