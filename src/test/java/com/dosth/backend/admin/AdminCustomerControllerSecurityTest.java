@@ -1,5 +1,8 @@
 package com.dosth.backend.admin;
 
+import com.dosth.backend.Controller.AdminCustomerController;
+import com.dosth.backend.dto.AdminCustomerPageResponse;
+import com.dosth.backend.service.AdminCustomerService;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -21,7 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.dosth.backend.common.exception.GlobalExceptionHandler;
-import com.dosth.backend.security.SecurityConfig;
+import com.dosth.backend.config.SecurityConfig;
 
 @WebMvcTest(AdminCustomerController.class)
 @AutoConfigureMockMvc

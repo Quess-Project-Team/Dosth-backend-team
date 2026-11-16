@@ -1,5 +1,10 @@
 package com.dosth.backend.admin;
 
+import com.dosth.backend.dto.AdminCustomerPageResponse;
+import com.dosth.backend.dto.AdminCustomerResponse;
+import com.dosth.backend.dto.AdminCustomerUpdateRequest;
+import com.dosth.backend.repository.AdminCustomerAuditRepository;
+import com.dosth.backend.service.AdminCustomerService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,13 +28,13 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.dosth.backend.users.CustomerProfile;
-import com.dosth.backend.users.CustomerProfileRepository;
-import com.dosth.backend.users.CustomerSummaryProjection;
-import com.dosth.backend.users.User;
-import com.dosth.backend.users.UserRepository;
-import com.dosth.backend.users.UserRole;
-import com.dosth.backend.users.UserStatus;
+import com.dosth.backend.entity.CustomerProfile;
+import com.dosth.backend.repository.CustomerProfileRepository;
+import com.dosth.backend.dto.CustomerSummaryProjection;
+import com.dosth.backend.entity.User;
+import com.dosth.backend.repository.UserRepository;
+import com.dosth.backend.entity.UserRole;
+import com.dosth.backend.entity.UserStatus;
 
 @ExtendWith(MockitoExtension.class)
 class AdminCustomerServiceTest {

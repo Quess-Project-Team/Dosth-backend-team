@@ -1,5 +1,8 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.entity.AdminCredential;
+import com.dosth.backend.repository.AdminCredentialRepository;
+import com.dosth.backend.service.AdminCredentialProvisioningService;
 import java.util.Arrays;
 import java.util.Optional;
 
@@ -19,10 +22,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.dosth.backend.users.User;
-import com.dosth.backend.users.UserRepository;
-import com.dosth.backend.users.UserRole;
-import com.dosth.backend.users.UserStatus;
+import com.dosth.backend.entity.User;
+import com.dosth.backend.repository.UserRepository;
+import com.dosth.backend.entity.UserRole;
+import com.dosth.backend.entity.UserStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

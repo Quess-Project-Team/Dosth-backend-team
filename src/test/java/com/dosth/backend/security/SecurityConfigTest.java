@@ -1,5 +1,6 @@
 package com.dosth.backend.security;
 
+import com.dosth.backend.config.SecurityConfig;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
