@@ -2,7 +2,9 @@ package com.dosth.backend.admin;
 
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
+import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
+import com.dosth.backend.dto.CustomerStatusSummary;
 import com.dosth.backend.repository.AdminCustomerAuditRepository;
 import com.dosth.backend.service.AdminCustomerService;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -81,6 +84,40 @@ class AdminCustomerServiceTest {
         assertThat(response.page()).isEqualTo(1);
         assertThat(response.totalElements()).isEqualTo(11);
         assertThat(response.totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void getCustomerSummaryCountsActiveAndBlockedCustomers() {
+        CustomerStatusSummary summary = org.mockito.Mockito.mock(CustomerStatusSummary.class);
+        when(summary.getTotalCustomers()).thenReturn(10L);
+        when(summary.getActiveCustomers()).thenReturn(7L);
+        when(summary.getBlockedCustomers()).thenReturn(3L);
+        when(userRepository.countCustomerSummary()).thenReturn(summary);
+
+        AdminCustomerSummaryResponse response = service.getCustomerSummary();
+
+        assertThat(response.totalCustomers()).isEqualTo(10L);
+        assertThat(response.activeCustomers()).isEqualTo(7L);
+        assertThat(response.blockedCustomers()).isEqualTo(3L);
+    }
+
+    @Test
+    void blockAndUnblockCustomersUseStatusTransitionsAndAudit() {
+        User customer = customer();
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        AtomicReference<UserStatus> status = new AtomicReference<>(UserStatus.ACTIVE);
+        when(customer.getStatus()).thenAnswer(invocation -> status.get());
+        doAnswer(invocation -> {
+            status.set(invocation.getArgument(0));
+            return null;
+        }).when(customer).changeStatus(any(UserStatus.class));
+
+        service.blockCustomer(1L, 42L);
+        service.unblockCustomer(1L, 42L);
+
+        verify(userRepository, times(2)).save(customer);
+        verify(auditRepository).recordStatusChange(1L, 42L, UserStatus.ACTIVE, UserStatus.SUSPENDED);
+        verify(auditRepository).recordStatusChange(1L, 42L, UserStatus.SUSPENDED, UserStatus.ACTIVE);
     }
 
     @Test

@@ -2,7 +2,9 @@ package com.dosth.backend.service;
 
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
+import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
+import com.dosth.backend.dto.CustomerStatusSummary;
 import com.dosth.backend.repository.AdminCustomerAuditRepository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -95,6 +97,16 @@ public class AdminCustomerService {
     }
 
     @Transactional(readOnly = true)
+    public AdminCustomerSummaryResponse getCustomerSummary() {
+        CustomerStatusSummary summary = userRepository.countCustomerSummary();
+        return new AdminCustomerSummaryResponse(
+                toLong(summary.getTotalCustomers()),
+                toLong(summary.getActiveCustomers()),
+                toLong(summary.getBlockedCustomers())
+        );
+    }
+
+    @Transactional(readOnly = true)
     public AdminCustomerResponse getCustomer(Long customerId) {
         User customer = findCustomer(customerId);
         return toResponse(customer);
@@ -141,6 +153,16 @@ public class AdminCustomerService {
         return toResponse(customer);
     }
 
+    @Transactional
+    public AdminCustomerResponse blockCustomer(Long adminId, Long customerId) {
+        return updateCustomerStatus(adminId, customerId, UserStatus.SUSPENDED);
+    }
+
+    @Transactional
+    public AdminCustomerResponse unblockCustomer(Long adminId, Long customerId) {
+        return updateCustomerStatus(adminId, customerId, UserStatus.ACTIVE);
+    }
+
     private User findCustomer(Long customerId) {
         User user = userRepository.findById(customerId)
                 .filter(candidate -> candidate.getRole() == UserRole.CUSTOMER)
@@ -174,6 +196,10 @@ public class AdminCustomerService {
                 user.getStatus(),
                 user.getCreatedAt()
         );
+    }
+
+    private static long toLong(Number value) {
+        return value == null ? 0L : value.longValue();
     }
 
     private String normalizeSortBy(String sortBy) {

@@ -3,6 +3,7 @@ package com.dosth.backend.Controller;
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
 import com.dosth.backend.dto.AdminCustomerStatusRequest;
+import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
 import com.dosth.backend.service.AdminCustomerService;
 import java.time.LocalDate;
@@ -63,6 +64,11 @@ public class AdminCustomerController {
         );
     }
 
+    @GetMapping("/summary")
+    public AdminCustomerSummaryResponse getCustomerSummary() {
+        return adminCustomerService.getCustomerSummary();
+    }
+
     @GetMapping("/{id}")
     public AdminCustomerResponse getCustomer(@PathVariable @Min(1) Long id) {
         return adminCustomerService.getCustomer(id);
@@ -92,6 +98,22 @@ public class AdminCustomerController {
                 id,
                 request.status()
         );
+    }
+
+    @PatchMapping("/{id}/block")
+    public AdminCustomerResponse blockCustomer(
+            @PathVariable @Min(1) Long id,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return adminCustomerService.blockCustomer(adminId(jwt), id);
+    }
+
+    @PatchMapping("/{id}/unblock")
+    public AdminCustomerResponse unblockCustomer(
+            @PathVariable @Min(1) Long id,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return adminCustomerService.unblockCustomer(adminId(jwt), id);
     }
 
     private Long adminId(Jwt jwt) {

@@ -1,5 +1,6 @@
 package com.dosth.backend.repository;
 
+import com.dosth.backend.dto.CustomerStatusSummary;
 import com.dosth.backend.dto.CustomerSummaryProjection;
 import com.dosth.backend.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -69,5 +70,17 @@ public interface UserRepository extends JpaRepository<User, Long> {
             @Param("sortDirection") String sortDirection,
             Pageable pageable
     );
+
+    @Query(
+        value = """
+            SELECT COUNT(*) AS totalCustomers,
+                   COALESCE(SUM(CASE WHEN u.status = 'ACTIVE' THEN 1 ELSE 0 END), 0) AS activeCustomers,
+                   COALESCE(SUM(CASE WHEN u.status IN ('SUSPENDED', 'DEACTIVATED') THEN 1 ELSE 0 END), 0) AS blockedCustomers
+            FROM users u
+            WHERE u.role = 'CUSTOMER'
+            """,
+        nativeQuery = true
+    )
+    CustomerStatusSummary countCustomerSummary();
 
 }
