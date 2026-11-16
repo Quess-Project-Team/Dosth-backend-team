@@ -25,7 +25,8 @@ public class KycReviewService {
         if(page<0||size<1||size>100||status==KycApplicationStatus.DRAFT)throw KycException.invalid(Map.of("page","Use page >= 0, size 1-100 and a review status"));
         String filter=status==null?null:status.name();
         return new KycQueueResponse(applications.queue(filter,page,size).stream()
-            .map(app->responses.response(actors.target(app.helperId(),false),app)).toList(),page,size,applications.queueCount(filter));
+            .map(app->new KycQueueItemResponse(app.helperId(),app.fullLegalName(),app.status(),app.version(),
+                app.submissionNumber(),app.submittedAt(),app.reviewerUserId())).toList(),page,size,applications.queueCount(filter));
     }
     @Transactional public KycApplicationResponse detail(Authentication auth,long helperId){
         actors.admin(auth);var h=actors.target(helperId,false);return responses.response(h,submitted(helperId));

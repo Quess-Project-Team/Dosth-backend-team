@@ -14,7 +14,7 @@ public class KycActorService {
     public KycActorService(JdbcTemplate jdbc){this.jdbc=jdbc;}
     public long admin(Authentication auth){
         long id=subject(auth,"ADMIN");
-        var rows=jdbc.query("SELECT id FROM users WHERE id=? AND role='ADMIN' AND status='ACTIVE'",
+        var rows=jdbc.query("SELECT id FROM users WHERE id=? AND role='ADMIN' AND status='ACTIVE' FOR SHARE",
             (r,n)->r.getLong(1),id);
         if(rows.isEmpty())throw denied();return id;
     }

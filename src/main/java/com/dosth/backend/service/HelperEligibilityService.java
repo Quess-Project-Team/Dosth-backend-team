@@ -18,8 +18,8 @@ public class HelperEligibilityService {
     @Transactional public Eligibility check(long helperId){
         // Shared locks coordinate with KYC decisions and the existing deactivation row locks.
         var rows=jdbc.query("""
-            SELECT u.role::text,u.status::text,h.approval_status::text FROM users u
-            JOIN helper_profiles h ON h.user_id=u.id WHERE u.id=? FOR SHARE OF u,h
+            SELECT u.role::text,u.status::text,h.approval_status::text FROM helper_profiles h
+            JOIN users u ON h.user_id=u.id WHERE u.id=? FOR SHARE OF h,u
             """,(r,n)->List.of(r.getString(1),r.getString(2),r.getString(3)),helperId);
         if(rows.isEmpty())return new Eligibility(false,List.of("HELPER_NOT_FOUND"));
         List<String> reasons=new ArrayList<>();var row=rows.getFirst();
