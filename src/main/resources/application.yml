@@ -50,6 +50,7 @@ jwt:
   refresh-token-expiration: 604800
   issuer: dosth-backend
   audience: dosth-admin
+  app-audience: dosth-app
 
 admin:
   totp-encryption-key: ${ADMIN_TOTP_ENCRYPTION_KEY}
@@ -65,3 +66,8 @@ kyc:
     max-pixels: ${DOSTH_KYC_MAX_PIXELS:20000000}
     allowed-media-types: image/jpeg,image/png
     retired-retention-days: ${DOSTH_KYC_RETIRED_RETENTION_DAYS:30}
+user-auth:
+  login:
+    window-seconds: 900
+    max-attempts-per-username: 5
+    max-attempts-per-ip: 100

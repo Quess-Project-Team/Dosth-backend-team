@@ -3,6 +3,7 @@ package com.dosth.backend.config;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -28,11 +29,25 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                // Customer and Helper phone OTP authentication
+                // Customer and Helper phone OTP authentication (reserved for a possible later phone+OTP login; no controller yet)
                 .requestMatchers(
                     "/api/v1/auth/otp/request",
                     "/api/v1/auth/otp/verify"
                 ).permitAll()
+
+                // Customer and Helper public endpoints
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/api/v1/auth/customer/register",
+                    "/api/v1/auth/customer/login",
+                    "/api/v1/auth/helper/register",
+                    "/api/v1/auth/helper/login",
+                    "/api/v1/auth/refresh",
+                    "/api/v1/auth/logout"
+                ).permitAll()
+
+                // Customer and Helper authenticated endpoints
+                .requestMatchers("/api/v1/auth/me").hasAnyRole("CUSTOMER", "HELPER")
 
                 // Admin authentication: first and second factors, refresh, logout and recovery
                 .requestMatchers(
