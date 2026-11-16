@@ -58,7 +58,7 @@ class AdminCustomerServiceTest {
         when(result.getFullName()).thenReturn("Test Customer");
         when(result.getPhone()).thenReturn("+910000000042");
         when(result.getStatus()).thenReturn("ACTIVE");
-        when(result.getRegisteredAt()).thenReturn(OffsetDateTime.parse("2026-01-02T03:04:05Z"));
+        when(result.getRegisteredAt()).thenReturn(OffsetDateTime.parse("2026-01-02T03:04:05Z").toInstant());
         when(userRepository.searchCustomers(
                 "ACTIVE",
                 "test",
