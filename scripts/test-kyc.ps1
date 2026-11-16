@@ -40,12 +40,16 @@ try {
     $env:JWT_SECRET = New-TestSecret
     $env:ADMIN_TOTP_ENCRYPTION_KEY = New-TestSecret
     $env:DOSTH_KYC_UPLOAD_DIR = Join-Path (Get-Location) ('target/kyc-test-storage/' + $project)
-    $mavenArgs = @('-B')
+    New-Item -ItemType Directory -Force -Path target | Out-Null
+    $log = "target/$project.log"
+    $mavenArgs = @('-B', '-l', $log)
     if ($Offline) { $mavenArgs += '-o' }
     if ($Tests) { $mavenArgs += "-Dtest=$Tests" }
     if ($Package) { $mavenArgs += 'verify' } else { $mavenArgs += 'test' }
     & .\mvnw.cmd @mavenArgs
     $result = $LASTEXITCODE
+    Select-String -Path $log -Pattern 'Tests run:|BUILD SUCCESS|BUILD FAILURE|^\[ERROR\]' | ForEach-Object { $_.Line }
+    Write-Output "Verification log: $log"
 } finally {
     docker @compose down --remove-orphans
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
