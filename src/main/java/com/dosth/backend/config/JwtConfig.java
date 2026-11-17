@@ -34,6 +34,9 @@ public class JwtConfig {
     @Value("${jwt.audience}")
     private String audience;
 
+    @Value("${jwt.app-audience:dosth-app}")
+    private String appAudience;
+
     @Bean
     public SecretKey jwtSecretKey() {
         byte[] keyBytes = Base64.getDecoder().decode(jwtSecret);
@@ -67,7 +70,7 @@ public class JwtConfig {
 
         OAuth2TokenValidator<Jwt> audienceValidator = jwt -> {
             if (jwt.getAudience() != null
-                    && jwt.getAudience().contains(audience)) {
+                    && (jwt.getAudience().contains(audience) || jwt.getAudience().contains(appAudience))) {
                 return OAuth2TokenValidatorResult.success();
             }
 

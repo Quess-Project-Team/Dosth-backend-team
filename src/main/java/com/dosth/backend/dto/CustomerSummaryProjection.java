@@ -1,6 +1,6 @@
 package com.dosth.backend.dto;
 
-import java.time.OffsetDateTime;
+import java.time.Instant;
 
 public interface CustomerSummaryProjection {
 
@@ -12,5 +12,5 @@ public interface CustomerSummaryProjection {
 
     String getStatus();
 
-    OffsetDateTime getRegisteredAt();
+    Instant getRegisteredAt();
 }

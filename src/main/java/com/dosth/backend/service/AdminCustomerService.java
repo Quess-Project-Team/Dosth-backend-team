@@ -186,7 +186,7 @@ public class AdminCustomerService {
                 customer.getFullName(),
                 customer.getPhone(),
                 toCustomerStatus(UserStatus.valueOf(customer.getStatus())),
-                customer.getRegisteredAt()
+                customer.getRegisteredAt().atOffset(ZoneOffset.UTC)
         );
     }
 

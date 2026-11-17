@@ -1,7 +1,10 @@
 package com.dosth.backend.common.exception;
 
 import com.dosth.backend.dto.ApiError;
+import com.dosth.backend.dto.ApiFieldError;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +46,25 @@ public class GlobalExceptionHandler {
             code,
             message,
             request.getRequestURI()
+        );
+
+        return ResponseEntity.status(status).body(error);
+    }
+
+    private ResponseEntity<ApiError> buildError(
+            HttpStatus status,
+            String code,
+            String message,
+            HttpServletRequest request,
+            List<ApiFieldError> fieldErrors) {
+
+        ApiError error = new ApiError(
+            Instant.now(),
+            status.value(),
+            code,
+            message,
+            request.getRequestURI(),
+            fieldErrors
         );
 
         return ResponseEntity.status(status).body(error);
@@ -120,11 +142,37 @@ public class GlobalExceptionHandler {
                     .toList()
         );
 
+        List<ApiFieldError> fieldErrors = null;
+        if (request.getRequestURI() != null && request.getRequestURI().startsWith("/api/v1/auth/")) {
+            LinkedHashMap<String, String> fieldErrorMap = new LinkedHashMap<>();
+            for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
+                fieldErrorMap.putIfAbsent(fe.getField(), fe.getDefaultMessage());
+            }
+            fieldErrors = fieldErrorMap.entrySet().stream()
+                    .map(entry -> new ApiFieldError(entry.getKey(), entry.getValue()))
+                    .toList();
+        }
+
         return buildError(
             HttpStatus.BAD_REQUEST,
             "VALIDATION_ERROR",
             "Request validation failed",
-            request
+            request,
+            fieldErrors
+        );
+    }
+
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ApiError> handleApiException(
+            ApiException ex,
+            HttpServletRequest request) {
+
+        return buildError(
+            ex.getStatus(),
+            ex.getCode(),
+            ex.getMessage(),
+            request,
+            ex.getFieldErrors()
         );
     }
 
