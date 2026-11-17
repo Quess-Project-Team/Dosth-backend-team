@@ -278,3 +278,79 @@ docker compose down -v         # remove containers AND all local data (you must 
 - Do not use `git add .` blindly; check `git status` first so build output (`target/`) and local notes are not committed.
 - CI creates its own throwaway secrets on every run (you do not configure anything in GitHub for the tests), and it runs the same `mvnw clean verify` as section 5.
 - Run the tests (section 5) before pushing and open a pull request to `main` from your `feat/...` branch.
+
+## 13. Customer and Helper accounts (username + password)
+
+You can register and log in as a Customer or Helper locally using PowerShell `Invoke-RestMethod`.
+
+### 13.1 Customer registration and login
+
+```powershell
+# 1. Register a new Customer account
+$registerBody = @{
+    username = "local_customer_1"
+    name     = "Local Customer"
+    phone    = "9876543210"
+    email    = "customer1@example.com"
+    password = "Test@Password123"
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/auth/customer/register" `
+    -ContentType "application/json" `
+    -Body $registerBody
+
+# 2. Log in with the Customer account (tokens stored in variable, never printed)
+$loginBody = @{
+    username = "local_customer_1"
+    password = "Test@Password123"
+} | ConvertTo-Json
+
+$auth = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/auth/customer/login" `
+    -ContentType "application/json" `
+    -Body $loginBody
+
+# 3. Access /me endpoint with Bearer access token
+$headers = @{ Authorization = "Bearer $($auth.accessToken)" }
+Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8080/api/v1/auth/me" `
+    -Headers $headers
+```
+
+### 13.2 Helper registration and login
+
+```powershell
+# 1. Register a new Helper account (approval_status will be PENDING_APPROVAL)
+$helperRegisterBody = @{
+    username = "local_helper_1"
+    name     = "Local Helper"
+    phone    = "9876543211"
+    password = "Test@Password123"
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/auth/helper/register" `
+    -ContentType "application/json" `
+    -Body $helperRegisterBody
+
+# 2. Log in with the Helper account
+$helperLoginBody = @{
+    username = "local_helper_1"
+    password = "Test@Password123"
+} | ConvertTo-Json
+
+$helperAuth = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/auth/helper/login" `
+    -ContentType "application/json" `
+    -Body $helperLoginBody
+```
+
+### 13.3 Troubleshooting Customer & Helper auth
+
+- **409 Conflict (`USERNAME_TAKEN` or `PHONE_ALREADY_REGISTERED`)**: The username or phone number is already registered in the database. Choose a different username or phone, or connect to the database to inspect existing accounts.
+- **429 Too Many Requests (`TOO_MANY_REQUESTS`)**: The login rate limiter has locked the username (5 attempts per 15 minutes) or IP address. Wait for the `Retry-After` seconds or clear the rate limiter keys in Redis:
+  ```powershell
+  docker compose exec -T redis redis-cli --scan --pattern "user-login:*" | ForEach-Object { docker compose exec -T redis redis-cli del $_ }
+  ```
+- **503 Service Unavailable (`REQUEST_FAILED`)**: Redis is not running or unreachable. The rate limiter operates in fail-closed mode: start Redis using `docker compose up -d redis`.
