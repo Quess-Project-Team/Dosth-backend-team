@@ -24,7 +24,7 @@ class KycMigrationUpgradeTest {
         jdbc.update("INSERT INTO helper_profiles(user_id,full_name) VALUES (?,'Synthetic Legacy Helper')",id);
         jdbc.update("INSERT INTO kyc_documents(helper_id,document_type,object_key) VALUES (?,'ID','legacy/private-key')",id);
         jdbc.update("INSERT INTO categories(name) VALUES ('Home Cleaning')");
-        var result=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().migrate();
+        var result=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).target("5").load().migrate();
         assertThat(result.migrationsExecuted).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT object_key FROM kyc_documents WHERE helper_id=?",String.class,id)).isEqualTo("legacy/private-key");
         assertThat(jdbc.queryForObject("SELECT is_current FROM kyc_documents WHERE helper_id=?",Boolean.class,id)).isFalse();
