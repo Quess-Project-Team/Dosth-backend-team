@@ -354,3 +354,66 @@ $helperAuth = Invoke-RestMethod -Method Post `
   docker compose exec -T redis redis-cli --scan --pattern "user-login:*" | ForEach-Object { docker compose exec -T redis redis-cli del $_ }
   ```
 - **503 Service Unavailable (`REQUEST_FAILED`)**: Redis is not running or unreachable. The rate limiter operates in fail-closed mode: start Redis using `docker compose up -d redis`.
+
+## 14. Payments (Mock Gateway & Webhook Testing)
+
+The backend includes an end-to-end payment management system that defaults to a `mock` gateway in local and dev environments. It requires zero external accounts or credentials to test.
+
+### 14.1 Configuration
+
+In `application.yml`, payment defaults to:
+- `payment.gateway.provider: mock`
+- `payment.mock.webhook-secret: dosth_mock_webhook_secret_dev_only`
+
+To use real Razorpay credentials later without code changes, configure:
+```powershell
+$env:PAYMENT_GATEWAY_PROVIDER = "razorpay"
+$env:RAZORPAY_KEY_ID = "rzp_test_..."
+$env:RAZORPAY_KEY_SECRET = "your_key_secret"
+$env:RAZORPAY_WEBHOOK_SECRET = "your_webhook_secret"
+```
+
+### 14.2 End-to-end payment flow in PowerShell
+
+With the backend running locally (`http://localhost:8080`), you can test the complete payment lifecycle:
+
+```powershell
+# 1. Customer initiates payment order for completed booking #1
+$headers = @{
+    "Authorization" = "Bearer $customerToken"
+    "Content-Type"  = "application/json"
+}
+$orderResp = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/payments/order" `
+    -Headers $headers `
+    -Body '{"bookingId": 1}'
+
+$orderId = $orderResp.gatewayOrderId
+$paymentId = $orderResp.paymentId
+$amountPaise = $orderResp.amountPaise
+
+# 2. Simulate payment capture webhook using helper script
+.\scripts\simulate-payment-webhook.ps1 `
+    -OrderId $orderId `
+    -PaymentId "pay_mock_$([Guid]::NewGuid().ToString('N').Substring(0,10))" `
+    -AmountPaise $amountPaise `
+    -Replay
+
+# 3. Customer verifies payment status
+$verifyResp = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/payments/verify?paymentId=$paymentId" `
+    -Headers $headers
+
+# 4. Helper inspects earnings & ledger
+$helperHeaders = @{ "Authorization" = "Bearer $helperToken" }
+$earnings = Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8080/api/v1/helpers/me/earnings" `
+    -Headers $helperHeaders
+
+# 5. Admin views payment & audit breakdown
+$adminHeaders = @{ "Authorization" = "Bearer $adminToken" }
+$adminPayment = Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8080/api/v1/admin/payments?bookingId=1" `
+    -Headers $adminHeaders
+```
+

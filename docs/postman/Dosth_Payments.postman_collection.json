@@ -1,0 +1,359 @@
+{
+  "info": {
+    "name": "Dosth Payments API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Postman collection for Dosth Payment Management API with Mock Gateway and Razorpay configurations."
+  },
+  "variable": [
+    {
+      "key": "webhookSecret",
+      "value": "dosth_mock_webhook_secret_dev_only",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Mock gateway",
+      "item": [
+        {
+          "name": "1. Create Payment Order (Customer)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = pm.response.json();",
+                  "if (json.gatewayOrderId) { pm.environment.set('orderId', json.gatewayOrderId); }",
+                  "if (json.paymentId) { pm.environment.set('paymentId', json.paymentId); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bookingId\": \"{{bookingId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payments/order",
+            "description": "Initiates payment order generation for a completed booking."
+          }
+        },
+        {
+          "name": "2. Get Booking Bill (Customer or Helper)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/bill",
+            "description": "Retrieves the itemized bill calculation for a booking."
+          }
+        },
+        {
+          "name": "3. Simulate Webhook - Payment Captured",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var secret = pm.collectionVariables.get('webhookSecret') || 'dosth_mock_webhook_secret_dev_only';",
+                  "var rawBody = pm.request.body.raw;",
+                  "var signature = CryptoJS.HmacSHA256(rawBody, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({key: 'X-Razorpay-Signature', value: signature});",
+                  "pm.request.headers.upsert({key: 'X-Razorpay-Event-Id', value: 'evt_pm_' + Date.now()});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": ""
+              },
+              {
+                "key": "X-Razorpay-Event-Id",
+                "value": ""
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"payment.captured\",\n  \"payload\": {\n    \"payment\": {\n      \"entity\": {\n        \"id\": \"pay_mock_{{$timestamp}}\",\n        \"order_id\": \"{{orderId}}\",\n        \"amount\": 25000,\n        \"currency\": \"INR\",\n        \"status\": \"captured\",\n        \"method\": \"upi\",\n        \"fee\": 500,\n        \"tax\": 90\n      }\n    }\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payments/webhook",
+            "description": "Simulates payment captured webhook with HMAC signature verification."
+          }
+        },
+        {
+          "name": "4. Verify Payment Status (Customer Poll)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/payments/verify?paymentId={{paymentId}}",
+            "description": "Customer polling verification endpoint."
+          }
+        },
+        {
+          "name": "5. Duplicate Webhook (Idempotency Test)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var secret = pm.collectionVariables.get('webhookSecret') || 'dosth_mock_webhook_secret_dev_only';",
+                  "var rawBody = pm.request.body.raw;",
+                  "var signature = CryptoJS.HmacSHA256(rawBody, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({key: 'X-Razorpay-Signature', value: signature});",
+                  "pm.request.headers.upsert({key: 'X-Razorpay-Event-Id', value: 'evt_duplicate_fixed_id_101'});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 (ignored/deduped)', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": ""
+              },
+              {
+                "key": "X-Razorpay-Event-Id",
+                "value": "evt_duplicate_fixed_id_101"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"payment.captured\",\n  \"payload\": {\n    \"payment\": {\n      \"entity\": {\n        \"id\": \"pay_mock_dup_101\",\n        \"order_id\": \"{{orderId}}\",\n        \"amount\": 25000,\n        \"currency\": \"INR\",\n        \"status\": \"captured\",\n        \"method\": \"upi\",\n        \"fee\": 500,\n        \"tax\": 90\n      }\n    }\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payments/webhook",
+            "description": "Tests that duplicate webhook events are ignored gracefully with 200 OK."
+          }
+        },
+        {
+          "name": "6. Bad Signature Webhook (Rejected)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 Bad Request', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Razorpay-Signature",
+                "value": "invalid_signature_hex_code"
+              },
+              {
+                "key": "X-Razorpay-Event-Id",
+                "value": "evt_bad_sig"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"payment.captured\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payments/webhook",
+            "description": "Tests rejection of invalid webhook signature."
+          }
+        },
+        {
+          "name": "7. Helper Earnings Summary",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helperToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/helpers/me/earnings",
+            "description": "Get helper earnings breakdown and net balance."
+          }
+        },
+        {
+          "name": "8. Helper Earnings History (Paged)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{helperToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/helpers/me/earnings?page=0&size=10",
+            "description": "Get helper ledger transaction history with pagination."
+          }
+        },
+        {
+          "name": "9. Admin List Payments",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/payments?page=0&size=20",
+            "description": "List payments across all bookings with pagination and filters."
+          }
+        },
+        {
+          "name": "10. Admin Payment Details & Ledger Breakdown",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/payments?bookingId={{bookingId}}",
+            "description": "View payments filtered by booking ID with full ledger breakdown."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Real Razorpay (after keys)",
+      "item": [
+        {
+          "name": "1. Create Order (Razorpay)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bookingId\": \"{{bookingId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payments/order",
+            "description": "Creates an order on Razorpay live/test API when PAYMENT_GATEWAY_PROVIDER=razorpay."
+          }
+        },
+        {
+          "name": "2. Verify Payment (Razorpay Server-to-Server Fallback)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/payments/verify?paymentId={{paymentId}}",
+            "description": "Customer calls verify. Backend calls Razorpay API if webhook is not yet received."
+          }
+        }
+      ]
+    }
+  ]
+}
