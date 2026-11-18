@@ -1,0 +1,100 @@
+package com.dosth.backend.dto;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.repository.HelperCategoryRepository.Category;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+
+public final class HelperMobileDtos {
+    private HelperMobileDtos() {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Profile(long helperId, String fullName, String phone, String photoObjectKey,
+            String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
+            BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
+            OffsetDateTime updatedAt) {}
+
+    public record ProfileUpdate(@NotBlank @Size(max = 150) String fullName) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static ProfileUpdate parse(JsonNode body) {
+            fields(body, Set.of("full_name"));
+            JsonNode name = body.get("full_name");
+            if (name == null || !name.isTextual()) throw invalid("full_name", "A display name is required");
+            String value = name.textValue().trim();
+            if (value.chars().anyMatch(Character::isISOControl)) throw invalid("full_name", "Control characters are not allowed");
+            return new ProfileUpdate(value);
+        }
+    }
+
+    public record AvailabilityRequest(@NotNull Boolean online) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static AvailabilityRequest parse(JsonNode body) {
+            fields(body, Set.of("online"));
+            JsonNode online = body.get("online");
+            if (online == null || !online.isBoolean()) throw invalid("online", "A boolean is required");
+            return new AvailabilityRequest(online.booleanValue());
+        }
+    }
+
+    public record LocationRequest(
+            @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
+            @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
+            @NotNull @DecimalMin("0") @DecimalMax("10000") Double accuracyMeters,
+            @NotNull Instant capturedAt) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static LocationRequest parse(JsonNode body) {
+            fields(body, Set.of("latitude", "longitude", "accuracy_meters", "captured_at"));
+            Instant captured;
+            try {
+                JsonNode value = body.get("captured_at");
+                if (value == null || !value.isTextual()) throw new IllegalArgumentException();
+                captured = Instant.parse(value.textValue());
+            } catch (RuntimeException e) {
+                throw invalid("captured_at", "An ISO-8601 timestamp with an offset is required");
+            }
+            return new LocationRequest(number(body, "latitude"), number(body, "longitude"),
+                    number(body, "accuracy_meters"), captured);
+        }
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Location(double latitude, double longitude, double accuracyMeters,
+            Instant capturedAt, Instant receivedAt, Instant freshUntil) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Availability(String status, boolean eligible, List<String> reasons,
+            Instant expiresAt, boolean locationFresh, Location location) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ActiveBooking(long bookingId, String status, String bookingType, String category,
+            OffsetDateTime scheduledAt, OffsetDateTime startedAt) {}
+
+    private static Double number(JsonNode body, String field) {
+        JsonNode node = body.get(field);
+        if (node == null || !node.isNumber() || !Double.isFinite(node.doubleValue())) {
+            throw invalid(field, "A finite number is required");
+        }
+        return node.doubleValue();
+    }
+
+    private static void fields(JsonNode body, Set<String> allowed) {
+        if (body == null || !body.isObject()) throw invalid("body", "A JSON object is required");
+        body.fieldNames().forEachRemaining(field -> {
+            if (!allowed.contains(field)) throw invalid("body", "Unknown or protected property");
+        });
+    }
+
+    private static ApiException invalid(String field, String message) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed",
+                List.of(new ApiFieldError(field, message)));
+    }
+}
