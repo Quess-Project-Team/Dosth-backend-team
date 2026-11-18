@@ -1,6 +1,7 @@
 package com.dosth.backend.config;
 
 import com.dosth.backend.dto.ApiError;
+import com.dosth.backend.service.HelperEarningsAccess;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
@@ -15,6 +16,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.authorization.AuthorizationDecision;
 
 @Configuration
 @EnableConfigurationProperties({HelperMobileProperties.class, HelperWorkflowProperties.class})
@@ -29,14 +31,17 @@ public class HelperMobileConfiguration {
     @Order(1)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain helperMobileSecurity(HttpSecurity http,
-            JwtAuthenticationConverter converter, ObjectMapper json) throws Exception {
+            JwtAuthenticationConverter converter, ObjectMapper json, HelperEarningsAccess earningsAccess) throws Exception {
         http.securityMatcher("/api/v1/helpers/me/profile", "/api/v1/helpers/me/dashboard",
                         "/api/v1/helpers/me/earnings", "/api/v1/helpers/availability", "/api/v1/helpers/location")
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.anyRequest().hasRole("HELPER"))
+                .authorizeHttpRequests(a -> a
+                        .requestMatchers("/api/v1/helpers/me/earnings").access((authentication, context) ->
+                                new AuthorizationDecision(earningsAccess.allowed(authentication.get())))
+                        .anyRequest().hasRole("HELPER"))
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((request, response, error) -> {
                             response.setStatus(401);

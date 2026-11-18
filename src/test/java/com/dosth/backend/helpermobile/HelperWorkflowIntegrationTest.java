@@ -25,6 +25,7 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.*;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -36,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real isolated PostgreSQL/PostGIS and Redis; bookings are seeded, not Customer booking API calls. */
 @SpringBootTest
 @AutoConfigureMockMvc
+@DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class HelperWorkflowIntegrationTest {
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){HelperWorkflowTestMigrations.configure(r);}
@@ -114,7 +116,25 @@ class HelperWorkflowIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT actual_minutes FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
             mvc.perform(get("/api/v1/bookings/"+b+"/bill").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk());
             mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.totalEarned").value(0));
+            verifyMockPaymentAndLedger(b,h);
         }
+    }
+    private void verifyMockPaymentAndLedger(long b,long h)throws Exception{
+        var json=context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+        var result=mvc.perform(post("/api/v1/payments/order").header("Authorization","Bearer "+token(customer,"CUSTOMER")).contentType("application/json").content("{\"bookingId\":"+b+"}"))
+            .andExpect(status().isCreated()).andReturn();
+        var order=json.readTree(result.getResponse().getContentAsString());
+        String eventId="evt_helper_"+UUID.randomUUID();
+        byte[] payload=json.writeValueAsBytes(Map.of("event","payment.captured","payload",Map.of("payment",Map.of("entity",Map.of("id","pay_helper_"+UUID.randomUUID(),"order_id",order.get("orderId").asText(),"amount",order.get("amountPaise").asLong(),"currency","INR","status","captured","method","upi","fee",0,"tax",0)))));
+        String secret=context.getEnvironment().getRequiredProperty("payment.mock.webhook-secret");
+        var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8),"HmacSHA256"));
+        String signature=HexFormat.of().formatHex(mac.doFinal(payload));
+        for(int n=0;n<2;n++)mvc.perform(post("/api/v1/payments/webhook").contentType("application/json").header("X-Razorpay-Signature",signature).header("X-Razorpay-Event-Id",eventId).content(payload)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?",String.class,b)).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE booking_id=? AND entry_type='HELPER_EARNING'",Integer.class,b)).isEqualTo(1);
+        var earnings=jdbc.queryForObject("SELECT amount FROM ledger_entries WHERE booking_id=? AND entry_type='HELPER_EARNING'",java.math.BigDecimal.class,b);
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalEarned").value(earnings.doubleValue())).andExpect(jsonPath("$.totalJobs").value(1));
     }
     @Test void matchingRequiresCategoryKycOnlineFreshLocationAndActualRadius(){
         long close=helper(20,85),far=helper(20,86),offline=helper(20,85.001),stale=helper(20,85.002);
@@ -128,6 +148,15 @@ class HelperWorkflowIntegrationTest {
         assertThat(handlers).hasSize(1);
         String expected=org.springframework.util.ClassUtils.isPresent("com.dosth.backend.Controller.HelperEarningsController",getClass().getClassLoader())?"HelperEarningsController":"HelperCalculatedEarningsController";
         assertThat(handlers.getFirst().getValue().getBeanType().getSimpleName()).isEqualTo(expected);
+    }
+    @Test void standaloneAndCanonicalEarningsRejectStaleSuspendedHelperTokens()throws Exception{
+        long h=helper(20,85);String access=token(h,"HELPER");
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+access)).andExpect(status().isOk());
+        jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?",h);
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+access)).andExpect(status().isForbidden());
+        jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?",h);
+        jdbc.update("UPDATE helper_profiles SET approval_status='SUSPENDED' WHERE user_id=?",h);
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+access)).andExpect(status().isForbidden());
     }
     @Test void offersRejectAndTimeoutRetryAreDurableAndIdempotent(){
         long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
@@ -213,6 +242,13 @@ class HelperWorkflowIntegrationTest {
         long b=booking(null);assertThat(jobs.cancel(auth(customer,"CUSTOMER"),b,"Changed plans").status()).isEqualTo("CANCELLED");
         long h=helper(20,85),assigned=booking(null);dispatch.dispatch(assigned);dispatch.accept(auth(h,"HELPER"),assigned);
         assertThatThrownBy(()->jobs.cancel(auth(customer,"CUSTOMER"),assigned,"Changed plans")).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("CANCELLATION_POLICY_REQUIRED"));
+    }
+    @Test void automaticRecoveryRetainsFutureWakeupsAndDoesNotDuplicatePendingWork(){
+        long b=booking(Instant.now().plusSeconds(172800));
+        var recovery=new HelperWorkflowRecovery(jdbc,dispatch);recovery.recover();recovery.recover();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='dispatch.work' AND helper_consumed_at IS NULL",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT available_at>now() FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='dispatch.work'",Boolean.class,b)).isTrue();
+        dispatch.dispatch(b);assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,b)).isZero();
     }
     private long assignedAndArrived(long h){long b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);jobs.enRoute(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);return b;}
     private long user(String role){return jdbc.queryForObject("INSERT INTO users(phone,role) VALUES (?,?::user_role) RETURNING id",Long.class,"wf-"+UUID.randomUUID().toString().substring(0,16),role);}

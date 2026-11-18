@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)][string]$TestDatabaseUrl,
     [ValidateRange(1, 15)][int]$RedisDatabase = 15,
     [string]$Tests,
-    [switch]$Verify
+    [switch]$Verify,
+    [switch]$Clean
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +20,7 @@ if (-not (Test-Path -LiteralPath './mvnw.cmd')) { throw 'Run from the DOSTH back
 # The caller must reserve an empty Redis database 15 and provision the dedicated test database first.
 $names = @('DOSTH_HELPER_MOBILE_TEST_URL', 'SPRING_DATASOURCE_URL', 'SPRING_DATA_REDIS_HOST',
     'SPRING_DATA_REDIS_PORT', 'SPRING_DATA_REDIS_DATABASE', 'JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY',
-    'DOSTH_KYC_UPLOAD_DIR')
+    'DOSTH_KYC_UPLOAD_DIR', 'SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE', 'SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 function New-TestSecret {
@@ -34,6 +35,9 @@ try {
     $env:SPRING_DATA_REDIS_HOST = '127.0.0.1'
     $env:SPRING_DATA_REDIS_PORT = '6379'
     $env:SPRING_DATA_REDIS_DATABASE = [string]$RedisDatabase
+    # Several cached Spring contexts share the existing PostgreSQL server; bound only test client pools.
+    $env:SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE = '3'
+    $env:SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE = '1'
     $env:JWT_SECRET = New-TestSecret
     $env:ADMIN_TOTP_ENCRYPTION_KEY = New-TestSecret
     $runId = [Guid]::NewGuid().ToString('N')
@@ -41,11 +45,17 @@ try {
     $logDirectory = Join-Path (Get-Location) 'target/helper-mobile-verification'
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
     $logPath = Join-Path $logDirectory "tests-$runId.log"
-    $arguments = @('-o', '-B', '-l', $logPath)
+    # Maven clean must not delete its own open log on Windows.
+    $executionLog = Join-Path ([IO.Path]::GetTempPath()) "dosth-helper-tests-$runId.log"
+    $arguments = @('-o', '-B', '-l', $executionLog)
     if ($Tests) { $arguments += "-Dtest=$Tests" }
+    if ($Clean) { $arguments += 'clean' }
     $arguments += $(if ($Verify) { 'verify' } else { 'test' })
     & ./mvnw.cmd @arguments
     $result = $LASTEXITCODE
+    New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $executionLog -Destination $logPath
+    Remove-Item -LiteralPath $executionLog
     Select-String -LiteralPath $logPath -Pattern 'Tests run:|BUILD SUCCESS|BUILD FAILURE|ERROR.*(Tests|Failures|Errors|Failed to execute)' |
         ForEach-Object { Write-Output $_.Line }
     Write-Output "Test execution log: $logPath"
