@@ -72,7 +72,8 @@ public final class HelperMobileDtos {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Availability(String status, boolean eligible, List<String> reasons,
-            Instant expiresAt, boolean locationFresh, Location location) {}
+            Instant expiresAt, boolean locationFresh, Location location, Instant serverTime,
+            long presenceLeaseSeconds, long locationMaxAgeSeconds) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ActiveBooking(long bookingId, String status, String bookingType, String category,

@@ -107,23 +107,32 @@ public class HelperMobileService {
     }
 
     private void requireEligible(long id) {
-        var result = eligibility.check(id);
-        if (!result.eligible()) throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_NOT_ELIGIBLE",
-                "Approved KYC and usable approved documents are required to become available",
-                List.of(new ApiFieldError("eligibility", String.join(", ", result.reasons()))));
+        var reasons=operationalReasons(id);
+        if (!reasons.isEmpty()) throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_NOT_ELIGIBLE",
+                "Approved KYC, usable approved documents and an active selected category are required",
+                List.of(new ApiFieldError("eligibility", String.join(", ", reasons))));
+    }
+
+    private List<String> operationalReasons(long id){
+        var reasons=new java.util.ArrayList<>(eligibility.check(id).reasons());
+        if(!repository.hasActiveCategory(id))reasons.add("NO_ACTIVE_CATEGORY");
+        return List.copyOf(reasons);
+    }
+    private Availability state(String status,boolean eligible,List<String> reasons,Instant expiry,boolean fresh,Location location,Instant now){
+        return new Availability(status,eligible,reasons,expiry,fresh,location,now,properties.presenceTtl().toSeconds(),properties.locationMaxAge().toSeconds());
     }
 
     private Availability availability(long id, Instant now, boolean tolerateRedisFailure) {
-        var result = eligibility.check(id);
-        if (!result.eligible()) return new Availability("OFFLINE", false, result.reasons(), null, false, null);
+        var reasons=operationalReasons(id);
+        if (!reasons.isEmpty()) return state("OFFLINE", false, reasons, null, false, null,now);
         try {
             var state = presence.read(id, now);
             boolean fresh = state.online() && state.location() != null && state.location().freshUntil().isAfter(now);
-            return new Availability(state.online() ? "ONLINE" : "OFFLINE", true, List.of(), state.expiresAt(),
-                    fresh, fresh ? state.location() : null);
+            return state(state.online() ? "ONLINE" : "OFFLINE", true, List.of(), state.expiresAt(),
+                    fresh, fresh ? state.location() : null,now);
         } catch (ApiException e) {
             if (!tolerateRedisFailure) throw e;
-            return new Availability("UNAVAILABLE", true, List.of("PRESENCE_UNAVAILABLE"), null, false, null);
+            return state("UNAVAILABLE", true, List.of("PRESENCE_UNAVAILABLE"), null, false, null,now);
         }
     }
 }

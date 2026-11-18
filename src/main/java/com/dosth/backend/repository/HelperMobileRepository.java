@@ -59,6 +59,10 @@ public class HelperMobileRepository {
                 """, id, id);
     }
 
+    public boolean hasActiveCategory(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE hc.helper_id=? AND c.active)",Boolean.class,id));
+    }
+
     public long completedJobs(long id) {
         return jdbc.queryForObject("SELECT count(*) FROM bookings b WHERE b.helper_id=? AND " + COMPLETED, Long.class, id);
     }

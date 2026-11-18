@@ -345,6 +345,8 @@ class HelperMobileApiIntegrationTest {
         helpers.add(id);
         jdbc.update("INSERT INTO helper_profiles(user_id,full_name,approval_status) VALUES (?,'Synthetic Helper',?::helper_approval_status)", id, approved ? "APPROVED" : "PENDING_APPROVAL");
         if (approved) {
+            long category=jdbc.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Availability-"+UUID.randomUUID());
+            jdbc.update("INSERT INTO helper_categories(helper_id,category_id) VALUES (?,?)",id,category);
             jdbc.update("INSERT INTO helper_kyc_applications(helper_id,status) VALUES (?,'APPROVED')", id);
             try {
                 var bytes = new ByteArrayOutputStream();
@@ -360,6 +362,20 @@ class HelperMobileApiIntegrationTest {
             } catch (Exception e) { throw new IllegalStateException("Synthetic KYC fixture failed", e); }
         }
         return id;
+    }
+
+    @Test void onlineRequiresActiveSelectedCategoryAndReturnsLeaseRecoveryMetadata()throws Exception{
+        long id=helper(true);
+        mvc.perform(post("/api/v1/helpers/availability").header("Authorization","Bearer "+token(Long.toString(id),"HELPER",Instant.now().plusSeconds(300)))
+            .contentType("application/json").content("{\"online\":true}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.server_time").isString())
+            .andExpect(jsonPath("$.presence_lease_seconds").value(120)).andExpect(jsonPath("$.location_max_age_seconds").value(60));
+        jdbc.update("UPDATE categories SET active=false WHERE id IN (SELECT category_id FROM helper_categories WHERE helper_id=?)",id);
+        mvc.perform(post("/api/v1/helpers/availability").header("Authorization","Bearer "+token(Long.toString(id),"HELPER",Instant.now().plusSeconds(300)))
+            .contentType("application/json").content("{\"online\":true}"))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("HELPER_NOT_ELIGIBLE"));
+        mvc.perform(get("/api/v1/helpers/me/dashboard").header("Authorization","Bearer "+token(Long.toString(id),"HELPER",Instant.now().plusSeconds(300))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.availability.reasons").value(org.hamcrest.Matchers.hasItem("NO_ACTIVE_CATEGORY")));
     }
 
     private long booking(long helper, String status) {
@@ -394,6 +410,7 @@ class HelperMobileApiIntegrationTest {
         jdbc.update("DELETE FROM helper_locations WHERE helper_id=?", id);
         jdbc.update("DELETE FROM kyc_documents WHERE helper_id=?", id);
         jdbc.update("DELETE FROM helper_kyc_applications WHERE helper_id=?", id);
+        jdbc.update("DELETE FROM helper_categories WHERE helper_id=?", id);
         jdbc.update("DELETE FROM helper_profiles WHERE user_id=?", id);
         jdbc.update("DELETE FROM users WHERE id=?", id);
     }
