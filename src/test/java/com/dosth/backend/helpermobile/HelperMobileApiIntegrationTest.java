@@ -123,7 +123,7 @@ class HelperMobileApiIntegrationTest {
 
     @Test void allNewSurfacesRequireHelperAuthentication() throws Exception {
         long helper = helper(false);
-        for (String path : List.of("/api/v1/helpers/me/profile")) {
+        for (String path : List.of("/api/v1/helpers/me/profile", "/api/v1/helpers/me/dashboard", "/api/v1/helpers/me/earnings")) {
             mvc.perform(get(path)).andExpect(status().isUnauthorized());
             mvc.perform(as(get(path), helper, "CUSTOMER")).andExpect(status().isForbidden());
             mvc.perform(as(get(path), helper, "ADMIN")).andExpect(status().isForbidden());
@@ -214,7 +214,49 @@ class HelperMobileApiIntegrationTest {
                 .andExpect(status().isConflict());
         service.setAvailability(auth(helper), new AvailabilityRequest(true));
         redis.opsForHash().put(PREFIX + "presence:" + helper, "expires_at", Long.toString(Instant.now().minusSeconds(1).toEpochMilli()));
-        assertThat(presence.read(helper, Instant.now()).online()).isFalse();
+        mvc.perform(as(get("/api/v1/helpers/me/dashboard"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availability.status").value("OFFLINE"));
+    }
+
+    @Test void dashboardShowsOnlyOwnedActiveJobsAndStoredEarnings() throws Exception {
+        long helper = helper(false), other = helper(false);
+        long completed = booking(helper, "COMPLETED");
+        bill(completed, "2026-11-18T09:00:00Z", 600, 60);
+        long active = booking(helper, "STARTED");
+        booking(other, "STARTED");
+        mvc.perform(as(get("/api/v1/helpers/me/dashboard"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.completed_jobs").value(1))
+                .andExpect(jsonPath("$.active_booking_count").value(1))
+                .andExpect(jsonPath("$.active_bookings[0].booking_id").value(active))
+                .andExpect(jsonPath("$.earnings.calculated_net").value(540))
+                .andExpect(jsonPath("$.earnings.settlement_verification_available").value(false));
+    }
+
+    @Test void earningsAreOwnedPaginatedFilteredAndNeverInventSettlement() throws Exception {
+        long helper = helper(false), other = helper(false);
+        long first = booking(helper, "COMPLETED"); bill(first, "2026-11-18T09:00:00Z", 600, 60);
+        long second = booking(helper, "PAID"); bill(second, "2026-11-18T10:00:00Z", 300, 30);
+        long outside = booking(helper, "COMPLETED"); bill(outside, "2026-11-17T10:00:00Z", 900, 90);
+        long foreign = booking(other, "COMPLETED"); bill(foreign, "2026-11-18T11:00:00Z", 999, 99);
+        booking(helper, "COMPLETED");
+        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("from", "2026-11-18").param("to", "2026-11-18").param("size", "1"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total_elements").value(2))
+                .andExpect(jsonPath("$.total_pages").value(2)).andExpect(jsonPath("$.content[0].booking_id").value(second))
+                .andExpect(jsonPath("$.totals.calculated_net").value(810))
+                .andExpect(jsonPath("$.totals.unbilled_completed_jobs_all_time").value(1))
+                .andExpect(jsonPath("$.totals.verified_paid_net").isEmpty())
+                .andExpect(jsonPath("$.totals.pending_net").isEmpty())
+                .andExpect(jsonPath("$.totals.settlement_verification_available").value(false));
+    }
+
+    @Test void earningsPreserveStoredCentsAndUseAnExclusiveNextDayBoundary() throws Exception {
+        long helper = helper(false);
+        long inside = booking(helper, "COMPLETED"); bill(inside, "2026-11-18T23:59:59Z", 120, 12);
+        jdbc.update("UPDATE billing_records SET subtotal_amount=123.45,commission_amount=12.35,total_amount=123.45 WHERE booking_id=?", inside);
+        bill(booking(helper, "COMPLETED"), "2026-11-19T00:00:00Z", 900, 90);
+        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("from", "2026-11-18").param("to", "2026-11-18"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total_elements").value(1))
+                .andExpect(jsonPath("$.totals.calculated_net").value(111.10));
     }
 
     @Test void offlineDoesNotCancelExistingBookingsAndStaleLocationDoesNotBecomeFreshOnRenewal() throws Exception {
@@ -227,6 +269,42 @@ class HelperMobileApiIntegrationTest {
         assertThat(service.setAvailability(auth(helper), new AvailabilityRequest(true)).locationFresh()).isFalse();
         service.setAvailability(auth(helper), new AvailabilityRequest(false));
         assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?", String.class, assigned)).isEqualTo("ASSIGNED");
+    }
+
+    @Test void unfinalizedAndCancelledBillsAreNotEarnings() throws Exception {
+        long helper = helper(false);
+        for (String status : List.of("STARTED", "CANCELLED", "SEARCHING", "DISPUTED")) {
+            bill(booking(helper, status), "2026-11-18T10:00:00Z", 600, 60);
+        }
+        mvc.perform(as(get("/api/v1/helpers/me/earnings"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total_elements").value(0))
+                .andExpect(jsonPath("$.totals.calculated_net").value(0));
+    }
+
+    @Test void inconsistentCommissionDoesNotBecomeFabricatedZeroEarnings() throws Exception {
+        long helper = helper(false);
+        bill(booking(helper, "COMPLETED"), "2026-11-18T10:00:00Z", 10, 20);
+        mvc.perform(as(get("/api/v1/helpers/me/earnings"), helper, "HELPER"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EARNINGS_DATA_INCONSISTENT"));
+    }
+
+    @Test void invalidPaginationAndDatesAreRejected() throws Exception {
+        long helper = helper(false);
+        for (String[] args : List.of(new String[]{"page", "-1"}, new String[]{"size", "101"}, new String[]{"from", "invalid"})) {
+            mvc.perform(as(get("/api/v1/helpers/me/earnings").param(args[0], args[1]), helper, "HELPER")).andExpect(status().isBadRequest());
+        }
+        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("from", "2026-11-19").param("to", "2026-11-18"), helper, "HELPER"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test void dashboardDegradesExplicitlyWhenRedisIsUnavailable() throws Exception {
+        long helper = helper(true);
+        doThrow(new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "HELPER_PRESENCE_UNAVAILABLE", "Unavailable"))
+                .when(presence).read(eq(helper), any());
+        mvc.perform(as(get("/api/v1/helpers/me/dashboard"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availability.status").value("UNAVAILABLE"));
+        mvc.perform(as(post("/api/v1/helpers/availability").contentType("application/json").content("{\"online\":true}"), helper, "HELPER"))
+                .andExpect(status().isServiceUnavailable());
     }
 
     @Test @Transactional(propagation = Propagation.NOT_SUPPORTED)

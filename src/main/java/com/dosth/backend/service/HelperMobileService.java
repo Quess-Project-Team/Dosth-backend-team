@@ -7,11 +7,15 @@ import com.dosth.backend.dto.HelperMobileDtos.*;
 import com.dosth.backend.repository.HelperMobileRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -40,6 +44,14 @@ public class HelperMobileService {
         long id = actors.requireHelper(auth, true);
         repository.updateDisplayName(id, request.fullName().trim());
         return repository.profile(id);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public Dashboard dashboard(Authentication auth) {
+        long id = actors.requireHelper(auth, false);
+        return new Dashboard(repository.profile(id), availability(id, clock.instant(), true),
+                repository.completedJobs(id), repository.activeBookingCount(id), repository.activeBookings(id),
+                repository.earnings(id, null, null, 0, 1).totals());
     }
 
     @Transactional
@@ -74,6 +86,18 @@ public class HelperMobileService {
         // Atomic online/ordering/expiry checks in Redis; failure rolls back the PostgreSQL snapshot.
         presence.location(id, request, now);
         return availability(id, now, false);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public EarningsPage earnings(Authentication auth, LocalDate from, LocalDate to, int page, int size) {
+        long id = actors.requireHelper(auth, false);
+        if (page < 0 || size < 1 || size > 100 || (from != null && to != null && from.isAfter(to))
+                || (to != null && to.equals(LocalDate.MAX))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Use page >= 0, size 1-100 and a valid date range");
+        }
+        OffsetDateTime start = from == null ? null : from.atStartOfDay().atOffset(ZoneOffset.UTC);
+        OffsetDateTime end = to == null ? null : to.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        return repository.earnings(id, start, end, page, size);
     }
 
     private void requireEligible(long id) {

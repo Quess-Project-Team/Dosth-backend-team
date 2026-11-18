@@ -30,8 +30,8 @@ public class HelperMobileConfiguration {
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain helperMobileSecurity(HttpSecurity http,
             JwtAuthenticationConverter converter, ObjectMapper json) throws Exception {
-        http.securityMatcher("/api/v1/helpers/me/profile",
-                        "/api/v1/helpers/availability", "/api/v1/helpers/location")
+        http.securityMatcher("/api/v1/helpers/me/profile", "/api/v1/helpers/me/dashboard",
+                        "/api/v1/helpers/me/earnings", "/api/v1/helpers/availability", "/api/v1/helpers/location")
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)

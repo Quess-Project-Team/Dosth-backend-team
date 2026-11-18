@@ -78,6 +78,24 @@ public final class HelperMobileDtos {
     public record ActiveBooking(long bookingId, String status, String bookingType, String category,
             OffsetDateTime scheduledAt, OffsetDateTime startedAt) {}
 
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Dashboard(Profile profile, Availability availability, long completedJobs,
+            long activeBookingCount, List<ActiveBooking> activeBookings, EarningsTotals earnings) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record EarningsTotals(long billedJobs, long unbilledCompletedJobsAllTime,
+            BigDecimal subtotal, BigDecimal commission, BigDecimal calculatedNet,
+            BigDecimal verifiedPaidNet, BigDecimal pendingNet, boolean settlementVerificationAvailable) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Earning(long bookingId, String category, String recordedBookingStatus,
+            int actualMinutes, int billableMinutes, BigDecimal subtotal, BigDecimal commission,
+            BigDecimal calculatedNet, OffsetDateTime calculatedAt) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record EarningsPage(List<Earning> content, int page, int size, long totalElements,
+            long totalPages, String dateBasis, EarningsTotals totals) {}
+
     private static Double number(JsonNode body, String field) {
         JsonNode node = body.get(field);
         if (node == null || !node.isNumber() || !Double.isFinite(node.doubleValue())) {
