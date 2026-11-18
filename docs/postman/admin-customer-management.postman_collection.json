@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "d6fb3b4e-b130-4d0b-a5d8-6ab5bb5dff9c",
     "name": "DOSTH Admin Customer Management",
-    "description": "Requests for implemented admin customer endpoints. Set baseUrl and adminAccessToken. Customer creation and deletion are intentionally omitted; creation is blocked pending email-source and onboarding decisions.",
+    "description": "Requests for implemented admin customer endpoints. Set baseUrl and adminAccessToken. Search covers name, email, and phone. Customer creation and deletion are intentionally omitted; creation is blocked pending onboarding decisions.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -48,7 +48,7 @@
         "method": "GET",
         "header": [],
         "url": "{{baseUrl}}/admin/customers?page={{page}}&size={{size}}",
-        "description": "Returns the existing content/page pagination contract. Search currently matches full name and phone only; the schema has no authoritative customer email source."
+        "description": "Returns the existing content/page pagination contract. Search matches full name, email, and phone."
       },
       "response": []
     },
@@ -78,7 +78,7 @@
         "method": "GET",
         "header": [],
         "url": "{{baseUrl}}/admin/customers/{{customerId}}",
-        "description": "Returns the customer response DTO. fullName can be null; email is not currently stored or returned."
+        "description": "Returns the customer response DTO. fullName and email can be null when absent from the customer profile."
       },
       "response": []
     },

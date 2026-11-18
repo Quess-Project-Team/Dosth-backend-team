@@ -26,7 +26,7 @@ Unauthenticated requests receive `401`; authenticated `CUSTOMER` and `HELPER` ro
 | `PATCH` | `/api/v1/admin/customers/{id}/block` | Set status to `SUSPENDED` |
 | `PATCH` | `/api/v1/admin/customers/{id}/unblock` | Set status to `ACTIVE` |
 
-There is no customer `POST` or `DELETE` endpoint. Creation is blocked pending confirmation of the authoritative email source and the invitation/OTP/onboarding policy. Customer deletion is out of scope.
+There is no customer `POST` or `DELETE` endpoint. Customer creation remains blocked pending confirmation of the invitation/OTP/onboarding policy. Customer deletion is out of scope.
 
 ## Listing, searching, filtering, and pagination
 
@@ -40,7 +40,7 @@ GET /api/v1/admin/customers?page=0&size=20&search=Anita&status=ACTIVE&sortBy=ful
 | --- | --- | --- |
 | `page` | `0` | Zero-based; must be non-negative |
 | `size` | `20` | From `1` to `100` |
-| `search` | — | Optional trimmed substring, up to 100 characters; searches full name and phone |
+| `search` | — | Optional trimmed substring, up to 100 characters; case-insensitive search across full name, email, and phone |
 | `status` | — | `ACTIVE`, `BLOCKED`, or `ALL`; omission and `ALL` mean no filter |
 | `registeredFrom` | — | Inclusive UTC calendar date (`YYYY-MM-DD`) |
 | `registeredTo` | — | Inclusive UTC calendar date (`YYYY-MM-DD`) |
@@ -58,6 +58,7 @@ Example response (`200 OK`):
       "id": 10002,
       "fullName": "Anita Rao",
       "phone": "+910000000002",
+      "email": "anita.rao@example.com",
       "status": "ACTIVE",
       "registeredAt": "2026-01-08T10:30:00Z"
     }
@@ -73,9 +74,9 @@ Example response (`200 OK`):
 
 The response preserves the existing `content/page` contract rather than changing it to the PDFs' illustrative `success/data` or `content/number` examples.
 
-### Search limitation
+### Email source
 
-The current schema stores customer phone in `users.phone` and full name in `customer_profiles.full_name`. Neither table has a customer email column, and no other authoritative customer-email store or relationship exists in the migrations/entities. Name and phone search are implemented. Email search cannot be implemented reliably until the team identifies the authoritative email source; no column or duplicate profile table has been invented.
+Customer email is stored in `customer_profiles.email`, added by migration `V6__create_user_credentials.sql` and populated during customer registration. Existing profiles may have a null email; the API returns `null` for those customers. Email matching is case-insensitive and uses the same `search` parameter as name and phone.
 
 ## Summary
 
@@ -127,9 +128,9 @@ The current response item is:
 | `id` | `Long`, serialized as a JSON number | Matches `number` |
 | `fullName` | String or `null` when no profile name exists | Handover types it as required `string` |
 | `phone` | String | Matches |
+| `email` | String or `null` when absent from the profile | Now returned and searchable; handle null for legacy profiles |
 | `registeredAt` | ISO-8601 offset date-time | Handover calls this `registrationDate`; frontend should map/rename |
 | `status` | `ACTIVE` or `BLOCKED` | Matches customer screen values |
-| `email` | Not returned; no authoritative persisted source found | Required by frontend type; integration is blocked pending decision |
 
 Pagination is `content`, `page`, `size`, `totalElements`, `totalPages`, `first`, and `last`. The handover's suggested shape uses `content` and `number`; frontend code should map `page` to `number`, or the team should agree on a versioned contract change. The backend does not wrap responses in `success/data`.
 
@@ -152,8 +153,8 @@ Bean/type query-parameter validation returns `400` (`INVALID_PARAMETER`); invali
 ## Data sources and decisions still required
 
 - Uses the existing `users`, `customer_profiles`, and `audit_logs` tables; no customer-specific migration is required.
-- No email column/source exists in the inspected model. Do not enable email search, email output, duplicate-email validation, or customer creation until its authoritative source is confirmed.
-- Do not create customers until the activation/invitation/OTP flow, duplicate policy, and creation status are confirmed. The existing schema has no customer email and the repository has no safe admin onboarding workflow.
+- Email reads/search use the existing `customer_profiles.email` column. No email editing or duplicate-email validation is exposed by the admin customer API.
+- Do not create customers until the activation/invitation/OTP flow, duplicate policy, and creation status are confirmed. Customer email is persisted, but the repository has no safe admin onboarding workflow.
 - Confirm block effects on customer authentication, existing tokens, and active bookings.
 - Confirm whether `DEACTIVATED` may be unblocked through this screen.
 - The PDFs' sample response envelopes and pagination keys differ; this implementation keeps the existing backend response shape.
