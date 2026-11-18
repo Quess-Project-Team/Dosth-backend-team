@@ -1,0 +1,42 @@
+package com.dosth.backend.dto;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+public final class HelperWorkflowDtos {
+    private HelperWorkflowDtos(){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,
+            String status,String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,
+            BigDecimal hourlyRate,Instant startedAt,Instant endedAt){}
+    public record Page<T>(List<T> content,int page,int size,long totalElements){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Offer(long id,long bookingId,String status,Instant createdAt,Instant expiresAt,
+            String category,BigDecimal estimatedHours,BigDecimal estimateAmount,double latitude,double longitude){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Window(@NotNull Instant startsAt,@NotNull Instant endsAt,@NotBlank String zoneId){}
+    public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}
+    public record Start(@NotBlank @Pattern(regexp="\\d{4,8}") String code){
+        @Override public String toString(){return "Start[REDACTED]";}
+    }
+    public record Overtime(@Min(30) @Max(1440) int minutes){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record OvertimeResult(long id,long bookingId,int minutes,String status,Instant expiresAt){}
+    public record Rating(@Min(1) @Max(5) int score,@Size(max=2000) String comment){}
+    public record Dispute(@NotBlank @Size(max=2000) String description){}
+    public record Cancel(@NotBlank @Size(max=500) String reason){}
+    public record Device(@NotBlank @Pattern(regexp="ANDROID|IOS") String platform,
+            @Size(max=2048) String token,@NotNull Boolean active){
+        @Override public String toString(){return "Device[REDACTED]";}
+    }
+    public record DeviceResult(String installationId,String platform,boolean active){}
+    public record Created(long id){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt){}
+}

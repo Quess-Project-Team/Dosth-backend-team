@@ -1,0 +1,55 @@
+package com.dosth.backend.repository;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.HelperWorkflowDtos.*;
+import com.dosth.backend.service.HelperWorkflowActor.Actor;
+import java.sql.*;
+import java.time.*;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class HelperBookingRepository {
+    private static final String SELECT="""
+        SELECT b.*,c.name AS category_name,ST_Y(b.service_location::geometry) AS latitude,
+        ST_X(b.service_location::geometry) AS longitude,s.started_at,s.ended_at
+        FROM bookings b JOIN categories c ON c.id=b.category_id LEFT JOIN job_sessions s ON s.booking_id=b.id
+        """;
+    private final JdbcTemplate jdbc;
+    public HelperBookingRepository(JdbcTemplate jdbc){this.jdbc=jdbc;}
+    public Booking find(long id,boolean lock){
+        if(id<=0)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_BOOKING","A positive booking ID is required");
+        return jdbc.query(SELECT+" WHERE b.id=?"+(lock?" FOR UPDATE OF b":""),this::map,id).stream().findFirst()
+            .orElseThrow(()->new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking is unavailable"));
+    }
+    public Booking owned(Actor actor,long id,boolean lock){
+        Booking b=find(id,lock);
+        if(actor.role().equals("HELPER")?!Objects.equals(b.helperId(),actor.id()):b.customerId()!=actor.id())throw HelperAccess.missing();
+        return b;
+    }
+    public Page<Booking> list(Actor actor,int page,int size,String state){
+        if(page<0||size<1||size>100||state!=null&&!Set.of("ACTIVE","HISTORY").contains(state))throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Use page >= 0, size 1-100 and ACTIVE or HISTORY");
+        String owner=actor.role().equals("HELPER")?"b.helper_id":"b.customer_id";
+        String filter=state==null?"":state.equals("ACTIVE")?" AND b.status IN ('SEARCHING','ASSIGNED','EN_ROUTE','STARTED')":" AND b.status IN ('COMPLETED','PAID','CANCELLED','NO_HELPER','DISPUTED')";
+        long count=jdbc.queryForObject("SELECT count(*) FROM bookings b WHERE "+owner+"=?"+filter,Long.class,actor.id());
+        var rows=jdbc.query(SELECT+" WHERE "+owner+"=?"+filter+" ORDER BY b.created_at DESC,b.id DESC LIMIT ? OFFSET ?",this::map,actor.id(),size,(long)page*size);
+        return new Page<>(rows,page,size,count);
+    }
+    public void transition(long id,String from,String to,Instant now){
+        int changed=jdbc.update("UPDATE bookings SET status=?::booking_status,updated_at=? WHERE id=? AND status=?::booking_status",to,at(now),id,from);
+        if(changed!=1)throw conflict();
+    }
+    public void event(long booking,long actor,String type,Instant now){
+        jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at) VALUES (?,?,?,?)",booking,actor,type,at(now));
+        jdbc.update("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES (?,?,'BOOKING',?)",actor,"HELPER_"+type,booking);
+    }
+    public static OffsetDateTime at(Instant instant){return instant.atOffset(ZoneOffset.UTC);}
+    public static ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"BOOKING_CONFLICT","Booking is no longer in the required state");}
+    private Booking map(ResultSet r,int n)throws SQLException{
+        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"));
+    }
+    private Instant time(ResultSet r,String field)throws SQLException{var t=r.getObject(field,OffsetDateTime.class);return t==null?null:t.toInstant();}
+    private static class HelperAccess{static ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking is unavailable");}}
+}

@@ -1,0 +1,278 @@
+package com.dosth.backend.helpermobile;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.HelperMobileDtos.*;
+import com.dosth.backend.dto.HelperWorkflowDtos.*;
+import com.dosth.backend.entity.KycDocumentType;
+import com.dosth.backend.service.*;
+import com.dosth.backend.storage.LocalKycDocumentStorage;
+import com.dosth.backend.validation.KycUploadValidator;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.*;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.context.*;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** Real isolated PostgreSQL/PostGIS and Redis; bookings are seeded, not Customer booking API calls. */
+@SpringBootTest
+@AutoConfigureMockMvc
+@DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+class HelperWorkflowIntegrationTest {
+    @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){HelperWorkflowTestMigrations.configure(r);}
+    @Autowired JdbcTemplate jdbc;
+    @Autowired HelperMobileService mobile;
+    @Autowired HelperNearbyService nearby;
+    @Autowired HelperDispatchService dispatch;
+    @Autowired HelperSchedulingService schedules;
+    @Autowired HelperJobService jobs;
+    @Autowired HelperOvertimeService overtime;
+    @Autowired HelperFeedbackService feedback;
+    @Autowired HelperDeviceService devices;
+    @Autowired HelperMobilePresenceStore presence;
+    @Autowired LocalKycDocumentStorage storage;
+    @Autowired StringRedisTemplate redis;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired MockMvc mvc;
+    @Autowired JwtEncoder encoder;
+    @Autowired JwtDecoder decoder;
+    @Autowired org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter converter;
+    @Autowired HelperAuthService helperAuth;
+    @Autowired KycApplicationService applications;
+    @Autowired KycDocumentService documents;
+    @Autowired KycSubmissionService submissions;
+    @Autowired KycReviewService reviews;
+    @Autowired org.springframework.context.ApplicationContext context;
+    @Autowired org.flywaydb.core.Flyway flyway;
+    @Autowired javax.sql.DataSource dataSource;
+    @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
+    @Value("${jwt.issuer}") String issuer;
+    @Value("${jwt.app-audience}") String audience;
+    List<Long> helpers=new ArrayList<>();List<String> files=new ArrayList<>();
+    long category,customer;
+    @BeforeEach void fixtures(){
+        assertThat(jdbc.queryForObject("SELECT current_database()",String.class)).startsWith("dosth_helper_mobile_test_");
+        assertThat(jdbc.queryForObject("SELECT current_schema()",String.class)).isEqualTo(HelperWorkflowTestMigrations.SCHEMA);
+        category=jdbc.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Synthetic-"+UUID.randomUUID());
+        customer=user("CUSTOMER");
+    }
+    @AfterEach void ephemeralCleanup(){for(long h:helpers)presence.offline(h);for(String f:files)storage.delete(f);}
+    @Test void exactV1ThroughV8MigrateWithoutPaymentDuplication(){
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class)).isEqualTo(2);
+    }
+    @Test void upgradingVerifiedV7PreservesPreexistingRowsAndAddsOnlyHelperWorkflowSchema()throws Exception{
+        String schema="helper_upgrade_"+UUID.randomUUID().toString().replace("-","");
+        var baseline=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
+            .locations(flyway.getConfiguration().getLocations()).target("7").load();
+        baseline.migrate();
+        jdbc.update("INSERT INTO "+schema+".users(phone,role) VALUES ('synthetic-upgrade','CUSTOMER')");
+        var upgraded=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
+            .locations(flyway.getConfiguration().getLocations()).load();upgraded.migrate();upgraded.validate();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM "+schema+".users WHERE phone='synthetic-upgrade'",Integer.class)).isEqualTo(1);
+        assertThat(upgraded.info().current().getVersion().getVersion()).isEqualTo("8");
+    }
+    @Test void actualHelperAuthenticationAndKycApprovalConnectToSeededBookingLifecycle()throws Exception{
+        String username="wf"+UUID.randomUUID().toString().replace("-","").substring(0,18),password="Synthetic!Pass92";
+        String phone="9"+String.format(Locale.ROOT,"%09d",new java.security.SecureRandom().nextInt(1_000_000_000));
+        long h=helperAuth.register(new com.dosth.backend.dto.HelperRegisterRequest(username,"Synthetic Registered Helper",phone,password)).userId();helpers.add(h);
+        var login=helperAuth.login(new com.dosth.backend.dto.UserLoginRequest(username,password));
+        var actor=converter.convert(decoder.decode(login.accessToken()));
+        assertThatThrownBy(()->mobile.setAvailability(actor,new AvailabilityRequest(true))).isInstanceOf(ApiException.class);
+        applications.save(actor,new com.dosth.backend.dto.KycDraftPatchRequest(0,Map.of("full_legal_name","Synthetic Legal Name","date_of_birth","1995-01-01","address_line1","Synthetic test street","city","Test City","state","Test State","pin_code","751001")));
+        applications.saveCategories(actor,new com.dosth.backend.dto.KycCategorySelectionRequest(applications.own(actor).version(),List.of(category)));
+        var bytes=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(1,1,BufferedImage.TYPE_INT_RGB),"png",bytes);
+        for(var type:KycDocumentType.values())documents.upload(actor,type,applications.own(actor).version(),new org.springframework.mock.web.MockMultipartFile("file","synthetic.png","image/png",bytes.toByteArray()));
+        files.addAll(jdbc.query("SELECT object_key FROM kyc_documents WHERE helper_id=?",(r,n)->r.getString(1),h));
+        var submitted=submissions.submit(actor,applications.own(actor).version());
+        var admin=auth(user("ADMIN"),"ADMIN");var review=reviews.start(admin,h,new com.dosth.backend.dto.KycReviewRequest(submitted.version(),submitted.submissionNumber()));
+        reviews.decide(admin,h,new com.dosth.backend.dto.KycDecisionRequest(review.version(),review.submissionNumber(),"APPROVED",null,review.documents().stream().map(d->new com.dosth.backend.dto.KycDecisionRequest.DocumentDecision(d.documentId(),com.dosth.backend.entity.KycDocumentStatus.APPROVED,null)).toList(),List.of()));
+        mobile.setAvailability(actor,new AvailabilityRequest(true));mobile.updateLocation(actor,new LocationRequest(20d,85d,5d,Instant.now()));
+        long b=booking(null);dispatch.request(b);dispatch.dispatch(b);assertThat(dispatch.offers(actor,0,20).content()).extracting(Offer::bookingId).contains(b);
+        dispatch.accept(actor,b);jobs.enRoute(actor,b);jobs.arrived(actor,b);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(actor,b,otp.code());jobs.complete(actor,b);
+        if(context.containsBean("billService")){
+            Object bill=context.getBean("billService");bill.getClass().getMethod("getOrCreateBill",Long.class).invoke(bill,Long.valueOf(b));
+            assertThat(jdbc.queryForObject("SELECT actual_minutes FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+            mvc.perform(get("/api/v1/bookings/"+b+"/bill").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk());
+            mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.totalEarned").value(0));
+            verifyMockPaymentAndLedger(b,h);
+        }
+    }
+    private void verifyMockPaymentAndLedger(long b,long h)throws Exception{
+        var json=context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+        var result=mvc.perform(post("/api/v1/payments/order").header("Authorization","Bearer "+token(customer,"CUSTOMER")).contentType("application/json").content("{\"bookingId\":"+b+"}"))
+            .andExpect(status().isCreated()).andReturn();
+        var order=json.readTree(result.getResponse().getContentAsString());
+        String eventId="evt_helper_"+UUID.randomUUID();
+        byte[] payload=json.writeValueAsBytes(Map.of("event","payment.captured","payload",Map.of("payment",Map.of("entity",Map.of("id","pay_helper_"+UUID.randomUUID(),"order_id",order.get("orderId").asText(),"amount",order.get("amountPaise").asLong(),"currency","INR","status","captured","method","upi","fee",0,"tax",0)))));
+        String secret=context.getEnvironment().getRequiredProperty("payment.mock.webhook-secret");
+        var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8),"HmacSHA256"));
+        String signature=HexFormat.of().formatHex(mac.doFinal(payload));
+        for(int n=0;n<2;n++)mvc.perform(post("/api/v1/payments/webhook").contentType("application/json").header("X-Razorpay-Signature",signature).header("X-Razorpay-Event-Id",eventId).content(payload)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?",String.class,b)).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE booking_id=? AND entry_type='HELPER_EARNING'",Integer.class,b)).isEqualTo(1);
+        var earnings=jdbc.queryForObject("SELECT amount FROM ledger_entries WHERE booking_id=? AND entry_type='HELPER_EARNING'",java.math.BigDecimal.class,b);
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalEarned").value(earnings.doubleValue())).andExpect(jsonPath("$.totalJobs").value(1));
+    }
+    @Test void matchingRequiresCategoryKycOnlineFreshLocationAndActualRadius(){
+        long close=helper(20,85),far=helper(20,86),offline=helper(20,85.001),stale=helper(20,85.002);
+        presence.offline(offline);
+        redis.opsForHash().put("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":presence:"+stale,"captured_at",Long.toString(Instant.now().minusSeconds(120).toEpochMilli()));
+        assertThat(nearby.search(category,20,85,1000,10,Set.of())).extracting(HelperNearbyService.Candidate::helperId).containsExactly(close);
+        assertThat(nearby.search(category,20,85,1000,10,Set.of(close))).isEmpty();
+    }
+    @Test void onlyOneEarningsMappingExistsWithStandaloneOrCanonicalPaymentController(){
+        var handlers=mappings.getHandlerMethods().entrySet().stream().filter(e->e.getKey().getPatternValues().contains("/api/v1/helpers/me/earnings")).toList();
+        assertThat(handlers).hasSize(1);
+        String expected=org.springframework.util.ClassUtils.isPresent("com.dosth.backend.Controller.HelperEarningsController",getClass().getClassLoader())?"HelperEarningsController":"HelperCalculatedEarningsController";
+        assertThat(handlers.getFirst().getValue().getBeanType().getSimpleName()).isEqualTo(expected);
+    }
+    @Test void standaloneAndCanonicalEarningsRejectStaleSuspendedHelperTokens()throws Exception{
+        long h=helper(20,85);String access=token(h,"HELPER");
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+access)).andExpect(status().isOk());
+        jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?",h);
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+access)).andExpect(status().isForbidden());
+        jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?",h);
+        jdbc.update("UPDATE helper_profiles SET approval_status='SUSPENDED' WHERE user_id=?",h);
+        mvc.perform(get("/api/v1/helpers/me/earnings").header("Authorization","Bearer "+access)).andExpect(status().isForbidden());
+    }
+    @Test void offersRejectAndTimeoutRetryAreDurableAndIdempotent(){
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        assertThat(dispatch.offers(auth(h,"HELPER"),0,20).content()).hasSize(1);
+        dispatch.reject(auth(h,"HELPER"),b);dispatch.reject(auth(h,"HELPER"),b);
+        dispatch.timeout(b);dispatch.timeout(b);dispatch.dispatch(b);dispatch.timeout(b);dispatch.dispatch(b);dispatch.timeout(b);dispatch.dispatch(b);
+        assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?",String.class,b)).isEqualTo("NO_HELPER");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,b)).isEqualTo(3);
+    }
+    @Test void simultaneousHelpersCannotWinTheSameBooking()throws Exception{
+        long a=helper(20,85),z=helper(20,85.001),b=booking(null);dispatch.dispatch(b);
+        var outcomes=race(()->dispatch.accept(auth(a,"HELPER"),b),()->dispatch.accept(auth(z,"HELPER"),b));
+        assertThat(outcomes.stream().filter(Boolean::booleanValue).count()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='ACCEPTED'",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='WITHDRAWN'",Integer.class,b)).isEqualTo(1);
+    }
+    @Test void oneHelperCannotAcceptOverlappingScheduledBookings()throws Exception{
+        long h=helper(20,85);Instant start=Instant.now().plusSeconds(3600);schedules.save(auth(h,"HELPER"),List.of(new Window(start.minusSeconds(600),start.plusSeconds(14400),"Asia/Kolkata")));
+        long b1=booking(start),b2=booking(start);dispatch.dispatch(b1);dispatch.dispatch(b2);
+        assertThat(race(()->dispatch.accept(auth(h,"HELPER"),b1),()->dispatch.accept(auth(h,"HELPER"),b2))).containsExactlyInAnyOrder(true,false);
+        assertThatThrownBy(()->schedules.save(auth(h,"HELPER"),List.of())).isInstanceOf(ApiException.class);
+    }
+    @Test void databaseConstraintRejectsOverlapEvenOutsideApplicationLocks(){
+        long h=helper(20,85),a=booking(null),b=booking(null);Instant now=Instant.now();
+        jdbc.update("INSERT INTO helper_booking_reservations VALUES (?,?,?,?,NULL)",a,h,at(now),at(now.plusSeconds(3600)));
+        assertThatThrownBy(()->new TransactionTemplate(transactions).execute(s->{jdbc.update("INSERT INTO helper_booking_reservations VALUES (?,?,?,?,NULL)",b,h,at(now.plusSeconds(60)),at(now.plusSeconds(7200)));return null;})).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+    @Test void secureOtpLifecyclePersistsActualServerTimesHistoryAndFeedback(){
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"123456")).isInstanceOf(ApiException.class);
+        jobs.enRoute(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);
+        var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(HelperJobService.OtpRejected.class);
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        Instant before=Instant.now();var started=jobs.start(auth(h,"HELPER"),b,otp.code());assertThat(started.startedAt()).isAfterOrEqualTo(before.minusMillis(1));
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,otp.code())).isInstanceOf(ApiException.class);
+        var request=overtime.request(auth(h,"HELPER"),b,30);
+        assertThatThrownBy(()->overtime.request(auth(h,"HELPER"),b,30)).isInstanceOf(ApiException.class);
+        assertThat(overtime.decide(auth(customer,"CUSTOMER"),b,request.id(),true).status()).isEqualTo("APPROVED");
+        var completed=jobs.complete(auth(h,"HELPER"),b);assertThat(completed.status()).isEqualTo("COMPLETED");assertThat(completed.endedAt()).isAfterOrEqualTo(started.startedAt());
+        assertThat(jobs.complete(auth(h,"HELPER"),b).endedAt()).isEqualTo(completed.endedAt());
+        assertThat(jobs.list(auth(h,"HELPER"),0,20,"HISTORY").content()).extracting(Booking::id).contains(b);
+        feedback.rate(auth(customer,"CUSTOMER"),b,new Rating(5,"Synthetic feedback"));feedback.rate(auth(h,"HELPER"),b,new Rating(4,null));
+        assertThatThrownBy(()->feedback.rate(auth(customer,"CUSTOMER"),b,new Rating(5,null))).isInstanceOf(ApiException.class);
+        assertThat(jdbc.queryForObject("SELECT rating_count FROM helper_profiles WHERE user_id=?",Integer.class,h)).isEqualTo(1);
+        feedback.dispute(auth(h,"HELPER"),b,"Synthetic dispute");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.arrived'",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void otpExpiryAndAttemptBudgetSurviveFailuresAndCodeRotation(){
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        jdbc.update("UPDATE job_sessions SET otp_expires_at=now()-interval '1 minute' WHERE booking_id=?",b);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"123456")).isInstanceOf(HelperJobService.OtpRejected.class);
+        jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        for(int n=0;n<4;n++)assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(HelperJobService.OtpRejected.class);
+        assertThat(jdbc.queryForObject("SELECT otp_locked_at IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+    }
+    @Test void unapprovedOvertimeAndEarlyEstimatedBillsNeverBecomeCompletedActualBilling(){
+        long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,otp.code());
+        jdbc.update("UPDATE job_sessions SET started_at=now()-interval '3 hours' WHERE booking_id=?",b);
+        assertThatThrownBy(()->jobs.complete(auth(h,"HELPER"),b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("BILLING_POLICY_REVIEW_REQUIRED"));
+        assertThat(jobs.details(auth(h,"HELPER"),b).endedAt()).isNull();
+    }
+    @Test void deviceOwnershipRotationDeactivationAndTokenUniqueness(){
+        long h=helper(20,85),other=helper(20,85);String installation=UUID.randomUUID().toString();
+        devices.save(auth(h,"HELPER"),installation,new Device("ANDROID","synthetic-token-"+h,true));
+        assertThatThrownBy(()->devices.save(auth(other,"HELPER"),installation,new Device("IOS","other",true))).isInstanceOf(ApiException.class);
+        devices.save(auth(h,"HELPER"),installation,new Device("ANDROID","rotated-token-"+h,true));
+        assertThatThrownBy(()->devices.save(auth(other,"HELPER"),UUID.randomUUID().toString(),new Device("IOS","rotated-token-"+h,true))).isInstanceOf(ApiException.class);
+        devices.save(auth(h,"HELPER"),installation,new Device("ANDROID",null,false));
+        assertThat(jdbc.queryForObject("SELECT provider_token FROM helper_notification_devices WHERE installation_id=?",String.class,installation)).isNull();
+    }
+    @Test void httpAuthorizationValidationAndCrossBookingPrivacy()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        mvc.perform(get("/api/v1/bookings/"+b)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(user("CUSTOMER"),"CUSTOMER"))).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/bookings/"+b+"/accept").header("Authorization","Bearer "+token(customer,"CUSTOMER"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.started_at").isEmpty());
+        mvc.perform(put("/api/v1/helpers/me/availability-windows").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"windows\":[{\"starts_at\":null,\"ends_at\":null,\"zone_id\":\"bad\"}]}" )).andExpect(status().isBadRequest());
+    }
+    @Test void searchingCustomerCanCancelAndAssignedCancellationRequiresPolicy(){
+        long b=booking(null);assertThat(jobs.cancel(auth(customer,"CUSTOMER"),b,"Changed plans").status()).isEqualTo("CANCELLED");
+        long h=helper(20,85),assigned=booking(null);dispatch.dispatch(assigned);dispatch.accept(auth(h,"HELPER"),assigned);
+        assertThatThrownBy(()->jobs.cancel(auth(customer,"CUSTOMER"),assigned,"Changed plans")).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("CANCELLATION_POLICY_REQUIRED"));
+    }
+    @Test void automaticRecoveryRetainsFutureWakeupsAndDoesNotDuplicatePendingWork(){
+        long b=booking(Instant.now().plusSeconds(172800));
+        var recovery=new HelperWorkflowRecovery(jdbc,dispatch);recovery.recover();recovery.recover();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='dispatch.work' AND helper_consumed_at IS NULL",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT available_at>now() FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='dispatch.work'",Boolean.class,b)).isTrue();
+        dispatch.dispatch(b);assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    private long assignedAndArrived(long h){long b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);jobs.enRoute(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);return b;}
+    private long user(String role){return jdbc.queryForObject("INSERT INTO users(phone,role) VALUES (?,?::user_role) RETURNING id",Long.class,"wf-"+UUID.randomUUID().toString().substring(0,16),role);}
+    private long helper(double latitude,double longitude){
+        long id=user("HELPER");helpers.add(id);jdbc.update("INSERT INTO helper_profiles(user_id,full_name,approval_status) VALUES (?,'Synthetic Helper','APPROVED')",id);
+        jdbc.update("INSERT INTO helper_categories(helper_id,category_id) VALUES (?,?)",id,category);
+        jdbc.update("INSERT INTO helper_kyc_applications(helper_id,status) VALUES (?,'APPROVED')",id);
+        try{var bytes=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(1,1,BufferedImage.TYPE_INT_RGB),"png",bytes);
+            for(var type:KycDocumentType.values()){String key=storage.newKey(id,type,"png");files.add(key);storage.write(key,bytes.toByteArray());jdbc.update("""
+                INSERT INTO kyc_documents(helper_id,document_type,object_key,status,original_filename,media_type,size_bytes,sha256,uploaded_at,revision,is_current)
+                VALUES (?,?,?,'APPROVED','synthetic.png','image/png',?,?,now(),1,true)
+                """,id,type.name(),key,bytes.size(),KycUploadValidator.hash(bytes.toByteArray()));}
+        }catch(Exception e){throw new IllegalStateException(e);}
+        mobile.setAvailability(auth(id,"HELPER"),new AvailabilityRequest(true));mobile.updateLocation(auth(id,"HELPER"),new LocationRequest(latitude,longitude,5d,Instant.now()));return id;
+    }
+    private long booking(Instant scheduled){return jdbc.queryForObject("""
+        INSERT INTO bookings(customer_id,category_id,booking_type,address_text,service_location,scheduled_at,estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot,estimate_amount)
+        VALUES (?,?,?::booking_type,'Synthetic address',ST_SetSRID(ST_MakePoint(85,20),4326)::geography,?,2,300,1,10,600) RETURNING id
+        """,Long.class,customer,category,scheduled==null?"INSTANT":"SCHEDULED",scheduled==null?null:at(scheduled));}
+    private List<Boolean> race(Callable<?> first,Callable<?> second)throws Exception{
+        ExecutorService pool=Executors.newFixedThreadPool(2);CountDownLatch ready=new CountDownLatch(2),go=new CountDownLatch(1);
+        try{List<Future<Boolean>> results=new ArrayList<>();for(var action:List.of(first,second))results.add(pool.submit(()->{ready.countDown();go.await();try{action.call();return true;}catch(ApiException e){return false;}}));assertThat(ready.await(5,TimeUnit.SECONDS)).isTrue();go.countDown();return List.of(results.get(0).get(15,TimeUnit.SECONDS),results.get(1).get(15,TimeUnit.SECONDS));}finally{pool.shutdownNow();}
+    }
+    private JwtAuthenticationToken auth(long id,String role){return new JwtAuthenticationToken(Jwt.withTokenValue("synthetic").header("alg","HS256").subject(Long.toString(id)).expiresAt(Instant.now().plusSeconds(600)).build(),List.of(new SimpleGrantedAuthority("ROLE_"+role)));}
+    private String token(long id,String role){return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(),JwtClaimsSet.builder().issuer(issuer).audience(List.of(audience)).subject(Long.toString(id)).issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(600)).claim("token_type","access").claim("roles",List.of(role)).build())).getTokenValue();}
+    private OffsetDateTime at(Instant t){return t.atOffset(ZoneOffset.UTC);}
+}
