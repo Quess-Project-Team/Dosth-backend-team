@@ -70,6 +70,31 @@ class AdminCustomerRepositoryIntegrationTest {
         assertThat(after.getBlockedCustomers() - before.getBlockedCustomers()).isEqualTo(2);
     }
 
+    @Test
+    void customerSearchIncludesEmailAndProjectsIt() {
+        String email = "customer-" + UUID.randomUUID() + "@example.com";
+        Long customerId = insertCustomer("Email Search Customer", "ACTIVE");
+        jdbcTemplate.update(
+                "UPDATE customer_profiles SET email = ? WHERE user_id = ?",
+                email,
+                customerId
+        );
+
+        Page<CustomerSummaryProjection> customers = userRepository.searchCustomers(
+                null,
+                email.toUpperCase(java.util.Locale.ROOT),
+                null,
+                null,
+                "createdAt",
+                "DESC",
+                PageRequest.of(0, 10)
+        );
+
+        assertThat(customers.getTotalElements()).isEqualTo(1);
+        assertThat(customers.getContent()).singleElement()
+                .satisfies(customer -> assertThat(customer.getEmail()).isEqualTo(email));
+    }
+
     private Long insertCustomer(String fullName, String status) {
         String phone = "+" + UUID.randomUUID().toString().replace("-", "").substring(0, 15);
         Long customerId = jdbcTemplate.queryForObject(

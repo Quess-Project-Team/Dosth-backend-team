@@ -61,6 +61,7 @@ class AdminCustomerServiceTest {
         when(result.getId()).thenReturn(42L);
         when(result.getFullName()).thenReturn("Test Customer");
         when(result.getPhone()).thenReturn("+910000000042");
+        when(result.getEmail()).thenReturn("test.customer@example.com");
         when(result.getStatus()).thenReturn("ACTIVE");
         when(result.getRegisteredAt()).thenReturn(OffsetDateTime.parse("2026-01-02T03:04:05Z").toInstant());
         when(userRepository.searchCustomers(
@@ -80,6 +81,7 @@ class AdminCustomerServiceTest {
         assertThat(response.content()).singleElement().satisfies(customerResponse -> {
             assertThat(customerResponse.id()).isEqualTo(42L);
             assertThat(customerResponse.fullName()).isEqualTo("Test Customer");
+            assertThat(customerResponse.email()).isEqualTo("test.customer@example.com");
             assertThat(customerResponse.status()).isEqualTo(AdminCustomerStatus.ACTIVE);
             assertThat(customerResponse.registeredAt())
                     .isEqualTo(OffsetDateTime.parse("2026-01-02T03:04:05Z"));
