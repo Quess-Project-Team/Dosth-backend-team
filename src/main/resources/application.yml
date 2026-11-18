@@ -71,3 +71,22 @@ user-auth:
     window-seconds: 900
     max-attempts-per-username: 5
     max-attempts-per-ip: 100
+
+payment:
+  gateway:
+    provider: ${PAYMENT_GATEWAY_PROVIDER:mock}
+    currency: INR
+  razorpay:
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+    base-url: https://api.razorpay.com/v1
+    connect-timeout-ms: 3000
+    read-timeout-ms: 8000
+  mock:
+    webhook-secret: ${PAYMENT_MOCK_WEBHOOK_SECRET:dosth_mock_webhook_secret_dev_only}
+  commission:
+    default-percent: 10.00
+  fee:
+    estimate-percent: 2.00
+    gst-percent-on-fee: 18.00
