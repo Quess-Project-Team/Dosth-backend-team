@@ -3,6 +3,7 @@ package com.dosth.backend.common.exception;
 import com.dosth.backend.Controller.HelperMobileController;
 import com.dosth.backend.Controller.HelperCalculatedEarningsController;
 import com.dosth.backend.Controller.HelperWorkflowController;
+import com.dosth.backend.Controller.HelperReviewsController;
 import com.dosth.backend.dto.ApiError;
 import com.dosth.backend.dto.ApiFieldError;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,7 +26,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {HelperMobileController.class, HelperCalculatedEarningsController.class, HelperWorkflowController.class})
+@RestControllerAdvice(assignableTypes = {HelperMobileController.class, HelperCalculatedEarningsController.class, HelperWorkflowController.class, HelperReviewsController.class})
 public class HelperMobileExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(HelperMobileExceptionHandler.class);
 

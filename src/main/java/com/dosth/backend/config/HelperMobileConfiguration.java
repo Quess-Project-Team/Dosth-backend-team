@@ -33,7 +33,7 @@ public class HelperMobileConfiguration {
     public SecurityFilterChain helperMobileSecurity(HttpSecurity http,
             JwtAuthenticationConverter converter, ObjectMapper json, HelperEarningsAccess earningsAccess) throws Exception {
         http.securityMatcher("/api/v1/helpers/me/profile", "/api/v1/helpers/me/dashboard",
-                        "/api/v1/helpers/me/earnings", "/api/v1/helpers/availability", "/api/v1/helpers/location")
+                        "/api/v1/helpers/me/earnings", "/api/v1/helpers/me/reviews", "/api/v1/helpers/availability", "/api/v1/helpers/location")
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
