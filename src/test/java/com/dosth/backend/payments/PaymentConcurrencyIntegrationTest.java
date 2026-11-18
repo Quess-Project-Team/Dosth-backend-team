@@ -66,6 +66,7 @@ class PaymentConcurrencyIntegrationTest {
     private final List<Long> createdBookingIds = new ArrayList<>();
     private final List<Long> createdUserIds = new ArrayList<>();
     private final List<Long> createdCategoryIds = new ArrayList<>();
+    private final List<String> createdWebhookEventIds = new ArrayList<>();
 
     private Long categoryId;
     private Long customerUserId;
@@ -91,27 +92,37 @@ class PaymentConcurrencyIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        for (String eventId : createdWebhookEventIds) {
+            jdbcTemplate.update("DELETE FROM payment_webhook_events WHERE event_id = ?", eventId);
+        }
+        createdWebhookEventIds.clear();
+
         for (Long bookingId : createdBookingIds) {
             jdbcTemplate.update("DELETE FROM ledger_entries WHERE booking_id = ?", bookingId);
-            jdbcTemplate.update("DELETE FROM booking_events WHERE booking_id = ?", bookingId);
             jdbcTemplate.update("DELETE FROM payments WHERE booking_id = ?", bookingId);
             jdbcTemplate.update("DELETE FROM billing_records WHERE booking_id = ?", bookingId);
+            jdbcTemplate.update("DELETE FROM job_sessions WHERE booking_id = ?", bookingId);
+            jdbcTemplate.update("DELETE FROM booking_events WHERE booking_id = ?", bookingId);
             jdbcTemplate.update("DELETE FROM bookings WHERE id = ?", bookingId);
         }
+        createdBookingIds.clear();
 
         for (Long userId : createdUserIds) {
+            jdbcTemplate.update("DELETE FROM helper_categories WHERE helper_id = ?", userId);
             jdbcTemplate.update("DELETE FROM helper_profiles WHERE user_id = ?", userId);
             jdbcTemplate.update("DELETE FROM customer_profiles WHERE user_id = ?", userId);
             jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
         }
+        createdUserIds.clear();
 
         for (Long catId : createdCategoryIds) {
             jdbcTemplate.update("DELETE FROM categories WHERE id = ?", catId);
         }
+        createdCategoryIds.clear();
     }
 
     private Long createUser(String role) {
-        String phone = "+91" + (System.currentTimeMillis() % 10000000000L);
+        String phone = PaymentTestHelper.nextPhoneNumber();
         Long id = jdbcTemplate.queryForObject(
                 "INSERT INTO users (phone, role, status) VALUES (?, CAST(? AS user_role), CAST('ACTIVE' AS user_status)) RETURNING id",
                 Long.class, phone, role
@@ -199,6 +210,7 @@ class PaymentConcurrencyIntegrationTest {
         String secret = paymentProperties.getMock().getWebhookSecret();
         String signature = computeHmacHex(rawBody, secret);
         String eventId = "evt_conc_" + UUID.randomUUID();
+        createdWebhookEventIds.add(eventId);
 
         int threadCount = 8;
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
