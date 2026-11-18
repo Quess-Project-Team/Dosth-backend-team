@@ -18,7 +18,10 @@ public final class HelperWorkflowDtos {
     public record Page<T>(List<T> content,int page,int size,long totalElements){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Offer(long id,long bookingId,String status,Instant createdAt,Instant expiresAt,
-            String category,BigDecimal estimatedHours,BigDecimal estimateAmount,double latitude,double longitude){}
+            String category,BigDecimal estimatedHours,BigDecimal estimateAmount,Double latitude,Double longitude,
+            String bookingType,Instant scheduledAt,List<com.dosth.backend.service.HelperBookingReadSupport.Task> tasks,
+            com.dosth.backend.service.HelperBookingReadSupport.PricePreview pricePreview,
+            String locationVisibility,Instant serverTime,long expiresInSeconds){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Window(@NotNull Instant startsAt,@NotNull Instant endsAt,@NotBlank String zoneId){}
     public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}

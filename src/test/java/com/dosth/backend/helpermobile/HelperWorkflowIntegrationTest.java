@@ -173,6 +173,21 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='ACCEPTED'",Integer.class,b)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='WITHDRAWN'",Integer.class,b)).isEqualTo(1);
     }
+    @Test void offersExposeTasksCanonicalEstimateAndExpiryWithoutPrematureBillsOrExactLocation()throws Exception{
+        long h=helper(20,85),b=booking(null);
+        long task=jdbc.queryForObject("INSERT INTO tasks(category_id,name) VALUES (?,'Synthetic task') RETURNING id",Long.class,category);
+        jdbc.update("INSERT INTO booking_items(booking_id,task_id,quantity,estimated_hours,estimated_price_snapshot) VALUES (?,?,2,2,600)",b,task);
+        dispatch.dispatch(b);
+        mvc.perform(get("/api/v1/helpers/me/job-requests").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].booking_type").value("INSTANT"))
+            .andExpect(jsonPath("$.content[0].tasks[0].quantity").value(2))
+            .andExpect(jsonPath("$.content[0].price_preview.gross_amount").value(600))
+            .andExpect(jsonPath("$.content[0].price_preview.basis").value("ESTIMATED_NOT_POSTED"))
+            .andExpect(jsonPath("$.content[0].latitude").isEmpty()).andExpect(jsonPath("$.content[0].longitude").isEmpty())
+            .andExpect(jsonPath("$.content[0].expires_in_seconds").value(org.hamcrest.Matchers.greaterThan(0)))
+            .andExpect(jsonPath("$.content[0].server_time").isString());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+    }
     @Test void oneHelperCannotAcceptOverlappingScheduledBookings()throws Exception{
         long h=helper(20,85);Instant start=Instant.now().plusSeconds(3600);schedules.save(auth(h,"HELPER"),List.of(new Window(start.minusSeconds(600),start.plusSeconds(14400),"Asia/Kolkata")));
         long b1=booking(start),b2=booking(start);dispatch.dispatch(b1);dispatch.dispatch(b2);
