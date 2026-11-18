@@ -37,6 +37,10 @@ public class HelperJobService {
     }
     @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.participant(auth,false),id,false);}
     @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.participant(auth,false),page,size,state);}
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Page<Booking> list(Authentication auth,int page,int size,String state,String status,LocalDate from,LocalDate to,String zone){
+        return bookings.list(actors.participant(auth,false),page,size,state,status,HelperReportingRange.resolve(from,to,null,zone,clock));
+    }
     @Transactional public Booking enRoute(Authentication auth,long id){
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
         if(b.status().equals("EN_ROUTE"))return b;

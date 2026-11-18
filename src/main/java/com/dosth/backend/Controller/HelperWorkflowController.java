@@ -15,18 +15,21 @@ import org.springframework.web.bind.annotation.*;
 public class HelperWorkflowController {
     private final HelperDispatchService dispatch;private final HelperSchedulingService schedules;private final HelperJobService jobs;
     private final HelperOvertimeService overtime;private final HelperFeedbackService feedback;private final HelperDeviceService devices;
+    private final HelperBookingViewService views;
     public HelperWorkflowController(HelperDispatchService dispatch,HelperSchedulingService schedules,HelperJobService jobs,
-            HelperOvertimeService overtime,HelperFeedbackService feedback,HelperDeviceService devices){this.dispatch=dispatch;this.schedules=schedules;this.jobs=jobs;this.overtime=overtime;this.feedback=feedback;this.devices=devices;}
+            HelperOvertimeService overtime,HelperFeedbackService feedback,HelperDeviceService devices,HelperBookingViewService views){this.dispatch=dispatch;this.schedules=schedules;this.jobs=jobs;this.overtime=overtime;this.feedback=feedback;this.devices=devices;this.views=views;}
     @GetMapping("/helpers/me/job-requests") public ResponseEntity<Page<Offer>> offers(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size){return ok(dispatch.offers(a,page,size));}
-    @PostMapping("/bookings/{id}/accept") public ResponseEntity<Booking> accept(Authentication a,@PathVariable long id){return ok(dispatch.accept(a,id));}
+    @PostMapping("/bookings/{id}/accept") public ResponseEntity<HelperBookingViewService.View> accept(Authentication a,@PathVariable long id){return ok(views.render(a,dispatch.accept(a,id)));}
     @PostMapping("/bookings/{id}/reject") public ResponseEntity<OfferDecision> reject(Authentication a,@PathVariable long id){return ok(dispatch.reject(a,id));}
-    @GetMapping("/bookings/{id}") public ResponseEntity<Booking> details(Authentication a,@PathVariable long id){return ok(jobs.details(a,id));}
-    @GetMapping("/bookings") public ResponseEntity<Page<Booking>> list(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(required=false)String state){return ok(jobs.list(a,page,size,state));}
-    @PostMapping("/bookings/{id}/en-route") public ResponseEntity<Booking> enRoute(Authentication a,@PathVariable long id){return ok(jobs.enRoute(a,id));}
-    @PostMapping("/bookings/{id}/arrived") public ResponseEntity<Booking> arrived(Authentication a,@PathVariable long id){return ok(jobs.arrived(a,id));}
-    @PostMapping("/bookings/{id}/cancel") public ResponseEntity<Booking> cancel(Authentication a,@PathVariable long id,@Valid @RequestBody Cancel r){return ok(jobs.cancel(a,id,r.reason()));}
-    @PostMapping("/bookings/{id}/start") public ResponseEntity<Booking> start(Authentication a,@PathVariable long id,@Valid @RequestBody Start r){return ok(jobs.start(a,id,r.code()));}
-    @PostMapping("/bookings/{id}/complete") public ResponseEntity<Booking> complete(Authentication a,@PathVariable long id){return ok(jobs.complete(a,id));}
+    @GetMapping("/bookings/{id}") public ResponseEntity<HelperBookingViewService.View> details(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.details(a,id)));}
+    @GetMapping("/bookings") public ResponseEntity<Page<HelperBookingViewService.View>> list(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(required=false)String state,
+            @RequestParam(required=false)String status,@RequestParam(required=false)@org.springframework.format.annotation.DateTimeFormat(iso=org.springframework.format.annotation.DateTimeFormat.ISO.DATE)java.time.LocalDate from,
+            @RequestParam(required=false)@org.springframework.format.annotation.DateTimeFormat(iso=org.springframework.format.annotation.DateTimeFormat.ISO.DATE)java.time.LocalDate to,@RequestParam(defaultValue="UTC")String zone){return ok(views.render(a,jobs.list(a,page,size,state,status,from,to,zone)));}
+    @PostMapping("/bookings/{id}/en-route") public ResponseEntity<HelperBookingViewService.View> enRoute(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.enRoute(a,id)));}
+    @PostMapping("/bookings/{id}/arrived") public ResponseEntity<HelperBookingViewService.View> arrived(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.arrived(a,id)));}
+    @PostMapping("/bookings/{id}/cancel") public ResponseEntity<HelperBookingViewService.View> cancel(Authentication a,@PathVariable long id,@Valid @RequestBody Cancel r){return ok(views.render(a,jobs.cancel(a,id,r.reason())));}
+    @PostMapping("/bookings/{id}/start") public ResponseEntity<HelperBookingViewService.View> start(Authentication a,@PathVariable long id,@Valid @RequestBody Start r){return ok(views.render(a,jobs.start(a,id,r.code())));}
+    @PostMapping("/bookings/{id}/complete") public ResponseEntity<HelperBookingViewService.View> complete(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.complete(a,id)));}
     @PostMapping("/bookings/{id}/overtime-requests") public ResponseEntity<OvertimeResult> overtime(Authentication a,@PathVariable long id,@Valid @RequestBody Overtime r){return ok(overtime.request(a,id,r.minutes()));}
     @PostMapping("/bookings/{id}/rating") public ResponseEntity<Created> rate(Authentication a,@PathVariable long id,@Valid @RequestBody Rating r){return ok(feedback.rate(a,id,r));}
     @PostMapping("/bookings/{id}/disputes") public ResponseEntity<Created> dispute(Authentication a,@PathVariable long id,@Valid @RequestBody Dispute r){return ok(feedback.dispute(a,id,r.description()));}

@@ -15,7 +15,9 @@ public final class HelperWorkflowDtos {
     public record Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,
             String status,String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,
             BigDecimal hourlyRate,Instant startedAt,Instant endedAt){}
-    public record Page<T>(List<T> content,int page,int size,long totalElements){}
+    public record Page<T>(List<T> content,int page,int size,long totalElements,String dateBasis,String zone,java.time.LocalDate from,java.time.LocalDate to){
+        public Page(List<T> content,int page,int size,long totalElements){this(content,page,size,totalElements,null,null,null,null);}
+    }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record OfferDecision(long bookingId,String status,Instant respondedAt,Instant serverTime){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

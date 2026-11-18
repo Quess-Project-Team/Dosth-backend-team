@@ -265,6 +265,25 @@ class HelperWorkflowIntegrationTest {
         mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.started_at").isEmpty());
         mvc.perform(put("/api/v1/helpers/me/availability-windows").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"windows\":[{\"starts_at\":null,\"ends_at\":null,\"zone_id\":\"bad\"}]}" )).andExpect(status().isBadRequest());
     }
+    @Test void arrivalIsRecoverableFromPersistedEventsWithoutChangingSharedStatus()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.arrived(auth(h,"HELPER"),b);
+        mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(b)).andExpect(jsonPath("$.status").value("EN_ROUTE"))
+            .andExpect(jsonPath("$.display_state").value("ARRIVED")).andExpect(jsonPath("$.timeline.assigned_at").isString())
+            .andExpect(jsonPath("$.timeline.en_route_at").isString()).andExpect(jsonPath("$.timeline.arrived_at").isString())
+            .andExpect(jsonPath("$.price_preview.basis").value("ESTIMATED_NOT_POSTED"))
+            .andExpect(jsonPath("$.posted_earnings.totalEarned").value(0)).andExpect(jsonPath("$.start_otp_hash").doesNotExist());
+        mvc.perform(get("/api/v1/bookings").param("state","ACTIVE").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].display_state").value("ARRIVED"));
+    }
+    @Test void bookingHistoryFiltersUseOwnedCreationDatesAndValidateStatus()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        jdbc.update("UPDATE bookings SET created_at='2026-11-17T18:30:00Z' WHERE id=?",b);
+        mvc.perform(get("/api/v1/bookings").param("from","2026-11-18").param("to","2026-11-18").param("zone","Asia/Kolkata").param("status","ASSIGNED").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.dateBasis").value("BOOKING_CREATED_AT"));
+        mvc.perform(get("/api/v1/bookings").param("status","PAID").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+        mvc.perform(get("/api/v1/bookings").param("status","ARRIVED").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isBadRequest());
+    }
     @Test void searchingCustomerCanCancelAndAssignedCancellationRequiresPolicy(){
         long b=booking(null);assertThat(jobs.cancel(auth(customer,"CUSTOMER"),b,"Changed plans").status()).isEqualTo("CANCELLED");
         long h=helper(20,85),assigned=booking(null);dispatch.dispatch(assigned);dispatch.accept(auth(h,"HELPER"),assigned);
