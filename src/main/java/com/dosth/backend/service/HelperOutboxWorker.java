@@ -1,0 +1,54 @@
+package com.dosth.backend.service;
+
+import com.dosth.backend.dto.HelperWorkflowDtos.Event;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.*;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@ConditionalOnProperty(name={"helper.workflows.enabled","helper.messaging.enabled"},havingValue="true")
+public class HelperOutboxWorker {
+    private final JdbcTemplate jdbc;private final HelperBroker broker;private final HelperDispatchService dispatch;
+    private final HelperNotificationAudience audience;private final ObjectProvider<HelperRealtimeHandler> realtime;private final ObjectMapper json;
+    public HelperOutboxWorker(JdbcTemplate jdbc,HelperBroker broker,HelperDispatchService dispatch,HelperNotificationAudience audience,
+            ObjectProvider<HelperRealtimeHandler> realtime,ObjectMapper json){this.jdbc=jdbc;this.broker=broker;this.dispatch=dispatch;this.audience=audience;this.realtime=realtime;this.json=json;}
+    @Transactional public boolean publishOne(){
+        var ids=jdbc.query("SELECT id FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND status='PENDING' AND helper_consumed_at IS NULL AND available_at<=now() ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1",(r,n)->r.getLong(1));
+        if(ids.isEmpty())return false;long id=ids.getFirst();
+        try{
+            broker.publish(id);
+            jdbc.update("UPDATE outbox SET status='PUBLISHED',published_at=now(),attempts=attempts+1,last_error=NULL WHERE id=?",id);
+        }catch(Exception e){
+            jdbc.update("UPDATE outbox SET attempts=attempts+1,status=CASE WHEN attempts+1>=12 THEN 'FAILED'::outbox_status ELSE 'PENDING'::outbox_status END,available_at=now()+interval '5 seconds',last_error='BROKER_CONFIRM_FAILED' WHERE id=?",id);
+            if(e instanceof InterruptedException)Thread.currentThread().interrupt();
+        }
+        return true;
+    }
+    @Transactional public void consume(long id){
+        var rows=jdbc.queryForList("SELECT aggregate_id,event_type,payload::text,created_at FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL FOR UPDATE",id);
+        if(rows.isEmpty())return;var row=rows.getFirst();long booking=((Number)row.get("aggregate_id")).longValue();String type=(String)row.get("event_type");
+        if(type.equals("dispatch.work")){dispatch.dispatch(booking);consumed(id);return;}
+        if(type.equals("dispatch.timeout")){dispatch.timeout(booking);consumed(id);return;}
+        try{
+            var payload=json.readTree((String)row.get("payload"));long recipient=payload.path("recipient_user_id").asLong();
+            if(recipient<=0||!audience.allowed(recipient,booking,type)){consumed(id);return;}
+            jdbc.update("""
+                INSERT INTO notifications(user_id,booking_id,event_type,channel,helper_outbox_id) VALUES (?,?,?,'PUSH',?)
+                ON CONFLICT(helper_outbox_id,user_id,channel) WHERE helper_outbox_id IS NOT NULL DO NOTHING
+                """,recipient,booking,type,id);
+            var handler=realtime.getIfAvailable();if(handler!=null)handler.deliver(new Event(id,recipient,booking,type,((java.sql.Timestamp)row.get("created_at")).toInstant()));
+            consumed(id);
+        }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
+    }
+    private void consumed(long id){jdbc.update("UPDATE outbox SET helper_consumed_at=now() WHERE id=?",id);}
+    @Transactional public boolean deliveryFailed(long id){
+        jdbc.update("UPDATE outbox SET helper_delivery_attempts=helper_delivery_attempts+1,status=CASE WHEN helper_delivery_attempts+1>=5 THEN 'FAILED'::outbox_status ELSE 'PENDING'::outbox_status END,available_at=now()+interval '5 seconds',last_error='CONSUMER_RETRY' WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL",id);
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND status='PENDING')",Boolean.class,id));
+    }
+    /** Operator recovery only: replaying an event is idempotent; broker DLQ retains failed deliveries. */
+    @Transactional public void retry(long id){jdbc.update("UPDATE outbox SET status='PENDING',available_at=now(),last_error=NULL,attempts=0,helper_delivery_attempts=0 WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL",id);}
+}
