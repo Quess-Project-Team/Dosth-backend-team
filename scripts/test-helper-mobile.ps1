@@ -20,7 +20,8 @@ if (-not (Test-Path -LiteralPath './mvnw.cmd')) { throw 'Run from the DOSTH back
 # The caller must reserve an empty Redis database 15 and provision the dedicated test database first.
 $names = @('DOSTH_HELPER_MOBILE_TEST_URL', 'SPRING_DATASOURCE_URL', 'SPRING_DATA_REDIS_HOST',
     'SPRING_DATA_REDIS_PORT', 'SPRING_DATA_REDIS_DATABASE', 'JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY',
-    'DOSTH_KYC_UPLOAD_DIR', 'SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE', 'SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE')
+    'DOSTH_KYC_UPLOAD_DIR', 'SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE', 'SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE',
+    'PAYMENT_GATEWAY_PROVIDER', 'PAYMENT_MOCK_WEBHOOK_SECRET')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 function New-TestSecret {
@@ -40,6 +41,9 @@ try {
     $env:SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE = '1'
     $env:JWT_SECRET = New-TestSecret
     $env:ADMIN_TOTP_ENCRYPTION_KEY = New-TestSecret
+    # This runner never contacts a live payment gateway, regardless of the caller's environment.
+    $env:PAYMENT_GATEWAY_PROVIDER = 'mock'
+    $env:PAYMENT_MOCK_WEBHOOK_SECRET = New-TestSecret
     $runId = [Guid]::NewGuid().ToString('N')
     $env:DOSTH_KYC_UPLOAD_DIR = Join-Path (Get-Location) "target/helper-mobile-verification/storage-$runId"
     $logDirectory = Join-Path (Get-Location) 'target/helper-mobile-verification'

@@ -239,14 +239,19 @@ class HelperMobileApiIntegrationTest {
         long outside = booking(helper, "COMPLETED"); bill(outside, "2026-11-17T10:00:00Z", 900, 90);
         long foreign = booking(other, "COMPLETED"); bill(foreign, "2026-11-18T11:00:00Z", 999, 99);
         booking(helper, "COMPLETED");
-        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("from", "2026-11-18").param("to", "2026-11-18").param("size", "1"), helper, "HELPER"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total_elements").value(2))
-                .andExpect(jsonPath("$.total_pages").value(2)).andExpect(jsonPath("$.content[0].booking_id").value(second))
-                .andExpect(jsonPath("$.totals.calculated_net").value(810))
-                .andExpect(jsonPath("$.totals.unbilled_completed_jobs_all_time").value(1))
-                .andExpect(jsonPath("$.totals.verified_paid_net").isEmpty())
-                .andExpect(jsonPath("$.totals.pending_net").isEmpty())
-                .andExpect(jsonPath("$.totals.settlement_verification_available").value(false));
+        ledger(first, helper, "2026-11-18T09:00:00Z", 540);
+        ledger(second, helper, "2026-11-18T10:00:00Z", 270);
+        ledger(outside, helper, "2026-11-17T10:00:00Z", 810);
+        ledger(foreign, other, "2026-11-18T11:00:00Z", 900);
+        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("size", "1"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.totalPages").value(3)).andExpect(jsonPath("$.entries[0].bookingId").value(second))
+                .andExpect(jsonPath("$.totalEarned").value(1620)).andExpect(jsonPath("$.totalJobs").value(3));
+        // The stored-billing projection remains an internal, explicitly unverified calculation.
+        var projection=service.earnings(auth(helper), LocalDate.parse("2026-11-18"), LocalDate.parse("2026-11-18"),0,1);
+        assertThat(projection.totals().calculatedNet()).isEqualByComparingTo("810.00");
+        assertThat(projection.totals().verifiedPaidNet()).isNull();
+        assertThat(projection.totals().unbilledCompletedJobsAllTime()).isEqualTo(1);
     }
 
     @Test void earningsPreserveStoredCentsAndUseAnExclusiveNextDayBoundary() throws Exception {
@@ -254,9 +259,9 @@ class HelperMobileApiIntegrationTest {
         long inside = booking(helper, "COMPLETED"); bill(inside, "2026-11-18T23:59:59Z", 120, 12);
         jdbc.update("UPDATE billing_records SET subtotal_amount=123.45,commission_amount=12.35,total_amount=123.45 WHERE booking_id=?", inside);
         bill(booking(helper, "COMPLETED"), "2026-11-19T00:00:00Z", 900, 90);
-        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("from", "2026-11-18").param("to", "2026-11-18"), helper, "HELPER"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total_elements").value(1))
-                .andExpect(jsonPath("$.totals.calculated_net").value(111.10));
+        var projection=service.earnings(auth(helper),LocalDate.parse("2026-11-18"),LocalDate.parse("2026-11-18"),0,20);
+        assertThat(projection.totalElements()).isEqualTo(1);
+        assertThat(projection.totals().calculatedNet()).isEqualByComparingTo("111.10");
     }
 
     @Test void offlineDoesNotCancelExistingBookingsAndStaleLocationDoesNotBecomeFreshOnRenewal() throws Exception {
@@ -277,24 +282,25 @@ class HelperMobileApiIntegrationTest {
             bill(booking(helper, status), "2026-11-18T10:00:00Z", 600, 60);
         }
         mvc.perform(as(get("/api/v1/helpers/me/earnings"), helper, "HELPER"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total_elements").value(0))
-                .andExpect(jsonPath("$.totals.calculated_net").value(0));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.totalEarned").value(0));
     }
 
     @Test void inconsistentCommissionDoesNotBecomeFabricatedZeroEarnings() throws Exception {
         long helper = helper(false);
         bill(booking(helper, "COMPLETED"), "2026-11-18T10:00:00Z", 10, 20);
+        assertThatThrownBy(()->service.earnings(auth(helper),null,null,0,20))
+                .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("EARNINGS_DATA_INCONSISTENT"));
         mvc.perform(as(get("/api/v1/helpers/me/earnings"), helper, "HELPER"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EARNINGS_DATA_INCONSISTENT"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalEarned").value(0));
     }
 
     @Test void invalidPaginationAndDatesAreRejected() throws Exception {
         long helper = helper(false);
-        for (String[] args : List.of(new String[]{"page", "-1"}, new String[]{"size", "101"}, new String[]{"from", "invalid"})) {
-            mvc.perform(as(get("/api/v1/helpers/me/earnings").param(args[0], args[1]), helper, "HELPER")).andExpect(status().isBadRequest());
-        }
-        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("from", "2026-11-19").param("to", "2026-11-18"), helper, "HELPER"))
-                .andExpect(status().isBadRequest());
+        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("page", "-1").param("size", "101"),helper,"HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page").value(0)).andExpect(jsonPath("$.size").value(100));
+        mvc.perform(as(get("/api/v1/helpers/me/earnings").param("page", "invalid"),helper,"HELPER")).andExpect(status().isBadRequest());
+        assertThatThrownBy(()->service.earnings(auth(helper),LocalDate.parse("2026-11-19"),LocalDate.parse("2026-11-18"),0,20)).isInstanceOf(ApiException.class);
     }
 
     @Test void dashboardDegradesExplicitlyWhenRedisIsUnavailable() throws Exception {
@@ -372,6 +378,15 @@ class HelperMobileApiIntegrationTest {
                 subtotal_amount,commission_percent_snapshot,commission_amount,total_amount,calculated_at)
                 VALUES (?,120,120,300,1,?,10,?,?,?)
                 """, booking, subtotal, commission, subtotal, OffsetDateTime.parse(at));
+    }
+
+    private void ledger(long booking,long helper,String timestamp,int net){
+        var at=OffsetDateTime.parse(timestamp);
+        long payment=jdbc.queryForObject("INSERT INTO payments(booking_id,gateway,amount,status,paid_at,provider) SELECT booking_id,'MOCK',total_amount,'SUCCESS',?,'mock' FROM billing_records WHERE booking_id=? RETURNING id",Long.class,at,booking);
+        jdbc.update("INSERT INTO ledger_entries(payment_id,booking_id,entry_type,beneficiary,user_id,amount,created_at) SELECT ?,b.id,'CUSTOMER_PAYMENT','CUSTOMER',b.customer_id,br.total_amount,? FROM bookings b JOIN billing_records br ON br.booking_id=b.id WHERE b.id=?",payment,at,booking);
+        jdbc.update("INSERT INTO ledger_entries(payment_id,booking_id,entry_type,beneficiary,amount,created_at) SELECT ?,booking_id,'PLATFORM_COMMISSION','PLATFORM',commission_amount,? FROM billing_records WHERE booking_id=?",payment,at,booking);
+        for(String type:List.of("GATEWAY_FEE","GATEWAY_FEE_TAX"))jdbc.update("INSERT INTO ledger_entries(payment_id,booking_id,entry_type,beneficiary,amount,created_at) VALUES (?,?,?,'GATEWAY',0,?)",payment,booking,type,at);
+        jdbc.update("INSERT INTO ledger_entries(payment_id,booking_id,entry_type,beneficiary,user_id,amount,created_at) VALUES (?,?,'HELPER_EARNING','HELPER',?,?,?)",payment,booking,helper,net,at);
     }
 
     private void cleanupCommitted(long id) {
