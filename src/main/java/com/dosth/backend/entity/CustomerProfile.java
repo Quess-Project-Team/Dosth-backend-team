@@ -18,6 +18,9 @@ public class CustomerProfile {
     @Column(name = "full_name", length = 150)
     private String fullName;
 
+    @Column(name = "email", length = 254)
+    private String email;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -40,6 +43,10 @@ public class CustomerProfile {
 
     public String getFullName() {
         return fullName;
+    }
+
+    public String getEmail() {
+        return email;
     }
 
     public OffsetDateTime getCreatedAt() {

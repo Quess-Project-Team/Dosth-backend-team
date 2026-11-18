@@ -10,6 +10,8 @@ public interface CustomerSummaryProjection {
 
     String getPhone();
 
+    String getEmail();
+
     String getStatus();
 
     Instant getRegisteredAt();

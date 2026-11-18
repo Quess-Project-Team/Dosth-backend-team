@@ -21,6 +21,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             SELECT u.id AS "id",
                    cp.full_name AS "fullName",
                    u.phone AS "phone",
+                   cp.email AS "email",
                    u.status::text AS "status",
                    u.created_at AS "registeredAt"
             FROM users u
@@ -38,6 +39,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
                     CAST(:search AS text) IS NULL
                     OR LOWER(COALESCE(cp.full_name, '')) LIKE LOWER(CONCAT('%', CAST(:search AS text), '%'))
                     OR u.phone LIKE CONCAT('%', CAST(:search AS text), '%')
+                    OR LOWER(COALESCE(cp.email, '')) LIKE LOWER(CONCAT('%', CAST(:search AS text), '%'))
               )
               AND (CAST(:registeredFrom AS timestamptz) IS NULL OR u.created_at >= CAST(:registeredFrom AS timestamptz))
               AND (CAST(:registeredToExclusive AS timestamptz) IS NULL OR u.created_at < CAST(:registeredToExclusive AS timestamptz))
@@ -71,6 +73,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
                     CAST(:search AS text) IS NULL
                     OR LOWER(COALESCE(cp.full_name, '')) LIKE LOWER(CONCAT('%', CAST(:search AS text), '%'))
                     OR u.phone LIKE CONCAT('%', CAST(:search AS text), '%')
+                    OR LOWER(COALESCE(cp.email, '')) LIKE LOWER(CONCAT('%', CAST(:search AS text), '%'))
               )
               AND (CAST(:registeredFrom AS timestamptz) IS NULL OR u.created_at >= CAST(:registeredFrom AS timestamptz))
               AND (CAST(:registeredToExclusive AS timestamptz) IS NULL OR u.created_at < CAST(:registeredToExclusive AS timestamptz))
