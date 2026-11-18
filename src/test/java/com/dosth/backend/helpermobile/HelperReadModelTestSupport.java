@@ -2,6 +2,7 @@ package com.dosth.backend.helpermobile;
 
 import java.time.*;
 import java.util.*;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.*;
@@ -46,4 +47,14 @@ abstract class HelperReadModelTestSupport {
     protected String token(long id,String role){return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(),JwtClaimsSet.builder()
         .issuer(issuer).audience(List.of(audience)).subject(Long.toString(id)).issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(600))
         .claim("token_type","access").claim("roles",List.of(role)).build())).getTokenValue();}
+    protected long earning(long helper,long booking,Instant time,String currency,String gross,String commission,String fee,String tax){
+        var values=List.of(new BigDecimal(gross),new BigDecimal(commission),new BigDecimal(fee),new BigDecimal(tax));
+        var at=time.atOffset(ZoneOffset.UTC);
+        long payment=jdbc.queryForObject("INSERT INTO payments(booking_id,gateway,amount,currency,status,paid_at,provider) VALUES (?,'MOCK',?,?,'SUCCESS',?,'mock') RETURNING id",Long.class,booking,values.get(0),currency,at);
+        String[] types={"CUSTOMER_PAYMENT","PLATFORM_COMMISSION","GATEWAY_FEE","GATEWAY_FEE_TAX"};
+        String[] beneficiaries={"CUSTOMER","PLATFORM","GATEWAY","GATEWAY"};
+        for(int n=0;n<types.length;n++)jdbc.update("INSERT INTO ledger_entries(payment_id,booking_id,entry_type,beneficiary,amount,created_at) VALUES (?,?,?,?,?,?)",payment,booking,types[n],beneficiaries[n],values.get(n),at);
+        BigDecimal net=values.get(0).subtract(values.get(1)).subtract(values.get(2)).subtract(values.get(3));
+        return jdbc.queryForObject("INSERT INTO ledger_entries(payment_id,booking_id,entry_type,beneficiary,user_id,amount,created_at) VALUES (?,?,'HELPER_EARNING','HELPER',?,?,?) RETURNING id",Long.class,payment,booking,helper,net,at);
+    }
 }
