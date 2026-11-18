@@ -17,7 +17,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
-@EnableConfigurationProperties(HelperMobileProperties.class)
+@EnableConfigurationProperties({HelperMobileProperties.class, HelperWorkflowProperties.class})
 public class HelperMobileConfiguration {
     @Bean("helperMobileClock")
     public Clock helperMobileClock() {

@@ -1,0 +1,67 @@
+package com.dosth.backend.service;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.config.HelperWorkflowProperties;
+import com.dosth.backend.dto.HelperWorkflowDtos.*;
+import java.math.RoundingMode;
+import java.time.*;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import static com.dosth.backend.repository.HelperBookingRepository.at;
+
+@Service
+@ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
+public class HelperSchedulingService {
+    private final JdbcTemplate jdbc;private final HelperMobileActor actors;private final HelperWorkflowProperties policy;private final Clock clock;
+    public HelperSchedulingService(JdbcTemplate jdbc,HelperMobileActor actors,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.policy=policy;this.clock=clock;}
+    @Transactional public List<Window> read(Authentication auth){return windows(actors.requireHelper(auth,false));}
+    @Transactional public List<Window> save(Authentication auth,List<Window> requested){
+        long id=actors.requireHelper(auth,true);Instant now=clock.instant();
+        if(requested==null||requested.size()>100||requested.stream().anyMatch(Objects::isNull))throw invalid();
+        List<Window> sorted=requested.stream().sorted(Comparator.comparing(Window::startsAt,Comparator.nullsFirst(Comparator.naturalOrder()))).toList();
+        Instant previous=null;
+        for(Window w:sorted){
+            try{ZoneId.of(w.zoneId());}catch(Exception e){throw invalid();}
+            if(w.startsAt()==null||w.endsAt()==null||!w.startsAt().isAfter(now)||!w.endsAt().isAfter(w.startsAt())
+                    ||previous!=null&&w.startsAt().isBefore(previous))throw invalid();
+            previous=w.endsAt();
+        }
+        var reservations=jdbc.query("SELECT occupied_start,occupied_end FROM helper_booking_reservations WHERE helper_id=? AND released_at IS NULL AND occupied_end>?",
+            (r,n)->new Instant[]{r.getObject(1,OffsetDateTime.class).toInstant(),r.getObject(2,OffsetDateTime.class).toInstant()},id,at(now));
+        for(var r:reservations)if(sorted.stream().noneMatch(w->!w.startsAt().isAfter(r[0])&&!w.endsAt().isBefore(r[1])))throw conflict();
+        jdbc.update("DELETE FROM helper_availability_windows WHERE helper_id=?",id);
+        for(Window w:sorted)jdbc.update("INSERT INTO helper_availability_windows(helper_id,starts_at,ends_at,zone_id) VALUES (?,?,?,?)",id,at(w.startsAt()),at(w.endsAt()),w.zoneId());
+        return windows(id);
+    }
+    public Instant start(Booking b,Instant now){if("SCHEDULED".equals(b.bookingType())&&b.scheduledAt()==null)throw conflict();return "SCHEDULED".equals(b.bookingType())?b.scheduledAt():now;}
+    public Instant end(Booking b,Instant now){return start(b,now).plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).setScale(0,RoundingMode.CEILING).longValueExact()).plus(policy.travelBuffer());}
+    public boolean available(long helper,Booking b,Instant now){
+        Instant start=start(b,now),end=end(b,now);
+        // An overdue reservation never makes unfinished work available for another immediate assignment.
+        if("INSTANT".equals(b.bookingType())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE helper_id=? AND id<>? AND status IN ('ASSIGNED','EN_ROUTE','STARTED') AND COALESCE(scheduled_at,assigned_at,created_at)<=?)",Boolean.class,helper,b.id(),at(now))))return false;
+        if("SCHEDULED".equals(b.bookingType())&&(start.isBefore(now)||!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_availability_windows WHERE helper_id=? AND starts_at<=? AND ends_at>=?)",Boolean.class,helper,at(start),at(end)))))return false;
+        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_booking_reservations WHERE helper_id=? AND booking_id<>? AND released_at IS NULL AND occupied_start<? AND occupied_end>?)",Boolean.class,helper,b.id(),at(end),at(start))))return false;
+        // Legacy assignments are also checked: V8 deliberately does not rewrite/backfill other developers' bookings.
+        return !Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM bookings x WHERE x.helper_id=? AND x.id<>? AND x.status IN ('ASSIGNED','EN_ROUTE','STARTED')
+            AND NOT EXISTS(SELECT 1 FROM helper_booking_reservations r WHERE r.booking_id=x.id AND r.released_at IS NULL)
+            AND (x.status='STARTED' OR (COALESCE(x.scheduled_at,x.assigned_at,x.created_at)<? AND
+                COALESCE(x.scheduled_at,x.assigned_at,x.created_at)+(x.estimated_hours*3600+?)*interval '1 second'>?)))
+            """,Boolean.class,helper,b.id(),at(end),policy.travelBuffer().toSeconds(),at(start)));
+    }
+    public void reserve(long helper,Booking booking,Instant now){
+        if(!available(helper,booking,now))throw conflict();
+        try{jdbc.update("INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end) VALUES (?,?,?,?)",booking.id(),helper,at(start(booking,now)),at(end(booking,now)));}
+        catch(DataIntegrityViolationException e){throw conflict();}
+    }
+    private List<Window> windows(long id){return jdbc.query("SELECT starts_at,ends_at,zone_id FROM helper_availability_windows WHERE helper_id=? AND ends_at>? ORDER BY starts_at",(r,n)->new Window(r.getObject(1,OffsetDateTime.class).toInstant(),r.getObject(2,OffsetDateTime.class).toInstant(),r.getString(3)),id,at(clock.instant()));}
+    private ApiException invalid(){return new ApiException(HttpStatus.BAD_REQUEST,"INVALID_WINDOWS","Use non-overlapping future windows and a valid timezone");}
+    private ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"SCHEDULE_CONFLICT","Confirmed work or another reservation conflicts with this schedule");}
+}

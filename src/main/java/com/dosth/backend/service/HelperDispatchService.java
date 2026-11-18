@@ -1,0 +1,95 @@
+package com.dosth.backend.service;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.config.HelperWorkflowProperties;
+import com.dosth.backend.dto.HelperWorkflowDtos.*;
+import com.dosth.backend.repository.HelperBookingRepository;
+import java.time.*;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import static com.dosth.backend.repository.HelperBookingRepository.*;
+
+@Service
+@ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
+public class HelperDispatchService {
+    private final JdbcTemplate jdbc;private final HelperBookingRepository bookings;private final HelperNearbyService nearby;
+    private final HelperSchedulingService schedules;private final HelperMobileActor actors;private final HelperEligibilityService eligibility;
+    private final HelperMobilePresenceStore presence;private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
+    public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
+            HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
+            HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;}
+    @Transactional public Page<Offer> offers(Authentication auth,int page,int size){
+        long helper=actors.requireHelper(auth,false);if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Invalid pagination");
+        String from=" FROM helper_job_offers o JOIN bookings b ON b.id=o.booking_id JOIN categories c ON c.id=b.category_id WHERE o.helper_id=?";
+        long total=jdbc.queryForObject("SELECT count(*)"+from,Long.class,helper);
+        var result=jdbc.query("""
+            SELECT o.id,o.booking_id,CASE WHEN o.status='PENDING' AND o.expires_at<=? THEN 'EXPIRED' ELSE o.status END,
+            o.created_at,o.expires_at,c.name,b.estimated_hours,b.estimate_amount,ST_Y(b.service_location::geometry),ST_X(b.service_location::geometry)
+            """+from+" ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?",(r,n)->new Offer(r.getLong(1),r.getLong(2),r.getString(3),r.getObject(4,OffsetDateTime.class).toInstant(),r.getObject(5,OffsetDateTime.class).toInstant(),r.getString(6),r.getBigDecimal(7),r.getBigDecimal(8),r.getDouble(9),r.getDouble(10)),at(clock.instant()),helper,size,(long)page*size);
+        return new Page<>(result,page,size,total);
+    }
+    @Transactional public void request(long bookingId){Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;Instant now=clock.instant();Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());events.emit(b.id(),null,"dispatch.work",due.isAfter(now)?due:now);}
+    @Transactional public void dispatch(long bookingId){
+        Booking snapshot=bookings.find(bookingId,false);if(!snapshot.status().equals("SEARCHING"))return;
+        // Acquire Helper eligibility locks before the booking lock, matching acceptance's lock order.
+        // Recheck authoritative booking/attempt state after locking; matching is only advisory.
+        var matches=nearby.search(snapshot.categoryId(),snapshot.latitude(),snapshot.longitude(),
+            Math.min(100_000,policy.radiusMeters()*Math.pow(policy.radiusExpansion(),policy.maxAttempts()-1)),100,Set.of());
+        Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;
+        Instant now=clock.instant();if(b.scheduledAt()!=null&&b.scheduledAt().minus(policy.scheduledLeadTime()).isAfter(now)){events.emit(b.id(),null,"dispatch.work",b.scheduledAt().minus(policy.scheduledLeadTime()));return;}
+        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=? AND status='OPEN')",Boolean.class,b.id())))return;
+        int number=jdbc.queryForObject("SELECT COALESCE(max(attempt_number),0)+1 FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,b.id());
+        if(number>policy.maxAttempts()){exhaust(b,now);return;}
+        double radius=policy.radiusMeters()*Math.pow(policy.radiusExpansion(),number-1);
+        var excluded=new HashSet<>(jdbc.query("SELECT helper_id FROM helper_job_offers WHERE booking_id=?",(r,n)->r.getLong(1),b.id()));
+        var candidates=matches.stream().filter(c->c.distanceMeters()<=radius&&!excluded.contains(c.helperId()))
+            .filter(c->schedules.available(c.helperId(),b,now)).limit(policy.batchSize()).toList();
+        Instant expires=now.plus(policy.offerTimeout());
+        long attempt=jdbc.queryForObject("INSERT INTO helper_dispatch_attempts(booking_id,attempt_number,radius_meters,status,expires_at) VALUES (?,?,?,'OPEN',?) RETURNING id",Long.class,b.id(),number,radius,at(expires));
+        for(var c:candidates){
+            jdbc.update("INSERT INTO helper_job_offers(attempt_id,booking_id,helper_id,status,created_at,expires_at) VALUES (?,?,?,'PENDING',?,?)",attempt,b.id(),c.helperId(),at(now),at(expires));
+            events.emit(b.id(),c.helperId(),"dispatch.request",now);
+        }
+        events.emit(b.id(),null,"dispatch.timeout",candidates.isEmpty()?now:expires);
+    }
+    @Transactional public void timeout(long bookingId){
+        Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;Instant now=clock.instant();
+        int expired=jdbc.update("UPDATE helper_dispatch_attempts SET status='EXPIRED' WHERE booking_id=? AND status='OPEN' AND (expires_at<=? OR NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.attempt_id=helper_dispatch_attempts.id AND o.status='PENDING' AND o.expires_at>?))",b.id(),at(now),at(now));
+        if(expired==0)return;
+        jdbc.update("UPDATE helper_job_offers SET status='EXPIRED',responded_at=? WHERE booking_id=? AND status='PENDING'",at(now),b.id());
+        events.emit(b.id(),null,"dispatch.work",now);
+    }
+    @Transactional public Booking accept(Authentication auth,long bookingId){
+        long helper=actors.requireHelper(auth,true);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+        if(Objects.equals(b.helperId(),helper)&&!b.status().equals("SEARCHING")&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
+        if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw conflict();
+        var current=presence.read(helper,now);
+        if(!eligibility.check(helper).eligible()||!current.online()||current.location()==null||!current.location().freshUntil().isAfter(now))
+            throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An online approved Helper with a fresh location is required");
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE helper_id=? AND category_id=? AND c.active)",Boolean.class,helper,b.categoryId())))throw conflict();
+        Long offer=jdbc.query("SELECT id FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='PENDING' AND expires_at>? FOR UPDATE",(r,n)->r.getLong(1),b.id(),helper,at(now)).stream().findFirst().orElseThrow(HelperBookingRepository::conflict);
+        schedules.reserve(helper,b,now);
+        int won=jdbc.update("UPDATE bookings SET helper_id=?,status='ASSIGNED',assigned_at=?,updated_at=? WHERE id=? AND status='SEARCHING' AND helper_id IS NULL",helper,at(now),at(now),b.id());if(won!=1)throw conflict();
+        jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
+        withdraw(b.id(),helper,now);
+        jdbc.update("UPDATE helper_dispatch_attempts SET status='ASSIGNED' WHERE booking_id=? AND status='OPEN'",b.id());
+        bookings.event(b.id(),helper,"booking.assigned",now);events.emit(b.id(),helper,"booking.assigned",now);return bookings.find(b.id(),false);
+    }
+    @Transactional public void reject(Authentication auth,long bookingId){
+        long helper=actors.requireHelper(auth,true);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+        int changed=jdbc.update("UPDATE helper_job_offers SET status='REJECTED',responded_at=? WHERE booking_id=? AND helper_id=? AND status='PENDING' AND expires_at>?",at(now),b.id(),helper,at(now));
+        if(changed==0&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='REJECTED')",Boolean.class,b.id(),helper)))throw conflict();
+        events.emit(b.id(),null,"dispatch.timeout",now);
+    }
+    public void withdraw(long booking,Long winner,Instant now){
+        var losers=jdbc.query("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING' AND (?::bigint IS NULL OR helper_id<>?) RETURNING helper_id",(r,n)->r.getLong(1),at(now),booking,winner,winner);
+        for(long loser:losers)events.emit(booking,loser,"dispatch.withdrawn",now);
+    }
+    private void exhaust(Booking b,Instant now){bookings.transition(b.id(),"SEARCHING","NO_HELPER",now);jdbc.update("INSERT INTO booking_events(booking_id,event_type,occurred_at) VALUES (?,'booking.no_helper',?)",b.id(),at(now));events.emit(b.id(),b.customerId(),"booking.no_helper",now);}
+}

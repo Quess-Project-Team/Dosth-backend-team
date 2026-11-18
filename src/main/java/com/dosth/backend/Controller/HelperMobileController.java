@@ -38,14 +38,6 @@ public class HelperMobileController {
         return ok(service.updateLocation(auth, request));
     }
 
-    @GetMapping("/me/earnings")
-    public ResponseEntity<EarningsPage> earnings(Authentication auth,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return ok(service.earnings(auth, from, to, page, size));
-    }
-
     private static <T> ResponseEntity<T> ok(T value) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value);
     }
