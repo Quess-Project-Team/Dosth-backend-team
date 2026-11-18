@@ -40,14 +40,14 @@ public class HelperMobileRepository {
 
     public Profile profile(long id) {
         return jdbc.queryForObject("""
-                SELECT h.*,u.phone,COALESCE(k.status,'DRAFT') AS kyc_status
+                SELECT h.*,u.phone,u.status::text AS account_status,COALESCE(k.status,'DRAFT') AS kyc_status
                 FROM helper_profiles h JOIN users u ON u.id=h.user_id
                 LEFT JOIN helper_kyc_applications k ON k.helper_id=h.user_id WHERE h.user_id=?
                 """, (r, n) -> new Profile(id, r.getString("full_name"), r.getString("phone"),
                 r.getString("photo_object_key"), r.getString("approval_status"), r.getString("kyc_status"),
                 r.getBigDecimal("rating_average"), r.getInt("rating_count"), r.getBigDecimal("acceptance_rate"),
                 categories.selected(id), r.getObject("created_at", OffsetDateTime.class),
-                r.getObject("updated_at", OffsetDateTime.class)), id);
+                r.getObject("updated_at", OffsetDateTime.class), r.getString("account_status")), id);
     }
 
     public void updateDisplayName(long id, String name) {

@@ -21,7 +21,7 @@ public final class HelperMobileDtos {
     public record Profile(long helperId, String fullName, String phone, String photoObjectKey,
             String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
             BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
-            OffsetDateTime updatedAt) {}
+            OffsetDateTime updatedAt, String accountStatus) {}
 
     public record ProfileUpdate(@NotBlank @Size(max = 150) String fullName) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
