@@ -29,15 +29,17 @@ public class HelperJobService {
     private final PasswordEncoder passwords;
     private final Clock clock;
     private final HelperJobOtpGuard otpGuard;
+    private final BillService bills;
     private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
     public HelperJobService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             HelperWorkflowEvents events,HelperDispatchService dispatch,HelperWorkflowProperties policy,
             PasswordEncoder passwords,@Qualifier("helperMobileClock") Clock clock,HelperJobOtpGuard otpGuard,
-            org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery){
+            org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery,BillService bills){
         this.jdbc=jdbc;this.bookings=bookings;this.actors=actors;this.events=events;this.dispatch=dispatch;
         this.policy=policy;this.passwords=passwords;this.clock=clock;
         this.otpGuard=otpGuard;this.otpDelivery=otpDelivery;
+        this.bills=bills;
     }
     @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.participant(auth,false),id,false);}
     @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.participant(auth,false),page,size,state);}
@@ -115,13 +117,14 @@ public class HelperJobService {
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
         if(Set.of("COMPLETED","PAID").contains(b.status())&&b.endedAt()!=null)return b;
         if(!b.status().equals("STARTED")||b.startedAt()==null||b.endedAt()!=null||now.isBefore(b.startedAt()))throw conflict();
-        if(hasFinancialRecord(id))throw billingHold();
+        if(hasPayments(id))throw billingHold();
         long approved=jdbc.queryForObject("SELECT COALESCE(sum(additional_minutes),0) FROM helper_overtime_requests WHERE booking_id=? AND status='APPROVED'",Long.class,id);
         long allowed=b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).longValue()+approved*60;
         // Kuna's calculator currently bills all elapsed time. Fail closed until he supports an approved-overtime cap.
         if(Duration.between(b.startedAt(),now).getSeconds()>allowed)throw billingHold();
         jdbc.update("UPDATE job_sessions SET ended_at=? WHERE booking_id=? AND ended_at IS NULL",at(now),id);
         bookings.transition(id,"STARTED","COMPLETED",now);
+        bills.finalizeTrackedBill(id);
         jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         record(b,actor.id(),"job.completed",now);return bookings.find(id,false);
@@ -140,6 +143,7 @@ public class HelperJobService {
     private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.participant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
     private boolean hasEvent(long id,String type){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=?)",Boolean.class,id,type));}
     private boolean hasFinancialRecord(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM billing_records WHERE booking_id=?) OR EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id,id));}
+    private boolean hasPayments(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id));}
     private ApiException billingHold(){return new ApiException(HttpStatus.CONFLICT,"BILLING_POLICY_REVIEW_REQUIRED","Billing must be reconciled with actual approved service time before this transition");}
     private void record(Booking b,long actor,String type,Instant now){bookings.event(b.id(),actor,type,now);events.emit(b.id(),b.customerId(),type,now);events.emit(b.id(),b.helperId(),type,now);}
 }

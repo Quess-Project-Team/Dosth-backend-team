@@ -231,7 +231,21 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT rating_count FROM helper_profiles WHERE user_id=?",Integer.class,h)).isEqualTo(1);
         feedback.dispute(auth(h,"HELPER"),b,"Synthetic dispute");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.arrived'",Integer.class,b)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT actual_minutes FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void completionPersistsAndRecoversCanonicalBillWithoutClaimingPaymentOrPayout()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,code.code());
+        mvc.perform(get("/api/v1/bookings/"+b+"/bill").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.billingState").value("PREVIEW_NOT_POSTED"));
+        mvc.perform(post("/api/v1/bookings/"+b+"/complete").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"))
+            .andExpect(jsonPath("$.billing_summary.durationBasis").value("SERVER_JOB_SESSION"))
+            .andExpect(jsonPath("$.billing_summary.actualMinutes").value(0)).andExpect(jsonPath("$.billing_summary.billableMinutes").value(60))
+            .andExpect(jsonPath("$.billing_summary.totalAmount").value(300)).andExpect(jsonPath("$.earnings_state").value("NOT_VERIFIED_PAID"))
+            .andExpect(jsonPath("$.posted_earnings.totalEarned").value(0));
+        var end=jobs.details(auth(h,"HELPER"),b).endedAt();jobs.complete(auth(h,"HELPER"),b);
+        assertThat(jobs.details(auth(h,"HELPER"),b).endedAt()).isEqualTo(end);
+        mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.billing_summary.totalAmount").value(300));
     }
     @Test void otpExpiryAndAttemptBudgetSurviveFailuresAndCodeRotation(){
         long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);

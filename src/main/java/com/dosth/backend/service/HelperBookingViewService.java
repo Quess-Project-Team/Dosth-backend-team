@@ -20,15 +20,18 @@ import org.springframework.transaction.annotation.*;
 public class HelperBookingViewService {
     private final JdbcTemplate jdbc;private final HelperWorkflowActor actors;private final HelperBookingReadSupport read;
     private final BillService bills;private final EarningsService earnings;private final Clock clock;
-    public HelperBookingViewService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingReadSupport read,BillService bills,EarningsService earnings,@Qualifier("helperMobileClock")Clock clock){
+    private final PaymentService payments;
+    public HelperBookingViewService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingReadSupport read,BillService bills,EarningsService earnings,@Qualifier("helperMobileClock")Clock clock,PaymentService payments){
         this.jdbc=jdbc;this.actors=actors;this.read=read;this.bills=bills;this.earnings=earnings;this.clock=clock;
+        this.payments=payments;
     }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Timeline(Instant createdAt,Instant assignedAt,Instant enRouteAt,Instant arrivedAt,Instant startedAt,Instant completedAt,Instant cancelledAt){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record View(@JsonUnwrapped Booking booking,String displayState,Timeline timeline,List<HelperBookingReadSupport.Task> tasks,
             HelperBookingReadSupport.PricePreview pricePreview,BillingRecordDto recordedBill,HelperEarningsResponse postedEarnings,
-            List<OvertimeResult> overtimeRequests,long elapsedSeconds,String durationBasis,String locationVisibility,String customerContactVisibility,Instant serverTime){}
+            List<OvertimeResult> overtimeRequests,long elapsedSeconds,String durationBasis,String locationVisibility,String customerContactVisibility,Instant serverTime,
+            BookingBillResponse billingSummary,String earningsState){}
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public View render(Authentication auth,Booking b){
         var actor=actors.participant(auth,false);
@@ -43,10 +46,13 @@ public class HelperBookingViewService {
         Instant now=clock.instant();
         var overtime=jdbc.query("SELECT id,additional_minutes,CASE WHEN status='PENDING' AND expires_at<=? THEN 'EXPIRED' ELSE status END,expires_at FROM helper_overtime_requests WHERE booking_id=? ORDER BY id DESC",
             (r,n)->new OvertimeResult(r.getLong(1),b.id(),r.getInt(2),r.getString(3),time(r.getObject(4,OffsetDateTime.class))),now.atOffset(ZoneOffset.UTC),b.id());
+        var bill=bills.findBillByBookingId(b.id()).orElse(null);
+        var posted=actor.role().equals("HELPER")?earnings.getBookingEarnings(actor.id(),b.id()):null;
         return new View(b,b.status().equals("EN_ROUTE")&&timeline.arrivedAt()!=null?"ARRIVED":b.status(),timeline,read.tasks(b.id()),read.estimate(b.id()),
-            bills.findBillByBookingId(b.id()).orElse(null),actor.role().equals("HELPER")?earnings.getBookingEarnings(actor.id(),b.id()):null,overtime,
+            bill,posted,overtime,
             b.startedAt()==null?0:Math.max(0,Duration.between(b.startedAt(),b.endedAt()==null?now:b.endedAt()).getSeconds()),
-            "SERVER_JOB_SESSION","OWNED_PARTICIPANTS_ONLY","NOT_EXPOSED_POLICY_PENDING",now);
+            "SERVER_JOB_SESSION","OWNED_PARTICIPANTS_ONLY","NOT_EXPOSED_POLICY_PENDING",now,
+            bill==null?null:payments.getBillForUser(actor.id(),actor.role(),b.id()),posted!=null&&posted.totalElements()>0?"POSTED_PAYMENT_LEDGER":"NOT_VERIFIED_PAID");
     }
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public Page<View> render(Authentication auth,Page<Booking> bookings){return new Page<>(bookings.content().stream().map(b->render(auth,b)).toList(),bookings.page(),bookings.size(),bookings.totalElements(),bookings.dateBasis(),bookings.zone(),bookings.from(),bookings.to());}
