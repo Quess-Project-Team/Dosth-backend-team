@@ -327,6 +327,20 @@ class HelperWorkflowIntegrationTest {
         long h=helper(20,85),assigned=booking(null);dispatch.dispatch(assigned);dispatch.accept(auth(h,"HELPER"),assigned);
         assertThatThrownBy(()->jobs.cancel(auth(customer,"CUSTOMER"),assigned,"Changed plans")).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("CANCELLATION_POLICY_REQUIRED"));
     }
+    @Test void overtimeExpiryIsDurableAndRepeatedCustomerDecisionsDoNotExtendAgain(){
+        long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,code.code());
+        var approved=overtime.request(auth(h,"HELPER"),b,30);overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true);
+        var end=jdbc.queryForObject("SELECT occupied_end FROM helper_booking_reservations WHERE booking_id=?",OffsetDateTime.class,b);
+        overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true);
+        assertThat(jdbc.queryForObject("SELECT occupied_end FROM helper_booking_reservations WHERE booking_id=?",OffsetDateTime.class,b)).isEqualTo(end);
+        var expired=overtime.request(auth(h,"HELPER"),b,30);
+        jdbc.update("UPDATE helper_overtime_requests SET created_at=now()-interval '2 minutes',expires_at=now()-interval '1 second' WHERE id=?",expired.id());
+        assertThatThrownBy(()->overtime.decide(auth(customer,"CUSTOMER"),b,expired.id(),true)).isInstanceOf(HelperOvertimeService.OvertimeExpired.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM helper_overtime_requests WHERE id=?",String.class,expired.id())).isEqualTo("EXPIRED");
+        assertThatThrownBy(()->overtime.decide(auth(user("CUSTOMER"),"CUSTOMER"),b,approved.id(),true)).isInstanceOf(ApiException.class);
+        jobs.complete(auth(h,"HELPER"),b);
+        assertThat(overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true).status()).isEqualTo("APPROVED");
+    }
     @Test void automaticRecoveryRetainsFutureWakeupsAndDoesNotDuplicatePendingWork(){
         long b=booking(Instant.now().plusSeconds(172800));
         var recovery=new HelperWorkflowRecovery(jdbc,dispatch);recovery.recover();recovery.recover();
