@@ -185,6 +185,7 @@ public class AdminCustomerService {
                 customer.getId(),
                 customer.getFullName(),
                 customer.getPhone(),
+                customer.getEmail(),
                 toCustomerStatus(UserStatus.valueOf(customer.getStatus())),
                 customer.getRegisteredAt().atOffset(ZoneOffset.UTC)
         );
@@ -195,6 +196,7 @@ public class AdminCustomerService {
                 user.getId(),
                 profile == null ? null : profile.getFullName(),
                 user.getPhone(),
+                profile == null ? null : profile.getEmail(),
                 toCustomerStatus(user.getStatus()),
                 user.getCreatedAt()
         );
