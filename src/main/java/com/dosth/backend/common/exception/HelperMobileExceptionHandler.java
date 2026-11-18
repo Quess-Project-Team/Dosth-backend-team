@@ -26,7 +26,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {HelperMobileController.class, HelperCalculatedEarningsController.class, HelperWorkflowController.class, HelperReviewsController.class})
+@RestControllerAdvice(assignableTypes = {HelperMobileController.class, HelperCalculatedEarningsController.class, HelperWorkflowController.class, HelperReviewsController.class,com.dosth.backend.Controller.HelperEarningsController.class,com.dosth.backend.Controller.BookingBillController.class})
 public class HelperMobileExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(HelperMobileExceptionHandler.class);
 

@@ -1,7 +1,7 @@
 package com.dosth.backend.Controller;
 
 import com.dosth.backend.dto.HelperEarningsResponse;
-import com.dosth.backend.service.EarningsService;
+import com.dosth.backend.service.HelperLedgerReportingService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -16,15 +16,15 @@ import java.time.LocalDate;
 @RequestMapping("/api/v1/helpers/me/earnings")
 public class HelperEarningsController {
 
-    private final EarningsService earningsService;
+    private final HelperLedgerReportingService earningsService;
 
-    public HelperEarningsController(EarningsService earningsService) {
+    public HelperEarningsController(HelperLedgerReportingService earningsService) {
         this.earningsService = earningsService;
     }
 
     @GetMapping
     public ResponseEntity<HelperEarningsResponse> getEarnings(
-            @AuthenticationPrincipal Jwt jwt,
+            org.springframework.security.core.Authentication auth,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
@@ -32,8 +32,7 @@ public class HelperEarningsController {
             @RequestParam(required=false) String period,
             @RequestParam(defaultValue="UTC") String zone
     ) {
-        Long helperUserId = Long.valueOf(jwt.getSubject());
-        HelperEarningsResponse response = earningsService.getHelperEarnings(helperUserId, page, size,from,to,period,zone);
-        return ResponseEntity.ok(response);
+        HelperEarningsResponse response = earningsService.read(auth, page, size,from,to,period,zone);
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(response);
     }
 }
