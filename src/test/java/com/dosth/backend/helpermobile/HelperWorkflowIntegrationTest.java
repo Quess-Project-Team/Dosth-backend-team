@@ -219,7 +219,7 @@ class HelperWorkflowIntegrationTest {
         assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(HelperJobService.OtpRejected.class);
         assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
         Instant before=Instant.now();var started=jobs.start(auth(h,"HELPER"),b,otp.code());assertThat(started.startedAt()).isAfterOrEqualTo(before.minusMillis(1));
-        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,otp.code())).isInstanceOf(ApiException.class);
+        assertThat(jobs.start(auth(h,"HELPER"),b,otp.code()).startedAt()).isEqualTo(started.startedAt());
         var request=overtime.request(auth(h,"HELPER"),b,30);
         assertThatThrownBy(()->overtime.request(auth(h,"HELPER"),b,30)).isInstanceOf(ApiException.class);
         assertThat(overtime.decide(auth(customer,"CUSTOMER"),b,request.id(),true).status()).isEqualTo("APPROVED");
@@ -250,6 +250,21 @@ class HelperWorkflowIntegrationTest {
         for(int n=0;n<3;n++)jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
         assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(HelperJobOtpGuard.RateLimited.class);
         assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void startRetriesAreIdempotentAndCodesCannotStartAnotherBooking()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        String key="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:start:"+h+":"+b;
+        redis.opsForValue().set(key,"10",Duration.ofSeconds(60));
+        mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\""+otp.code()+"\"}"))
+            .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+        redis.delete(key);var started=jobs.start(auth(h,"HELPER"),b,otp.code());
+        assertThat(jobs.start(auth(h,"HELPER"),b,"0000000").startedAt()).isEqualTo(started.startedAt());
+        assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.started'",Integer.class,b)).isEqualTo(1);
+        long other=helper(20,85),another=assignedAndArrived(other);jobs.issueStartOtp(auth(customer,"CUSTOMER"),another);
+        assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),another,otp.code()+"0")).isInstanceOf(HelperJobService.OtpRejected.class);
+        assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),b,otp.code())).isInstanceOf(ApiException.class);
     }
     @Test void unapprovedOvertimeAndEarlyEstimatedBillsNeverBecomeCompletedActualBilling(){
         long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,otp.code());

@@ -88,6 +88,8 @@ public class HelperJobService {
     }
     @Transactional(noRollbackFor=OtpRejected.class) public Booking start(Authentication auth,long id,String code){
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
+        // A retry can recover the already-verified start; it cannot consume a code again or restart time.
+        if(b.status().equals("STARTED")&&b.startedAt()!=null&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND otp_verified_at IS NOT NULL AND start_otp_hash IS NULL)",Boolean.class,id)))return b;
         if(!b.status().equals("EN_ROUTE")||!hasEvent(id,"job.arrived"))throw conflict();
         if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
         otpGuard.check(actor.id(),id,false);
