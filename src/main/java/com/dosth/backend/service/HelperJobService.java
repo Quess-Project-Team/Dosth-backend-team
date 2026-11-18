@@ -28,12 +28,16 @@ public class HelperJobService {
     private final HelperWorkflowProperties policy;
     private final PasswordEncoder passwords;
     private final Clock clock;
+    private final HelperJobOtpGuard otpGuard;
+    private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
     public HelperJobService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             HelperWorkflowEvents events,HelperDispatchService dispatch,HelperWorkflowProperties policy,
-            PasswordEncoder passwords,@Qualifier("helperMobileClock") Clock clock){
+            PasswordEncoder passwords,@Qualifier("helperMobileClock") Clock clock,HelperJobOtpGuard otpGuard,
+            org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery){
         this.jdbc=jdbc;this.bookings=bookings;this.actors=actors;this.events=events;this.dispatch=dispatch;
         this.policy=policy;this.passwords=passwords;this.clock=clock;
+        this.otpGuard=otpGuard;this.otpDelivery=otpDelivery;
     }
     @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.participant(auth,false),id,false);}
     @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.participant(auth,false),page,size,state);}
@@ -52,6 +56,18 @@ public class HelperJobService {
         if(!hasEvent(id,"job.arrived"))record(b,actor.id(),"job.arrived",clock.instant());return b;
     }
     public record IssuedOtp(String code,Instant expiresAt){@Override public String toString(){return "IssuedOtp[REDACTED]";}}
+    public record OtpDeliveryResult(String status,Instant expiresAt){}
+    /** Shared Customer module calls this boundary after authenticating the owner; never expose codes to Helpers. */
+    @Transactional public OtpDeliveryResult deliverStartOtp(Authentication customer,long id){
+        var actor=actors.participant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        bookings.owned(actor,id,true);
+        var provider=otpDelivery.getIfAvailable();
+        if(provider==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DELIVERY_UNCONFIGURED","Customer job code delivery is not configured");
+        var issued=issueStartOtp(customer,id);
+        try{provider.deliver(actor.id(),id,issued.code(),issued.expiresAt());}
+        catch(RuntimeException failure){throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DELIVERY_UNAVAILABLE","Customer job code delivery could not be accepted");}
+        return new OtpDeliveryResult("PROVIDER_ACCEPTED",issued.expiresAt());
+    }
     /** Customer Booking integration hook. The caller must deliver only to the authenticated Customer. */
     @Transactional public IssuedOtp issueStartOtp(Authentication customer,long id){
         var actor=actors.participant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
@@ -59,7 +75,8 @@ public class HelperJobService {
         // Rotating a code never resets the booking's attempt budget or unlocks a locked session.
         var locked=jdbc.queryForList("SELECT otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
         if(!locked.isEmpty()&&(locked.getFirst().get("otp_locked_at")!=null||locked.getFirst().get("otp_verified_at")!=null))throw conflict();
-        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));Instant expiry=clock.instant().plusSeconds(300);
+        otpGuard.check(actor.id(),id,true);
+        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));Instant expiry=clock.instant().plus(otpGuard.ttl());
         jdbc.update("""
             INSERT INTO job_sessions(booking_id,start_otp_hash,otp_expires_at) VALUES (?,?,?)
             ON CONFLICT(booking_id) DO UPDATE SET start_otp_hash=excluded.start_otp_hash,otp_expires_at=excluded.otp_expires_at
@@ -73,6 +90,7 @@ public class HelperJobService {
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
         if(!b.status().equals("EN_ROUTE")||!hasEvent(id,"job.arrived"))throw conflict();
         if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
+        otpGuard.check(actor.id(),id,false);
         var rows=jdbc.queryForList("SELECT * FROM job_sessions WHERE booking_id=? FOR UPDATE",id);
         if(rows.isEmpty())throw new OtpRejected();var s=rows.getFirst();
         if(s.get("otp_locked_at")!=null||s.get("otp_verified_at")!=null||s.get("started_at")!=null)throw new OtpRejected();

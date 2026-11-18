@@ -33,6 +33,10 @@ public class HelperMobileExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handle(Exception error, HttpServletRequest request) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if(cause instanceof com.dosth.backend.service.HelperJobOtpGuard.RateLimited limited){
+                var result=response(limited.getStatus(),limited.getCode(),limited.getMessage(),null,request);
+                return ResponseEntity.status(result.getStatusCode()).headers(result.getHeaders()).header("Retry-After",Integer.toString(limited.retryAfterSeconds())).body(result.getBody());
+            }
             if (cause instanceof ApiException api) return response(api.getStatus(), api.getCode(), api.getMessage(), api.getFieldErrors(), request);
         }
         if (error instanceof MethodArgumentNotValidException invalid) {

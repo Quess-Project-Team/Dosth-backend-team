@@ -77,7 +77,7 @@ class HelperWorkflowIntegrationTest {
         category=jdbc.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Synthetic-"+UUID.randomUUID());
         customer=user("CUSTOMER");
     }
-    @AfterEach void ephemeralCleanup(){for(long h:helpers)presence.offline(h);for(String f:files)storage.delete(f);}
+    @AfterEach void ephemeralCleanup(){for(long h:helpers)presence.offline(h);for(String f:files)storage.delete(f);var keys=redis.keys("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:*");if(keys!=null&&!keys.isEmpty())redis.delete(keys);}
     @Test void exactV1ThroughV8MigrateWithoutPaymentDuplication(){
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class)).isEqualTo(2);
@@ -241,6 +241,15 @@ class HelperWorkflowIntegrationTest {
         for(int n=0;n<4;n++)assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(HelperJobService.OtpRejected.class);
         assertThat(jdbc.queryForObject("SELECT otp_locked_at IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
         assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+    }
+    @Test void customerJobOtpBoundaryEnforcesOwnerDeliveryConfigurationAndTimeLimits(){
+        long h=helper(20,85),b=assignedAndArrived(h);
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(user("CUSTOMER"),"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->jobs.deliverStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OTP_DELIVERY_UNCONFIGURED"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+        for(int n=0;n<3;n++)jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(HelperJobOtpGuard.RateLimited.class);
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
     }
     @Test void unapprovedOvertimeAndEarlyEstimatedBillsNeverBecomeCompletedActualBilling(){
         long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,otp.code());
