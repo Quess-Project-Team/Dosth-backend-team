@@ -45,5 +45,12 @@ public final class HelperWorkflowDtos {
     public record DeviceResult(String installationId,String platform,boolean active){}
     public record Created(long id){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt){}
+    public record Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt,
+            Instant serverTime,int schemaVersion,String reconcilePath,String deliverySemantics){
+        public Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt){
+            this(eventId,recipientUserId,bookingId,type,occurredAt,Instant.now(),1,
+                type.startsWith("dispatch.")?"/api/v1/helpers/me/job-requests":"/api/v1/bookings/"+bookingId,
+                "AT_LEAST_ONCE_REST_AUTHORITATIVE");
+        }
+    }
 }
