@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -26,12 +27,16 @@ public class HelperMobileService {
     private final HelperMobilePresenceStore presence;
     private final HelperMobileProperties properties;
     private final Clock clock;
+    private final EarningsService postedEarnings;
+    private final String reportingZone;
 
     public HelperMobileService(HelperMobileActor actors, HelperMobileRepository repository,
             HelperEligibilityService eligibility, HelperMobilePresenceStore presence,
-            HelperMobileProperties properties, @Qualifier("helperMobileClock") Clock clock) {
+            HelperMobileProperties properties, @Qualifier("helperMobileClock") Clock clock,
+            EarningsService postedEarnings, @Value("${helper.reporting.zone:UTC}") String reportingZone) {
         this.actors = actors; this.repository = repository; this.eligibility = eligibility;
         this.presence = presence; this.properties = properties; this.clock = clock;
+        this.postedEarnings=postedEarnings; this.reportingZone=reportingZone;
     }
 
     @Transactional
@@ -51,7 +56,8 @@ public class HelperMobileService {
         long id = actors.requireHelper(auth, false);
         return new Dashboard(repository.profile(id), availability(id, clock.instant(), true),
                 repository.completedJobs(id), repository.activeBookingCount(id), repository.activeBookings(id),
-                repository.earnings(id, null, null, 0, 1).totals());
+                repository.earnings(id, null, null, 0, 1).totals(),
+                postedEarnings.getHelperEarnings(id,0,1,null,null,"TODAY",reportingZone),clock.instant());
     }
 
     @Transactional

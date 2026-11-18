@@ -80,7 +80,8 @@ public final class HelperMobileDtos {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Dashboard(Profile profile, Availability availability, long completedJobs,
-            long activeBookingCount, List<ActiveBooking> activeBookings, EarningsTotals earnings) {}
+            long activeBookingCount, List<ActiveBooking> activeBookings, EarningsTotals earnings,
+            HelperEarningsResponse todayEarnings, Instant serverTime) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record EarningsTotals(long billedJobs, long unbilledCompletedJobsAllTime,
