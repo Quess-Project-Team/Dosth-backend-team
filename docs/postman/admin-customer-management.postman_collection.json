@@ -1,0 +1,155 @@
+{
+  "info": {
+    "_postman_id": "d6fb3b4e-b130-4d0b-a5d8-6ab5bb5dff9c",
+    "name": "DOSTH Admin Customer Management",
+    "description": "Requests for implemented admin customer endpoints. Set baseUrl and adminAccessToken. Customer creation and deletion are intentionally omitted; creation is blocked pending email-source and onboarding decisions.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{adminAccessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080/api/v1"
+    },
+    {
+      "key": "adminAccessToken",
+      "value": ""
+    },
+    {
+      "key": "customerId",
+      "value": "10002"
+    },
+    {
+      "key": "page",
+      "value": "0"
+    },
+    {
+      "key": "size",
+      "value": "20"
+    },
+    {
+      "key": "search",
+      "value": "Anita"
+    }
+  ],
+  "item": [
+    {
+      "name": "List customers",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/admin/customers?page={{page}}&size={{size}}",
+        "description": "Returns the existing content/page pagination contract. Search currently matches full name and phone only; the schema has no authoritative customer email source."
+      },
+      "response": []
+    },
+    {
+      "name": "Search and filter blocked customers",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/admin/customers?search={{search}}&status=BLOCKED&page={{page}}&size={{size}}",
+        "description": "BLOCKED includes internal SUSPENDED and DEACTIVATED customers. ACTIVE and ALL are also accepted status filters."
+      },
+      "response": []
+    },
+    {
+      "name": "Customer summary",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/admin/customers/summary",
+        "description": "Global database-backed totalCustomers, activeCustomers, and blockedCustomers counts."
+      },
+      "response": []
+    },
+    {
+      "name": "Get customer details",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/admin/customers/{{customerId}}",
+        "description": "Returns the customer response DTO. fullName can be null; email is not currently stored or returned."
+      },
+      "response": []
+    },
+    {
+      "name": "Update customer full name",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Anita Rao\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/admin/customers/{{customerId}}"
+      },
+      "response": []
+    },
+    {
+      "name": "Set internal customer status",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"SUSPENDED\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/admin/customers/{{customerId}}/status",
+        "description": "This legacy administrative endpoint accepts ACTIVE, SUSPENDED, or DEACTIVATED. Customer response status is normalized to ACTIVE or BLOCKED."
+      },
+      "response": []
+    },
+    {
+      "name": "Block customer",
+      "request": {
+        "method": "PATCH",
+        "header": [],
+        "url": "{{baseUrl}}/admin/customers/{{customerId}}/block",
+        "description": "No request body. Sets the internal status to SUSPENDED and records the status change."
+      },
+      "response": []
+    },
+    {
+      "name": "Unblock customer",
+      "request": {
+        "method": "PATCH",
+        "header": [],
+        "url": "{{baseUrl}}/admin/customers/{{customerId}}/unblock",
+        "description": "No request body. Sets the internal status to ACTIVE and records the status change when it changes."
+      },
+      "response": []
+    }
+  ]
+}

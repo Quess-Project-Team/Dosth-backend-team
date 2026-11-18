@@ -3,6 +3,7 @@ package com.dosth.backend.Controller;
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
 import com.dosth.backend.dto.AdminCustomerStatusRequest;
+import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
 import com.dosth.backend.service.AdminCustomerService;
 import java.time.LocalDate;
@@ -25,8 +26,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.dosth.backend.entity.UserStatus;
-
 @Validated
 @RestController
 @RequestMapping("/api/v1/admin/customers")
@@ -43,7 +42,7 @@ public class AdminCustomerController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) @Size(max = 100) String search,
-            @RequestParam(required = false) UserStatus status,
+            @RequestParam(required = false) @Size(max = 20) String status,
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate registeredFrom,
             @RequestParam(required = false)
@@ -61,6 +60,11 @@ public class AdminCustomerController {
                 sortBy,
                 direction
         );
+    }
+
+    @GetMapping("/summary")
+    public AdminCustomerSummaryResponse getCustomerSummary() {
+        return adminCustomerService.getCustomerSummary();
     }
 
     @GetMapping("/{id}")
@@ -92,6 +96,22 @@ public class AdminCustomerController {
                 id,
                 request.status()
         );
+    }
+
+    @PatchMapping("/{id}/block")
+    public AdminCustomerResponse blockCustomer(
+            @PathVariable @Min(1) Long id,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return adminCustomerService.blockCustomer(adminId(jwt), id);
+    }
+
+    @PatchMapping("/{id}/unblock")
+    public AdminCustomerResponse unblockCustomer(
+            @PathVariable @Min(1) Long id,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return adminCustomerService.unblockCustomer(adminId(jwt), id);
     }
 
     private Long adminId(Jwt jwt) {

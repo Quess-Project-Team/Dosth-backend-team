@@ -2,7 +2,10 @@ package com.dosth.backend.service;
 
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
+import com.dosth.backend.dto.AdminCustomerStatus;
+import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
+import com.dosth.backend.dto.CustomerStatusSummary;
 import com.dosth.backend.repository.AdminCustomerAuditRepository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -49,7 +52,7 @@ public class AdminCustomerService {
             int page,
             int size,
             String search,
-            UserStatus status,
+            String status,
             LocalDate registeredFrom,
             LocalDate registeredTo,
             String sortBy,
@@ -64,6 +67,7 @@ public class AdminCustomerService {
 
         String normalizedSortBy = normalizeSortBy(sortBy);
         String normalizedDirection = normalizeDirection(direction);
+        String normalizedStatus = normalizeStatus(status);
         OffsetDateTime from = registeredFrom == null
                 ? null
                 : registeredFrom.atStartOfDay().atOffset(ZoneOffset.UTC);
@@ -73,7 +77,7 @@ public class AdminCustomerService {
         String normalizedSearch = search == null || search.isBlank() ? null : search.trim();
 
         Page<CustomerSummaryProjection> customers = userRepository.searchCustomers(
-                status == null ? null : status.name(),
+                normalizedStatus,
                 normalizedSearch,
                 from,
                 toExclusive,
@@ -91,6 +95,16 @@ public class AdminCustomerService {
                 responsePage.getTotalPages(),
                 responsePage.isFirst(),
                 responsePage.isLast()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public AdminCustomerSummaryResponse getCustomerSummary() {
+        CustomerStatusSummary summary = userRepository.countCustomerSummary();
+        return new AdminCustomerSummaryResponse(
+                toLong(summary.getTotalCustomers()),
+                toLong(summary.getActiveCustomers()),
+                toLong(summary.getBlockedCustomers())
         );
     }
 
@@ -141,6 +155,16 @@ public class AdminCustomerService {
         return toResponse(customer);
     }
 
+    @Transactional
+    public AdminCustomerResponse blockCustomer(Long adminId, Long customerId) {
+        return updateCustomerStatus(adminId, customerId, UserStatus.SUSPENDED);
+    }
+
+    @Transactional
+    public AdminCustomerResponse unblockCustomer(Long adminId, Long customerId) {
+        return updateCustomerStatus(adminId, customerId, UserStatus.ACTIVE);
+    }
+
     private User findCustomer(Long customerId) {
         User user = userRepository.findById(customerId)
                 .filter(candidate -> candidate.getRole() == UserRole.CUSTOMER)
@@ -161,7 +185,7 @@ public class AdminCustomerService {
                 customer.getId(),
                 customer.getFullName(),
                 customer.getPhone(),
-                UserStatus.valueOf(customer.getStatus()),
+                toCustomerStatus(UserStatus.valueOf(customer.getStatus())),
                 customer.getRegisteredAt().atOffset(ZoneOffset.UTC)
         );
     }
@@ -171,9 +195,35 @@ public class AdminCustomerService {
                 user.getId(),
                 profile == null ? null : profile.getFullName(),
                 user.getPhone(),
-                user.getStatus(),
+                toCustomerStatus(user.getStatus()),
                 user.getCreatedAt()
         );
+    }
+
+    private AdminCustomerStatus toCustomerStatus(UserStatus status) {
+        return status == UserStatus.ACTIVE
+                ? AdminCustomerStatus.ACTIVE
+                : AdminCustomerStatus.BLOCKED;
+    }
+
+    private String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+
+        String candidate = status.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (candidate) {
+            case "ALL" -> null;
+            case "ACTIVE", "BLOCKED", "SUSPENDED", "DEACTIVATED" -> candidate;
+            default -> throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "status must be ACTIVE, BLOCKED, SUSPENDED, DEACTIVATED, or ALL"
+            );
+        };
+    }
+
+    private static long toLong(Number value) {
+        return value == null ? 0L : value.longValue();
     }
 
     private String normalizeSortBy(String sortBy) {

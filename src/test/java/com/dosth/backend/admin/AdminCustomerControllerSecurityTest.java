@@ -79,6 +79,18 @@ class AdminCustomerControllerSecurityTest {
     }
 
     @Test
+    void allowsAdminRoleToRequestBlockedCustomers() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/customers")
+                        .queryParam("status", "BLOCKED")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        verify(adminCustomerService).listCustomers(
+                0, 20, null, "BLOCKED", null, null, "createdAt", "DESC"
+        );
+    }
+
+    @Test
     void rejectsInvalidPaginationParameters() throws Exception {
         mockMvc.perform(get("/api/v1/admin/customers")
                         .queryParam("size", "101")

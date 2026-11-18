@@ -2,7 +2,10 @@ package com.dosth.backend.admin;
 
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
+import com.dosth.backend.dto.AdminCustomerStatus;
+import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
+import com.dosth.backend.dto.CustomerStatusSummary;
 import com.dosth.backend.repository.AdminCustomerAuditRepository;
 import com.dosth.backend.service.AdminCustomerService;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -70,17 +74,80 @@ class AdminCustomerServiceTest {
         )).thenReturn(new PageImpl<>(List.of(result), PageRequest.of(1, 10), 11));
 
         AdminCustomerPageResponse response = service.listCustomers(
-                1, 10, " test ", UserStatus.ACTIVE, null, null, "fullName", "asc"
+                1, 10, " test ", "active", null, null, "fullName", "asc"
         );
 
         assertThat(response.content()).singleElement().satisfies(customerResponse -> {
             assertThat(customerResponse.id()).isEqualTo(42L);
             assertThat(customerResponse.fullName()).isEqualTo("Test Customer");
-            assertThat(customerResponse.status()).isEqualTo(UserStatus.ACTIVE);
+            assertThat(customerResponse.status()).isEqualTo(AdminCustomerStatus.ACTIVE);
+            assertThat(customerResponse.registeredAt())
+                    .isEqualTo(OffsetDateTime.parse("2026-01-02T03:04:05Z"));
         });
         assertThat(response.page()).isEqualTo(1);
         assertThat(response.totalElements()).isEqualTo(11);
         assertThat(response.totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void listCustomersMapsBlockedFilterToInternalStatusesAndResponse() {
+        CustomerSummaryProjection result = org.mockito.Mockito.mock(CustomerSummaryProjection.class);
+        when(result.getId()).thenReturn(43L);
+        when(result.getFullName()).thenReturn("Blocked Customer");
+        when(result.getPhone()).thenReturn("+910000000043");
+        when(result.getStatus()).thenReturn("DEACTIVATED");
+        when(result.getRegisteredAt()).thenReturn(OffsetDateTime.parse("2026-01-03T03:04:05Z").toInstant());
+        when(userRepository.searchCustomers(
+                "BLOCKED",
+                null,
+                null,
+                null,
+                "createdAt",
+                "DESC",
+                PageRequest.of(0, 20)
+        )).thenReturn(new PageImpl<>(List.of(result), PageRequest.of(0, 20), 1));
+
+        AdminCustomerPageResponse response = service.listCustomers(
+                0, 20, null, " blocked ", null, null, null, null
+        );
+
+        assertThat(response.content()).singleElement().satisfies(customerResponse ->
+                assertThat(customerResponse.status()).isEqualTo(AdminCustomerStatus.BLOCKED)
+        );
+    }
+
+    @Test
+    void getCustomerSummaryCountsActiveAndBlockedCustomers() {
+        CustomerStatusSummary summary = org.mockito.Mockito.mock(CustomerStatusSummary.class);
+        when(summary.getTotalCustomers()).thenReturn(10L);
+        when(summary.getActiveCustomers()).thenReturn(7L);
+        when(summary.getBlockedCustomers()).thenReturn(3L);
+        when(userRepository.countCustomerSummary()).thenReturn(summary);
+
+        AdminCustomerSummaryResponse response = service.getCustomerSummary();
+
+        assertThat(response.totalCustomers()).isEqualTo(10L);
+        assertThat(response.activeCustomers()).isEqualTo(7L);
+        assertThat(response.blockedCustomers()).isEqualTo(3L);
+    }
+
+    @Test
+    void blockAndUnblockCustomersUseStatusTransitionsAndAudit() {
+        User customer = customer();
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        AtomicReference<UserStatus> status = new AtomicReference<>(UserStatus.ACTIVE);
+        when(customer.getStatus()).thenAnswer(invocation -> status.get());
+        doAnswer(invocation -> {
+            status.set(invocation.getArgument(0));
+            return null;
+        }).when(customer).changeStatus(any(UserStatus.class));
+
+        service.blockCustomer(1L, 42L);
+        service.unblockCustomer(1L, 42L);
+
+        verify(userRepository, times(2)).save(customer);
+        verify(auditRepository).recordStatusChange(1L, 42L, UserStatus.ACTIVE, UserStatus.SUSPENDED);
+        verify(auditRepository).recordStatusChange(1L, 42L, UserStatus.SUSPENDED, UserStatus.ACTIVE);
     }
 
     @Test
@@ -161,7 +228,7 @@ class AdminCustomerServiceTest {
                 UserStatus.SUSPENDED
         );
 
-        assertThat(response.status()).isEqualTo(UserStatus.SUSPENDED);
+        assertThat(response.status()).isEqualTo(AdminCustomerStatus.BLOCKED);
         verify(userRepository).save(customer);
         verify(auditRepository).recordStatusChange(
                 1L, 42L, UserStatus.ACTIVE, UserStatus.SUSPENDED
@@ -172,6 +239,17 @@ class AdminCustomerServiceTest {
     void listCustomersRejectsUnsupportedSortFields() {
         assertThatThrownBy(() -> service.listCustomers(
                 0, 20, null, null, null, null, "phone; drop table users", "ASC"
+        ))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(exception -> assertThat(
+                        ((ResponseStatusException) exception).getStatusCode()
+                ).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void listCustomersRejectsUnsupportedStatusFilters() {
+        assertThatThrownBy(() -> service.listCustomers(
+                0, 20, null, "PENDING", null, null, null, null
         ))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(exception -> assertThat(
