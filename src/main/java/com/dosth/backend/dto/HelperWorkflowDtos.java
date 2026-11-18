@@ -17,6 +17,8 @@ public final class HelperWorkflowDtos {
             BigDecimal hourlyRate,Instant startedAt,Instant endedAt){}
     public record Page<T>(List<T> content,int page,int size,long totalElements){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record OfferDecision(long bookingId,String status,Instant respondedAt,Instant serverTime){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Offer(long id,long bookingId,String status,Instant createdAt,Instant expiresAt,
             String category,BigDecimal estimatedHours,BigDecimal estimateAmount,Double latitude,Double longitude,
             String bookingType,Instant scheduledAt,List<com.dosth.backend.service.HelperBookingReadSupport.Task> tasks,

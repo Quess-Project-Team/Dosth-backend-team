@@ -73,14 +73,18 @@ public class HelperDispatchService {
         events.emit(b.id(),null,"dispatch.work",now);
     }
     @Transactional public Booking accept(Authentication auth,long bookingId){
-        long helper=actors.requireHelper(auth,true);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+        long helper=actors.requireHelper(auth,true);
+        requireOffered(helper,bookingId);
+        Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
         if(Objects.equals(b.helperId(),helper)&&!b.status().equals("SEARCHING")&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
-        if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw conflict();
+        if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
         var current=presence.read(helper,now);
         if(!eligibility.check(helper).eligible()||!current.online()||current.location()==null||!current.location().freshUntil().isAfter(now))
             throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An online approved Helper with a fresh location is required");
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE helper_id=? AND category_id=? AND c.active)",Boolean.class,helper,b.categoryId())))throw conflict();
-        Long offer=jdbc.query("SELECT id FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='PENDING' AND expires_at>? FOR UPDATE",(r,n)->r.getLong(1),b.id(),helper,at(now)).stream().findFirst().orElseThrow(HelperBookingRepository::conflict);
+        var offered=ownOffer(helper,b.id());
+        if(!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
+        Long offer=offered.id();
         schedules.reserve(helper,b,now);
         int won=jdbc.update("UPDATE bookings SET helper_id=?,status='ASSIGNED',assigned_at=?,updated_at=? WHERE id=? AND status='SEARCHING' AND helper_id IS NULL",helper,at(now),at(now),b.id());if(won!=1)throw conflict();
         jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
@@ -88,12 +92,26 @@ public class HelperDispatchService {
         jdbc.update("UPDATE helper_dispatch_attempts SET status='ASSIGNED' WHERE booking_id=? AND status='OPEN'",b.id());
         bookings.event(b.id(),helper,"booking.assigned",now);events.emit(b.id(),helper,"booking.assigned",now);return bookings.find(b.id(),false);
     }
-    @Transactional public void reject(Authentication auth,long bookingId){
-        long helper=actors.requireHelper(auth,true);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+    @Transactional public OfferDecision reject(Authentication auth,long bookingId){
+        long helper=actors.requireHelper(auth,true);requireOffered(helper,bookingId);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+        var offered=ownOffer(helper,b.id());
+        if(offered.status().equals("REJECTED"))return new OfferDecision(b.id(),"REJECTED",offered.respondedAt(),now);
+        if(!b.status().equals("SEARCHING")||!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
         int changed=jdbc.update("UPDATE helper_job_offers SET status='REJECTED',responded_at=? WHERE booking_id=? AND helper_id=? AND status='PENDING' AND expires_at>?",at(now),b.id(),helper,at(now));
         if(changed==0&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='REJECTED')",Boolean.class,b.id(),helper)))throw conflict();
         events.emit(b.id(),null,"dispatch.timeout",now);
+        return new OfferDecision(b.id(),"REJECTED",ownOffer(helper,b.id()).respondedAt(),now);
     }
+    private record OwnedOffer(long id,String status,Instant expiresAt,Instant respondedAt){}
+    private void requireOffered(long helper,long booking){
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE helper_id=? AND booking_id=?)",Boolean.class,helper,booking)))
+            throw new ApiException(HttpStatus.NOT_FOUND,"JOB_OFFER_NOT_FOUND","Job offer is unavailable");
+    }
+    private OwnedOffer ownOffer(long helper,long booking){return jdbc.query("SELECT id,status,expires_at,responded_at FROM helper_job_offers WHERE helper_id=? AND booking_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE",(r,n)->{
+        var responded=r.getObject(4,OffsetDateTime.class);return new OwnedOffer(r.getLong(1),r.getString(2),r.getObject(3,OffsetDateTime.class).toInstant(),responded==null?null:responded.toInstant());
+    },helper,booking).getFirst();}
+    private ApiException offerUnavailable(OwnedOffer offer,Instant now){return new ApiException(HttpStatus.CONFLICT,
+        offer.status().equals("EXPIRED")||offer.status().equals("PENDING")&&!offer.expiresAt().isAfter(now)?"JOB_OFFER_EXPIRED":"JOB_OFFER_UNAVAILABLE","Job offer is no longer actionable");}
     public void withdraw(long booking,Long winner,Instant now){
         var losers=jdbc.query("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING' AND (?::bigint IS NULL OR helper_id<>?) RETURNING helper_id",(r,n)->r.getLong(1),at(now),booking,winner,winner);
         for(long loser:losers)events.emit(booking,loser,"dispatch.withdrawn",now);

@@ -19,7 +19,7 @@ public class HelperWorkflowController {
             HelperOvertimeService overtime,HelperFeedbackService feedback,HelperDeviceService devices){this.dispatch=dispatch;this.schedules=schedules;this.jobs=jobs;this.overtime=overtime;this.feedback=feedback;this.devices=devices;}
     @GetMapping("/helpers/me/job-requests") public ResponseEntity<Page<Offer>> offers(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size){return ok(dispatch.offers(a,page,size));}
     @PostMapping("/bookings/{id}/accept") public ResponseEntity<Booking> accept(Authentication a,@PathVariable long id){return ok(dispatch.accept(a,id));}
-    @PostMapping("/bookings/{id}/reject") public ResponseEntity<Void> reject(Authentication a,@PathVariable long id){dispatch.reject(a,id);return ok(null);}
+    @PostMapping("/bookings/{id}/reject") public ResponseEntity<OfferDecision> reject(Authentication a,@PathVariable long id){return ok(dispatch.reject(a,id));}
     @GetMapping("/bookings/{id}") public ResponseEntity<Booking> details(Authentication a,@PathVariable long id){return ok(jobs.details(a,id));}
     @GetMapping("/bookings") public ResponseEntity<Page<Booking>> list(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(required=false)String state){return ok(jobs.list(a,page,size,state));}
     @PostMapping("/bookings/{id}/en-route") public ResponseEntity<Booking> enRoute(Authentication a,@PathVariable long id){return ok(jobs.enRoute(a,id));}

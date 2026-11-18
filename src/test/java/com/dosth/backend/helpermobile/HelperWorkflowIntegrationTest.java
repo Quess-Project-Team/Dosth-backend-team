@@ -188,6 +188,18 @@ class HelperWorkflowIntegrationTest {
             .andExpect(jsonPath("$.content[0].server_time").isString());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
     }
+    @Test void offerDecisionsArePrivateTypedAndRejectionRetriesDoNotDuplicateDispatchWork(){
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        long outsider=helper(20,85);
+        assertThatThrownBy(()->dispatch.accept(auth(outsider,"HELPER"),b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OFFER_NOT_FOUND"));
+        var first=dispatch.reject(auth(h,"HELPER"),b);var second=dispatch.reject(auth(h,"HELPER"),b);
+        assertThat(second.respondedAt()).isEqualTo(first.respondedAt());
+        assertThat(second.status()).isEqualTo("REJECTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id=? AND event_type='dispatch.timeout'",Integer.class,b)).isEqualTo(2);
+        long expired=booking(null);dispatch.dispatch(expired);
+        jdbc.update("UPDATE helper_job_offers SET created_at=now()-interval '2 minutes',expires_at=now()-interval '1 second' WHERE booking_id=?",expired);
+        assertThatThrownBy(()->dispatch.accept(auth(h,"HELPER"),expired)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OFFER_EXPIRED"));
+    }
     @Test void oneHelperCannotAcceptOverlappingScheduledBookings()throws Exception{
         long h=helper(20,85);Instant start=Instant.now().plusSeconds(3600);schedules.save(auth(h,"HELPER"),List.of(new Window(start.minusSeconds(600),start.plusSeconds(14400),"Asia/Kolkata")));
         long b1=booking(start),b2=booking(start);dispatch.dispatch(b1);dispatch.dispatch(b2);
