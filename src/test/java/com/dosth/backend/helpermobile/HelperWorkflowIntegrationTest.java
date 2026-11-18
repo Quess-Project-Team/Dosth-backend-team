@@ -82,6 +82,37 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class)).isEqualTo(2);
     }
+    @Test void activeV7MatchesVerifiedPaymentPrAndV8RemainsInactive()throws Exception{
+        String filename="V7__create_payments_and_ledger_schema.sql";
+        var process=new ProcessBuilder("git","show",HelperWorkflowTestMigrations.PAYMENT_COMMIT+":src/main/resources/db/migration/"+filename).start();
+        byte[] verified=process.getInputStream().readAllBytes();assertThat(process.waitFor()).isZero();
+        // Git may check SQL out with CRLF on Windows; Flyway's logical content must remain identical.
+        String source=java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration",filename)).replace("\r\n","\n");
+        assertThat(source).isEqualTo(new String(verified,java.nio.charset.StandardCharsets.UTF_8).replace("\r\n","\n"));
+        assertThat(java.nio.file.Files.exists(java.nio.file.Path.of("src/main/resources/db/migration/V8__add_helper_mobile_workflows.sql"))).isFalse();
+    }
+    @Test void parallelStartAndCompletionRetriesProduceOneTimelineAndOneBill()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        assertThat(race(()->jobs.start(auth(h,"HELPER"),b,code.code()),()->jobs.start(auth(h,"HELPER"),b,code.code()))).containsExactly(true,true);
+        assertThat(race(()->jobs.complete(auth(h,"HELPER"),b),()->jobs.complete(auth(h,"HELPER"),b))).containsExactly(true,true);
+        for(String type:List.of("job.started","job.completed"))assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type=?",Integer.class,b,type)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+    }
+    @Test void committedAccountDeactivationWinsAgainstWaitingAcceptance()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        ExecutorService pool=Executors.newFixedThreadPool(2);CountDownLatch locked=new CountDownLatch(1),release=new CountDownLatch(1);
+        try{
+            var deactivated=pool.submit(()->new TransactionTemplate(transactions).execute(tx->{
+                jdbc.update("UPDATE users SET status='DEACTIVATED' WHERE id=?",h);locked.countDown();
+                try{if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Test release timed out");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}return true;
+            }));
+            assertThat(locked.await(5,TimeUnit.SECONDS)).isTrue();
+            var acceptance=pool.submit(()->{try{dispatch.accept(auth(h,"HELPER"),b);return true;}catch(ApiException denied){return false;}});
+            release.countDown();assertThat(deactivated.get(10,TimeUnit.SECONDS)).isTrue();assertThat(acceptance.get(10,TimeUnit.SECONDS)).isFalse();
+            assertThat(jdbc.queryForObject("SELECT helper_id FROM bookings WHERE id=?",Long.class,b)).isNull();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE booking_id=?",Integer.class,b)).isZero();
+        }finally{release.countDown();pool.shutdownNow();}
+    }
     @Test void upgradingVerifiedV7PreservesPreexistingRowsAndAddsOnlyHelperWorkflowSchema()throws Exception{
         String schema="helper_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var baseline=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)

@@ -21,9 +21,11 @@ public class HelperBookingViewService {
     private final JdbcTemplate jdbc;private final HelperWorkflowActor actors;private final HelperBookingReadSupport read;
     private final BillService bills;private final EarningsService earnings;private final Clock clock;
     private final PaymentService payments;
-    public HelperBookingViewService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingReadSupport read,BillService bills,EarningsService earnings,@Qualifier("helperMobileClock")Clock clock,PaymentService payments){
+    private final com.dosth.backend.repository.HelperBookingRepository bookings;
+    public HelperBookingViewService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingReadSupport read,BillService bills,EarningsService earnings,@Qualifier("helperMobileClock")Clock clock,PaymentService payments,com.dosth.backend.repository.HelperBookingRepository bookings){
         this.jdbc=jdbc;this.actors=actors;this.read=read;this.bills=bills;this.earnings=earnings;this.clock=clock;
         this.payments=payments;
+        this.bookings=bookings;
     }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Timeline(Instant createdAt,Instant assignedAt,Instant enRouteAt,Instant arrivedAt,Instant startedAt,Instant completedAt,Instant cancelledAt){}
@@ -33,9 +35,9 @@ public class HelperBookingViewService {
             List<OvertimeResult> overtimeRequests,long elapsedSeconds,String durationBasis,String locationVisibility,String customerContactVisibility,Instant serverTime,
             BookingBillResponse billingSummary,String earningsState){}
     @Transactional(isolation=Isolation.REPEATABLE_READ)
-    public View render(Authentication auth,Booking b){
+    public View render(Authentication auth,Booking snapshot){
         var actor=actors.participant(auth,false);
-        if(actor.role().equals("HELPER")?!java.util.Objects.equals(b.helperId(),actor.id()):b.customerId()!=actor.id())throw HelperWorkflowActor.denied();
+        var b=bookings.owned(actor,snapshot.id(),false);
         var timeline=jdbc.queryForObject("""
             SELECT b.created_at,b.assigned_at,
             (SELECT min(occurred_at) FROM booking_events WHERE booking_id=b.id AND event_type='job.en_route') en_route,
