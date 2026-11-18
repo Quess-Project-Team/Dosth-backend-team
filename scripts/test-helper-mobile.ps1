@@ -21,7 +21,8 @@ if (-not (Test-Path -LiteralPath './mvnw.cmd')) { throw 'Run from the DOSTH back
 $names = @('DOSTH_HELPER_MOBILE_TEST_URL', 'SPRING_DATASOURCE_URL', 'SPRING_DATA_REDIS_HOST',
     'SPRING_DATA_REDIS_PORT', 'SPRING_DATA_REDIS_DATABASE', 'JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY',
     'DOSTH_KYC_UPLOAD_DIR', 'SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE', 'SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE',
-    'PAYMENT_GATEWAY_PROVIDER', 'PAYMENT_MOCK_WEBHOOK_SECRET')
+    'PAYMENT_GATEWAY_PROVIDER', 'PAYMENT_MOCK_WEBHOOK_SECRET',
+    'KYC_STORAGE_CLEANUP_INITIAL_DELAY_MS', 'KYC_STORAGE_CLEANUP_DELAY_MS')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 function New-TestSecret {
@@ -44,6 +45,10 @@ try {
     # This runner never contacts a live payment gateway, regardless of the caller's environment.
     $env:PAYMENT_GATEWAY_PROVIDER = 'mock'
     $env:PAYMENT_MOCK_WEBHOOK_SECRET = New-TestSecret
+    # Cached test contexts share the isolated DB/storage. Tests invoke cleanup explicitly;
+    # defer background sweepers so another context cannot consume a failure-recovery fixture.
+    $env:KYC_STORAGE_CLEANUP_INITIAL_DELAY_MS = '3600000'
+    $env:KYC_STORAGE_CLEANUP_DELAY_MS = '3600000'
     $runId = [Guid]::NewGuid().ToString('N')
     $env:DOSTH_KYC_UPLOAD_DIR = Join-Path (Get-Location) "target/helper-mobile-verification/storage-$runId"
     $logDirectory = Join-Path (Get-Location) 'target/helper-mobile-verification'

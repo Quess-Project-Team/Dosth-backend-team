@@ -14,12 +14,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE+20)
 public class HelperRequestTraceFilter extends OncePerRequestFilter {
-    private final HelperWorkflowProperties workflows;
-    public HelperRequestTraceFilter(HelperWorkflowProperties workflows){this.workflows=workflows;}
+    private final boolean workflowsEnabled;
+    public HelperRequestTraceFilter(@org.springframework.beans.factory.annotation.Value("${helper.workflows.enabled:false}")boolean workflowsEnabled){this.workflowsEnabled=workflowsEnabled;}
     @Override protected boolean shouldNotFilter(HttpServletRequest request){
         String p=request.getRequestURI();
         return !(p.startsWith("/api/v1/helpers/")&&!p.contains("/kyc")||p.matches("/api/v1/bookings/[0-9]+/bill")
-            ||workflows.enabled()&&(p.equals("/api/v1/bookings")||p.startsWith("/api/v1/bookings/")||p.startsWith("/api/v1/me/devices/")));
+            ||workflowsEnabled&&(p.equals("/api/v1/bookings")||p.startsWith("/api/v1/bookings/")||p.startsWith("/api/v1/me/devices/")));
     }
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)throws ServletException,IOException{
         String previous=MDC.get("helperRequestId");String id=UUID.randomUUID().toString();
