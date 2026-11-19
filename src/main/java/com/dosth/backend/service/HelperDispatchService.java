@@ -90,7 +90,10 @@ public class HelperDispatchService {
         jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
         withdraw(b.id(),helper,now);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='ASSIGNED' WHERE booking_id=? AND status='OPEN'",b.id());
-        bookings.event(b.id(),helper,"booking.assigned",now);events.emit(b.id(),helper,"booking.assigned",now);return bookings.find(b.id(),false);
+        bookings.event(b.id(),helper,"booking.assigned",now);
+        events.emit(b.id(),helper,"booking.assigned",now);
+        events.emit(b.id(),b.customerId(),"booking.assigned",now);
+        return bookings.find(b.id(),false);
     }
     @Transactional public OfferDecision reject(Authentication auth,long bookingId){
         long helper=actors.requireHelper(auth,true);requireOffered(helper,bookingId);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();

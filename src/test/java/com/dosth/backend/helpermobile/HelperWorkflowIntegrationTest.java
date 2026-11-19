@@ -218,6 +218,19 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='ACCEPTED'",Integer.class,b)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='WITHDRAWN'",Integer.class,b)).isEqualTo(1);
     }
+    @Test void acceptancePersistsAssignmentEventsForCustomerAndWinningHelper(){
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        assertThat(dispatch.accept(auth(h,"HELPER"),b).helperId()).isEqualTo(h);
+        var recipients=jdbc.query("""
+            SELECT (payload->>'recipient_user_id')::bigint FROM outbox
+            WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.assigned'
+            """,(r,n)->r.getLong(1),b);
+        assertThat(recipients).containsExactlyInAnyOrder(customer,h);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE'
+            AND aggregate_id=? AND event_type='booking.assigned' AND (payload->>'booking_id')::bigint=?
+            """,Integer.class,b,b)).isEqualTo(2);
+    }
     @Test void offersExposeTasksCanonicalEstimateAndExpiryWithoutPrematureBillsOrExactLocation()throws Exception{
         long h=helper(20,85),b=booking(null);
         long task=jdbc.queryForObject("INSERT INTO tasks(category_id,name) VALUES (?,'Synthetic task') RETURNING id",Long.class,category);
