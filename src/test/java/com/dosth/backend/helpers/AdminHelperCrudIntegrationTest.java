@@ -160,6 +160,10 @@ class AdminHelperCrudIntegrationTest {
         }
         assertThat(queryString("SELECT status::text FROM users WHERE id = ?", helperId))
                 .isEqualTo("ACTIVE");
+        mockMvc.perform(get(url(helperId)).header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.account_status").value("ACTIVE"))
+                .andExpect(jsonPath("$.approval_status").value("PENDING_APPROVAL"));
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM audit_logs WHERE entity_id = ?",
                 Integer.class, helperId)).isZero();
 
@@ -188,8 +192,40 @@ class AdminHelperCrudIntegrationTest {
         JsonNode rows = objectMapper.readTree(directory).path("data");
         assertThat(rows.findValuesAsText("full_name"))
                 .contains(fixture.marker() + "-pending");
+        JsonNode deactivated = java.util.stream.StreamSupport.stream(rows.spliterator(), false)
+                .filter(row -> row.path("user_id").asLong() == helperId).findFirst().orElseThrow();
+        assertThat(deactivated.path("account_status").asText()).isEqualTo("DEACTIVATED");
+        assertThat(deactivated.path("approval_status").asText()).isEqualTo("PENDING_APPROVAL");
         mockMvc.perform(get(url(helperId)).header("Authorization", admin))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.account_status").value("DEACTIVATED"))
+                .andExpect(jsonPath("$.approval_status").value("PENDING_APPROVAL"));
+    }
+
+    @Test
+    void profileEditsCannotReactivateAnAccountOrChangeItsApproval() throws Exception {
+        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
+        long helperId = fixture.pendingId();
+        String admin = adminToken();
+        jdbcTemplate.update("UPDATE users SET status = 'DEACTIVATED' WHERE id = ?", helperId);
+
+        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"account_status\":\"ACTIVE\"}"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM audit_logs WHERE entity_id = ?",
+                Integer.class, helperId)).isZero();
+
+        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"full_name\":\"Updated inactive Helper\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.account_status").value("DEACTIVATED"))
+                .andExpect(jsonPath("$.approval_status").value("PENDING_APPROVAL"));
+        assertThat(queryString("SELECT status::text FROM users WHERE id = ?", helperId))
+                .isEqualTo("DEACTIVATED");
+        assertThat(queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", helperId))
+                .isEqualTo("PENDING_APPROVAL");
     }
 
     @Test
