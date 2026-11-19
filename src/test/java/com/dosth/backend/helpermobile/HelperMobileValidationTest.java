@@ -8,9 +8,25 @@ import jakarta.validation.Validation;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class HelperMobileValidationTest {
     private final ObjectMapper json = new ObjectMapper();
+
+    @Test void readModelsRejectMissingOrUnsafeDatabaseUrlsBeforeContextStartup(){
+        String isolated="jdbc:postgresql://127.0.0.1:5432/dosth_helper_mobile_test_ci";
+        assertThat(HelperReadModelTestSupport.requireTestDatabaseUrl(isolated)).isEqualTo(isolated);
+        for(String url:new String[]{null,"","jdbc:postgresql://127.0.0.1:5432/dosth","jdbc:postgresql://localhost:5432/dosth",
+                isolated+"?currentSchema=public","jdbc:postgresql://127.0.0.1:5432/postgres"})
+            assertThatThrownBy(()->HelperReadModelTestSupport.requireTestDatabaseUrl(url)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void readModelGuardRejectsDevelopmentDatabaseIdentityWithoutOpeningAConnection(){
+        var support=new HelperReadModelTestSupport(){};
+        support.jdbc=mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(support.jdbc.queryForObject("SELECT current_database()",String.class)).thenReturn("dosth");
+        assertThatThrownBy(support::guard).isInstanceOf(AssertionError.class);
+    }
 
     @Test void jobStartRequiresExactlySixAsciiDigitsAndPreservesLeadingZeros() throws Exception {
         try(var factory=Validation.buildDefaultValidatorFactory()){

@@ -22,8 +22,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 abstract class HelperReadModelTestSupport {
+    static String requireTestDatabaseUrl(String url){
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
+            throw new IllegalStateException("Dedicated Helper test database required; use scripts/test-helper-mobile.ps1");
+        return url;
+    }
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry registry){
-        registry.add("spring.datasource.url",()->System.getenv("DOSTH_HELPER_MOBILE_TEST_URL"));
+        String url=requireTestDatabaseUrl(System.getenv("DOSTH_HELPER_MOBILE_TEST_URL"));
+        registry.add("spring.datasource.url",()->url);
         registry.add("spring.data.redis.database",()->15);
         registry.add("helper.workflows.enabled",()->false);
     }
