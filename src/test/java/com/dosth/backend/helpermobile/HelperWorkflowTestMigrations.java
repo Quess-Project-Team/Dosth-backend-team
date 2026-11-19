@@ -25,7 +25,7 @@ final class HelperWorkflowTestMigrations {
             byte[] exact=process.getInputStream().readAllBytes();
             if(process.waitFor()!=0||exact.length==0)throw new IllegalStateException("Verified payment PR object is unavailable");
             Files.write(migrations.resolve(filename),exact);
-            Files.copy(Path.of("src/main/resources/db/helper-mobile-review/V8__add_helper_mobile_workflows.sql"),migrations.resolve("V8__add_helper_mobile_workflows.sql"));
+            Files.copy(Path.of("src/main/resources/db/migration/V8__add_helper_mobile_workflows.sql"),migrations.resolve("V8__add_helper_mobile_workflows.sql"));
             registry.add("spring.datasource.url",()->url+"?currentSchema="+schema+",public");
             registry.add("spring.flyway.schemas",()->schema);
             registry.add("spring.flyway.default-schema",()->schema);

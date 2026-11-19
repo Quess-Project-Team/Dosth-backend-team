@@ -81,15 +81,24 @@ class HelperWorkflowIntegrationTest {
     @Test void exactV1ThroughV8MigrateWithoutPaymentDuplication(){
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class)).isEqualTo(2);
+        flyway.validate();
+        assertThat(flyway.migrate().migrationsExecuted).isZero();
     }
-    @Test void activeV7MatchesVerifiedPaymentPrAndV8RemainsInactive()throws Exception{
+    @Test void activeV7MatchesVerifiedPaymentPrAndV8IsRegisteredOnce()throws Exception{
         String filename="V7__create_payments_and_ledger_schema.sql";
         var process=new ProcessBuilder("git","show",HelperWorkflowTestMigrations.PAYMENT_COMMIT+":src/main/resources/db/migration/"+filename).start();
         byte[] verified=process.getInputStream().readAllBytes();assertThat(process.waitFor()).isZero();
         // Git may check SQL out with CRLF on Windows; Flyway's logical content must remain identical.
         String source=java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration",filename)).replace("\r\n","\n");
         assertThat(source).isEqualTo(new String(verified,java.nio.charset.StandardCharsets.UTF_8).replace("\r\n","\n"));
-        assertThat(java.nio.file.Files.exists(java.nio.file.Path.of("src/main/resources/db/migration/V8__add_helper_mobile_workflows.sql"))).isFalse();
+        var activeV8=java.nio.file.Path.of("src/main/resources/db/migration/V8__add_helper_mobile_workflows.sql");
+        assertThat(activeV8).exists();
+        assertThat(java.nio.file.Path.of("src/main/resources/db/helper-mobile-review/V8__add_helper_mobile_workflows.sql")).doesNotExist();
+        var resources=Collections.list(getClass().getClassLoader().getResources("db/migration/V8__add_helper_mobile_workflows.sql"));
+        assertThat(resources).hasSize(1);
+        try(var resource=resources.getFirst().openStream()){
+            assertThat(resource.readAllBytes()).isEqualTo(java.nio.file.Files.readAllBytes(activeV8));
+        }
     }
     @Test void parallelStartAndCompletionRetriesProduceOneTimelineAndOneBill()throws Exception{
         long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
@@ -116,13 +125,18 @@ class HelperWorkflowIntegrationTest {
     @Test void upgradingVerifiedV7PreservesPreexistingRowsAndAddsOnlyHelperWorkflowSchema()throws Exception{
         String schema="helper_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var baseline=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
-            .locations(flyway.getConfiguration().getLocations()).target("7").load();
+            .locations("classpath:db/migration").target("7").load();
         baseline.migrate();
         jdbc.update("INSERT INTO "+schema+".users(phone,role) VALUES ('synthetic-upgrade','CUSTOMER')");
         var upgraded=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
-            .locations(flyway.getConfiguration().getLocations()).load();upgraded.migrate();upgraded.validate();
+            .locations("classpath:db/migration").load();
+        assertThat(Arrays.stream(upgraded.info().pending()).map(info->info.getVersion().getVersion())).containsExactly("8");
+        assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(1);
+        upgraded.validate();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM "+schema+".users WHERE phone='synthetic-upgrade'",Integer.class)).isEqualTo(1);
         assertThat(upgraded.info().current().getVersion().getVersion()).isEqualTo("8");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class,schema)).isEqualTo(2);
+        assertThat(upgraded.migrate().migrationsExecuted).isZero();
     }
     @Test void actualHelperAuthenticationAndKycApprovalConnectToSeededBookingLifecycle()throws Exception{
         String username="wf"+UUID.randomUUID().toString().replace("-","").substring(0,18),password="Synthetic!Pass92";
