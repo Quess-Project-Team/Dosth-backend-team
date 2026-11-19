@@ -1,0 +1,333 @@
+package com.dosth.backend.service;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.config.PaymentProperties;
+import com.dosth.backend.dto.CustomerMobileDtos.*;
+import com.dosth.backend.entity.User;
+import com.dosth.backend.entity.UserRole;
+import com.dosth.backend.entity.UserStatus;
+import com.dosth.backend.repository.CustomerBookingRepository;
+import com.dosth.backend.repository.CustomerCatalogRepository;
+import com.dosth.backend.repository.UserRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Set;
+
+@Service
+public class CustomerBookingService {
+
+    private final CustomerBookingRepository bookingRepository;
+    private final CustomerCatalogRepository catalogRepository;
+    private final UserRepository userRepository;
+    private final PaymentProperties paymentProperties;
+
+    public CustomerBookingService(
+            CustomerBookingRepository bookingRepository,
+            CustomerCatalogRepository catalogRepository,
+            UserRepository userRepository,
+            PaymentProperties paymentProperties
+    ) {
+        this.bookingRepository = bookingRepository;
+        this.catalogRepository = catalogRepository;
+        this.userRepository = userRepository;
+        this.paymentProperties = paymentProperties;
+    }
+
+    @Transactional(readOnly = true)
+    public BookingEstimateResponse estimatePrice(BookingEstimateRequest request) {
+        if (request == null || request.categoryId() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Category ID is required");
+        }
+
+        CategoryFormConfigResponse config = catalogRepository.getCategoryFormConfig(request.categoryId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found or inactive"));
+
+        BigDecimal requestedHours = request.estimatedHours() != null ? request.estimatedHours() : config.minimumHours();
+        BigDecimal effectiveHours = requestedHours.max(config.minimumHours());
+        BigDecimal hourlyRate = config.hourlyRate();
+
+        BigDecimal basePrice = hourlyRate.multiply(effectiveHours).setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal feePercent = (paymentProperties != null && paymentProperties.getFee() != null && paymentProperties.getFee().getEstimatePercent() != null)
+                ? paymentProperties.getFee().getEstimatePercent()
+                : new BigDecimal("2.00");
+        BigDecimal gstPercent = (paymentProperties != null && paymentProperties.getFee() != null && paymentProperties.getFee().getGstPercentOnFee() != null)
+                ? paymentProperties.getFee().getGstPercentOnFee()
+                : new BigDecimal("18.00");
+
+        BigDecimal feeAmount = basePrice.multiply(feePercent).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        BigDecimal taxAmount = feeAmount.multiply(gstPercent).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        BigDecimal totalEstimate = basePrice.add(feeAmount).add(taxAmount).setScale(2, RoundingMode.HALF_UP);
+
+        return new BookingEstimateResponse(
+                config.categoryId(),
+                config.categoryName(),
+                request.taskIds() != null ? request.taskIds() : List.of(),
+                effectiveHours,
+                hourlyRate,
+                basePrice,
+                feeAmount,
+                taxAmount,
+                totalEstimate
+        );
+    }
+
+    @Transactional
+    public CustomerBookingDetailResponse createBooking(Long customerId, CustomerBookingCreateRequest request) {
+        validateActiveCustomer(customerId);
+
+        if (request.categoryId() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Category ID is required");
+        }
+
+        CategoryFormConfigResponse config = catalogRepository.getCategoryFormConfig(request.categoryId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found or inactive"));
+
+        if (request.latitude() == null || request.longitude() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_COORDINATES", "Latitude and longitude are required");
+        }
+
+        String bookingType = "INSTANT";
+        if (request.scheduledAt() != null) {
+            if (request.scheduledAt().isBefore(OffsetDateTime.now())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SCHEDULE", "Scheduled time must be in the future");
+            }
+            bookingType = "SCHEDULED";
+        }
+
+        BigDecimal requestedHours = request.estimatedHours() != null ? request.estimatedHours() : config.minimumHours();
+        BigDecimal effectiveHours = requestedHours.max(config.minimumHours());
+        BigDecimal hourlyRate = config.hourlyRate();
+        BigDecimal basePrice = hourlyRate.multiply(effectiveHours).setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal feePercent = (paymentProperties != null && paymentProperties.getFee() != null && paymentProperties.getFee().getEstimatePercent() != null)
+                ? paymentProperties.getFee().getEstimatePercent()
+                : new BigDecimal("2.00");
+        BigDecimal gstPercent = (paymentProperties != null && paymentProperties.getFee() != null && paymentProperties.getFee().getGstPercentOnFee() != null)
+                ? paymentProperties.getFee().getGstPercentOnFee()
+                : new BigDecimal("18.00");
+
+        BigDecimal feeAmount = basePrice.multiply(feePercent).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        BigDecimal taxAmount = feeAmount.multiply(gstPercent).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        BigDecimal totalEstimate = basePrice.add(feeAmount).add(taxAmount).setScale(2, RoundingMode.HALF_UP);
+
+        long bookingId = bookingRepository.insertBooking(
+                customerId,
+                request.categoryId(),
+                bookingType,
+                request.addressText().trim(),
+                request.latitude(),
+                request.longitude(),
+                request.scheduledAt(),
+                effectiveHours,
+                hourlyRate,
+                config.minimumHours(),
+                config.commissionPercent(),
+                totalEstimate,
+                request.taskIds()
+        );
+
+        return bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BOOKING_FAILED", "Failed to retrieve created booking"));
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerBookingDetailResponse getBookingDetails(Long customerId, long bookingId) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        return booking;
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerPageResponse<CustomerBookingDetailResponse> listBookings(
+            Long customerId,
+            String state,
+            int page,
+            int size
+    ) {
+        validateActiveCustomer(customerId);
+
+        if (page < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Page index must not be negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SIZE", "Page size must be between 1 and 100");
+        }
+
+        return bookingRepository.listCustomerBookings(customerId, state, page, size);
+    }
+
+    @Transactional
+    public CustomerBookingDetailResponse cancelBooking(Long customerId, long bookingId, BookingCancellationRequest request) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        if (!Set.of("SEARCHING", "ASSIGNED").contains(booking.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CANNOT_CANCEL", "Booking in status " + booking.status() + " cannot be cancelled");
+        }
+
+        bookingRepository.cancelBooking(bookingId, customerId, request != null ? request.reason() : null);
+
+        return bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+    }
+
+    @Transactional(readOnly = true)
+    public BookingTrackingResponse getTracking(Long customerId, long bookingId) {
+        validateActiveCustomer(customerId);
+
+        return bookingRepository.getTracking(bookingId, customerId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerJobSessionResponse getSession(Long customerId, long bookingId) {
+        validateActiveCustomer(customerId);
+
+        return bookingRepository.getSession(bookingId, customerId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Job session not found"));
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerJobStartOtpResponse getJobStartCode(Long customerId, long bookingId) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        if (!Set.of("ASSIGNED", "EN_ROUTE").contains(booking.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "OTP_NOT_READY", "Job-start OTP is only available when a helper is assigned or en route");
+        }
+
+        // On latest main, HelperJobService and 6-digit OTP verification depend on PR #13.
+        return new CustomerJobStartOtpResponse(
+                bookingId,
+                null,
+                null,
+                "Job-start OTP shared verification lifecycle is pending Omm's Helper Mobile PR #13 integration"
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerOvertimeResponse getPendingOvertime(Long customerId, long bookingId) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        // Overtime proposal workflow depends on V8 review schema and PR #13
+        return new CustomerOvertimeResponse(
+                0L,
+                bookingId,
+                0,
+                "NO_PENDING_REQUEST",
+                null
+        );
+    }
+
+    @Transactional
+    public void decideOvertime(Long customerId, long bookingId, CustomerOvertimeDecisionRequest request) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        throw new ApiException(HttpStatus.CONFLICT, "OVERTIME_NOT_AVAILABLE", "Overtime workflow integration is pending PR #13 activation");
+    }
+
+    @Transactional
+    public void createDispute(Long customerId, long bookingId, CustomerDisputeRequest request) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        if (!Set.of("COMPLETED", "PAID", "CANCELLED").contains(booking.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "DISPUTE_NOT_ELIGIBLE", "Disputes can only be raised for completed, paid, or cancelled bookings");
+        }
+
+        if (bookingRepository.hasDispute(bookingId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "DISPUTE_EXISTS", "A dispute has already been submitted for this booking");
+        }
+
+        bookingRepository.insertDispute(bookingId, customerId, request.description());
+    }
+
+    @Transactional
+    public void createRating(Long customerId, long bookingId, CustomerRatingRequest request) {
+        validateActiveCustomer(customerId);
+
+        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
+
+        if (!booking.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
+        }
+
+        if (!Set.of("COMPLETED", "PAID").contains(booking.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "RATING_NOT_ELIGIBLE", "Ratings can only be submitted for completed or paid bookings");
+        }
+
+        if (booking.helperId() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "NO_HELPER", "No helper was assigned to this booking");
+        }
+
+        if (bookingRepository.hasRating(bookingId, customerId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "RATING_EXISTS", "A rating has already been submitted for this booking");
+        }
+
+        bookingRepository.insertRating(bookingId, customerId, booking.helperId(), request.score(), request.comment());
+    }
+
+    private void validateActiveCustomer(Long customerId) {
+        if (customerId == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Customer authentication required");
+        }
+
+        User user = userRepository.findById(customerId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CUSTOMER_NOT_FOUND", "Customer not found"));
+
+        if (user.getRole() != UserRole.CUSTOMER) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Only customers may perform this operation");
+        }
+
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ACCOUNT_SUSPENDED", "Customer account is not active");
+        }
+    }
+}

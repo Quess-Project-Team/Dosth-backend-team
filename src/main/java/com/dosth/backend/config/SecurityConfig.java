@@ -53,6 +53,28 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/bookings/*/bill").hasAnyRole("CUSTOMER", "HELPER", "ADMIN")
                 .requestMatchers("/api/v1/helpers/me/earnings").hasRole("HELPER")
 
+                // Public catalog and discovery
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/v1/categories",
+                    "/api/v1/categories/**",
+                    "/api/v1/helpers",
+                    "/api/v1/helpers/**"
+                ).permitAll()
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/api/v1/locations/validate"
+                ).permitAll()
+
+                // Customer mobile authenticated endpoints
+                .requestMatchers(
+                    "/api/v1/customers/**",
+                    "/api/v1/me/**",
+                    "/api/v1/notifications",
+                    "/api/v1/bookings",
+                    "/api/v1/bookings/**"
+                ).hasAnyRole("CUSTOMER", "ADMIN")
+
                 // Admin authentication: first and second factors, refresh, logout and recovery
                 .requestMatchers(
                     "/api/v1/admin/auth/login",
