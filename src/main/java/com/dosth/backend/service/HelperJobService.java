@@ -129,17 +129,25 @@ public class HelperJobService {
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         record(b,actor.id(),"job.completed",now);return bookings.find(id,false);
     }
+    /** Provisional review-only MVP policy: an assigned Helper may cancel before travel, without financial actions. */
     @Transactional public Booking cancel(Authentication auth,long id,String reason){
         var actor=actors.participant(auth,true);var b=bookings.owned(actor,id,true);
         if(reason==null||reason.isBlank()||reason.length()>500)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REASON","A cancellation reason is required");
         if(b.status().equals("CANCELLED"))return b;
-        // Assigned/started cancellation needs the shared fee/refund policy; never silently charge zero.
-        if(!b.status().equals("SEARCHING")||hasFinancialRecord(id))throw new ApiException(HttpStatus.CONFLICT,"CANCELLATION_POLICY_REQUIRED","Assigned or financial bookings require the approved cancellation policy");
+        boolean customerSearching=actor.role().equals("CUSTOMER")&&b.status().equals("SEARCHING");
+        boolean assignedHelper=actor.role().equals("HELPER")&&b.status().equals("ASSIGNED");
+        if(!(customerSearching||assignedHelper)||hasFinancialRecord(id)||hasCancellationLedger(id)||hasStartedSession(id))
+            throw new ApiException(HttpStatus.CONFLICT,"CANCELLATION_POLICY_REQUIRED","Booking state or financial records do not permit cancellation");
         Instant now=clock.instant();jdbc.update("INSERT INTO cancellations(booking_id,cancelled_by,reason,cancelled_at) VALUES (?,?,?,?)",id,actor.id(),reason.trim(),at(now));
-        bookings.transition(id,"SEARCHING","CANCELLED",now);dispatch.withdraw(id,null,now);
+        bookings.transition(id,b.status(),"CANCELLED",now);dispatch.withdraw(id,null,now);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='CANCELLED' WHERE booking_id=? AND status='OPEN'",id);
+        jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
+        jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=NULL,otp_expires_at=NULL WHERE booking_id=?",id);
         record(b,actor.id(),"booking.cancelled",now);return bookings.find(id,false);
     }
+    private boolean hasCancellationLedger(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE booking_id=?)",Boolean.class,id));}
+    private boolean hasStartedSession(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND (otp_verified_at IS NOT NULL OR started_at IS NOT NULL OR ended_at IS NOT NULL))",Boolean.class,id));}
     private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.participant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
     private boolean hasEvent(long id,String type){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=?)",Boolean.class,id,type));}
     private boolean hasFinancialRecord(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM billing_records WHERE booking_id=?) OR EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id,id));}
