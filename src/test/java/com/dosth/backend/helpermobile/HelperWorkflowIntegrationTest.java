@@ -252,6 +252,31 @@ class HelperWorkflowIntegrationTest {
             AND event_type='booking.assigned' AND payload-'booking_id'-'recipient_user_id'<>'{}'::jsonb
             """,Integer.class,b)).isZero();
     }
+    @Test void assignmentRollbackRemovesBothEventsAndAllowsCleanRetry(){
+        long h=helper(20,85),other=helper(20,85.001),b=booking(null);dispatch.dispatch(b);
+        String assignedEvents="SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.assigned'";
+        assertThatThrownBy(()->new TransactionTemplate(transactions).execute(tx->{
+            dispatch.accept(auth(h,"HELPER"),b);
+            assertThat(jdbc.queryForObject(assignedEvents,Integer.class,b)).isEqualTo(2);
+            // A different connection must not observe assignment events before the business transaction commits.
+            assertThat(CompletableFuture.supplyAsync(()->jdbc.queryForObject(assignedEvents,Integer.class,b))
+                .orTimeout(5,TimeUnit.SECONDS).join()).isZero();
+            throw new IllegalStateException("Synthetic failure after assignment");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Synthetic failure after assignment");
+
+        assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?",String.class,b)).isEqualTo("SEARCHING");
+        assertThat(jdbc.queryForObject("SELECT helper_id IS NULL FROM bookings WHERE id=?",Boolean.class,b)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='PENDING'",Integer.class,b)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE booking_id=?",Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='booking.assigned'",Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE entity_type='BOOKING' AND entity_id=? AND action='HELPER_booking.assigned'",Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject(assignedEvents,Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='dispatch.withdrawn'",Integer.class,b)).isZero();
+
+        dispatch.accept(auth(h,"HELPER"),b);
+        assertThat(jdbc.queryForObject(assignedEvents,Integer.class,b)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT status FROM helper_job_offers WHERE booking_id=? AND helper_id=?",String.class,b,other)).isEqualTo("WITHDRAWN");
+    }
     @Test void offersExposeTasksCanonicalEstimateAndExpiryWithoutPrematureBillsOrExactLocation()throws Exception{
         long h=helper(20,85),b=booking(null);
         long task=jdbc.queryForObject("INSERT INTO tasks(category_id,name) VALUES (?,'Synthetic task') RETURNING id",Long.class,category);
