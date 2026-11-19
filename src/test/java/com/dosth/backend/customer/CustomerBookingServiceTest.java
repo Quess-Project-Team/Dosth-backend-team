@@ -10,6 +10,8 @@ import com.dosth.backend.repository.CustomerBookingRepository;
 import com.dosth.backend.repository.CustomerCatalogRepository;
 import com.dosth.backend.repository.UserRepository;
 import com.dosth.backend.service.CustomerBookingService;
+import com.dosth.backend.service.HelperJobService;
+import com.dosth.backend.service.HelperOvertimeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,7 +46,15 @@ class CustomerBookingServiceTest {
     @Mock
     private PaymentProperties paymentProperties;
 
-    @InjectMocks
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<HelperJobService> helperJobService;
+
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<HelperOvertimeService> helperOvertimeService;
+
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     private CustomerBookingService bookingService;
 
     private User activeCustomer;
@@ -52,6 +62,15 @@ class CustomerBookingServiceTest {
 
     @BeforeEach
     void setUp() {
+        bookingService = new CustomerBookingService(
+                bookingRepository,
+                catalogRepository,
+                userRepository,
+                paymentProperties,
+                helperJobService,
+                helperOvertimeService,
+                jdbcTemplate
+        );
         activeCustomer = mock(User.class);
 
         config = new CategoryFormConfigResponse(
@@ -169,5 +188,53 @@ class CustomerBookingServiceTest {
         assertThatThrownBy(() -> bookingService.cancelBooking(101L, 505L, new BookingCancellationRequest("Changed mind")))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void getJobStartCodeReturnsOtpWhenHelperAssigned() {
+        stubActiveCustomer();
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        CustomerBookingDetailResponse detail = new CustomerBookingDetailResponse(
+                505L, 101L, 201L, "Helper One", "+919876543211",
+                1L, "Cleaning", "INSTANT", "ASSIGNED",
+                "123 Street", 12.9716, 77.5946,
+                null, new BigDecimal("2.00"), new BigDecimal("300.00"), new BigDecimal("614.16"),
+                null, null, OffsetDateTime.now()
+        );
+        when(bookingRepository.findById(505L)).thenReturn(Optional.of(detail));
+
+        HelperJobService mockJobService = mock(HelperJobService.class);
+        when(helperJobService.getIfAvailable()).thenReturn(mockJobService);
+        java.time.Instant expiry = java.time.Instant.now().plusSeconds(300);
+        when(mockJobService.issueStartOtp(any(), eq(505L))).thenReturn(new HelperJobService.IssuedOtp("123456", expiry));
+
+        var response = bookingService.getJobStartCode(mock(org.springframework.security.core.Authentication.class), 101L, 505L);
+        assertThat(response.code()).isEqualTo("123456");
+        assertThat(response.bookingId()).isEqualTo(505L);
+    }
+
+    @Test
+    void decideOvertimeCallsHelperOvertimeService() {
+        stubActiveCustomer();
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        CustomerBookingDetailResponse detail = new CustomerBookingDetailResponse(
+                505L, 101L, 201L, "Helper One", "+919876543211",
+                1L, "Cleaning", "INSTANT", "STARTED",
+                "123 Street", 12.9716, 77.5946,
+                null, new BigDecimal("2.00"), new BigDecimal("300.00"), new BigDecimal("614.16"),
+                null, null, OffsetDateTime.now()
+        );
+        when(bookingRepository.findById(505L)).thenReturn(Optional.of(detail));
+        when(jdbcTemplate.queryForList(anyString(), eq(Long.class), eq(505L))).thenReturn(List.of(99L));
+
+        HelperOvertimeService mockOvertime = mock(HelperOvertimeService.class);
+        when(helperOvertimeService.getIfAvailable()).thenReturn(mockOvertime);
+
+        org.springframework.security.core.Authentication auth = mock(org.springframework.security.core.Authentication.class);
+        bookingService.decideOvertime(auth, 101L, 505L, true);
+
+        verify(mockOvertime).decide(auth, 505L, 99L, true);
     }
 }

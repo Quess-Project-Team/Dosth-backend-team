@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -86,10 +87,11 @@ public class CustomerBookingController {
     @GetMapping("/{id}/start-code")
     public ResponseEntity<CustomerJobStartOtpResponse> getStartCode(
             @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication,
             @PathVariable Long id
     ) {
         Long customerId = Long.valueOf(jwt.getSubject());
-        return ResponseEntity.ok(bookingService.getJobStartCode(customerId, id));
+        return ResponseEntity.ok(bookingService.getJobStartCode(authentication, customerId, id));
     }
 
     @GetMapping("/{id}/overtime-request")
@@ -104,20 +106,22 @@ public class CustomerBookingController {
     @PostMapping("/{id}/overtime/approve")
     public ResponseEntity<Void> approveOvertime(
             @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication,
             @PathVariable Long id
     ) {
         Long customerId = Long.valueOf(jwt.getSubject());
-        bookingService.decideOvertime(customerId, id, new CustomerOvertimeDecisionRequest(true));
+        bookingService.decideOvertime(authentication, customerId, id, true);
         return ResponseEntity.ok().build();
     }
 
     @PostMapping("/{id}/overtime/decline")
     public ResponseEntity<Void> declineOvertime(
             @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication,
             @PathVariable Long id
     ) {
         Long customerId = Long.valueOf(jwt.getSubject());
-        bookingService.decideOvertime(customerId, id, new CustomerOvertimeDecisionRequest(false));
+        bookingService.decideOvertime(authentication, customerId, id, false);
         return ResponseEntity.ok().build();
     }
 

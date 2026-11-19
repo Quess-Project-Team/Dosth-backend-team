@@ -12,6 +12,9 @@ import com.dosth.backend.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -26,17 +29,26 @@ public class CustomerBookingService {
     private final CustomerCatalogRepository catalogRepository;
     private final UserRepository userRepository;
     private final PaymentProperties paymentProperties;
+    private final ObjectProvider<HelperJobService> helperJobService;
+    private final ObjectProvider<HelperOvertimeService> helperOvertimeService;
+    private final JdbcTemplate jdbcTemplate;
 
     public CustomerBookingService(
             CustomerBookingRepository bookingRepository,
             CustomerCatalogRepository catalogRepository,
             UserRepository userRepository,
-            PaymentProperties paymentProperties
+            PaymentProperties paymentProperties,
+            ObjectProvider<HelperJobService> helperJobService,
+            ObjectProvider<HelperOvertimeService> helperOvertimeService,
+            JdbcTemplate jdbcTemplate
     ) {
         this.bookingRepository = bookingRepository;
         this.catalogRepository = catalogRepository;
         this.userRepository = userRepository;
         this.paymentProperties = paymentProperties;
+        this.helperJobService = helperJobService;
+        this.helperOvertimeService = helperOvertimeService;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Transactional(readOnly = true)
@@ -207,8 +219,8 @@ public class CustomerBookingService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Job session not found"));
     }
 
-    @Transactional(readOnly = true)
-    public CustomerJobStartOtpResponse getJobStartCode(Long customerId, long bookingId) {
+    @Transactional
+    public CustomerJobStartOtpResponse getJobStartCode(Authentication authentication, Long customerId, long bookingId) {
         validateActiveCustomer(customerId);
 
         CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
@@ -222,12 +234,17 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.CONFLICT, "OTP_NOT_READY", "Job-start OTP is only available when a helper is assigned or en route");
         }
 
-        // On latest main, HelperJobService and 6-digit OTP verification depend on PR #13.
+        HelperJobService jobService = helperJobService.getIfAvailable();
+        if (jobService == null) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "JOB_OTP_SERVICE_UNAVAILABLE",
+                    "Job-start OTP workflow is not enabled");
+        }
+        var issued = jobService.issueStartOtp(authentication, bookingId);
         return new CustomerJobStartOtpResponse(
                 bookingId,
-                null,
-                null,
-                "Job-start OTP shared verification lifecycle is pending Omm's Helper Mobile PR #13 integration"
+                issued.code(),
+                issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),
+                "Share this code with your helper upon arrival"
         );
     }
 
@@ -242,18 +259,34 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
         }
 
-        // Overtime proposal workflow depends on V8 review schema and PR #13
-        return new CustomerOvertimeResponse(
-                0L,
-                bookingId,
-                0,
-                "NO_PENDING_REQUEST",
-                null
+        List<CustomerOvertimeResponse> requests = jdbcTemplate.query(
+                """
+                SELECT id, booking_id, additional_minutes,
+                       CASE WHEN status = 'PENDING' AND expires_at <= now() THEN 'EXPIRED' ELSE status END AS status,
+                       expires_at
+                FROM helper_overtime_requests
+                WHERE booking_id = ? AND status = 'PENDING'
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (rs, rowNum) -> new CustomerOvertimeResponse(
+                        rs.getLong("id"),
+                        rs.getLong("booking_id"),
+                        rs.getInt("additional_minutes"),
+                        rs.getString("status"),
+                        rs.getObject("expires_at", OffsetDateTime.class)
+                ),
+                bookingId
         );
+
+        if (requests.isEmpty()) {
+            return new CustomerOvertimeResponse(0L, bookingId, 0, "NO_PENDING_REQUEST", null);
+        }
+        return requests.getFirst();
     }
 
     @Transactional
-    public void decideOvertime(Long customerId, long bookingId, CustomerOvertimeDecisionRequest request) {
+    public void decideOvertime(Authentication authentication, Long customerId, long bookingId, boolean approve) {
         validateActiveCustomer(customerId);
 
         CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
@@ -263,7 +296,27 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
         }
 
-        throw new ApiException(HttpStatus.CONFLICT, "OVERTIME_NOT_AVAILABLE", "Overtime workflow integration is pending PR #13 activation");
+        List<Long> pendingIds = jdbcTemplate.queryForList(
+                """
+                SELECT id
+                FROM helper_overtime_requests
+                WHERE booking_id = ? AND status = 'PENDING'
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                Long.class,
+                bookingId
+        );
+        if (pendingIds.isEmpty()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "OVERTIME_REQUEST_NOT_FOUND", "No pending overtime request is available");
+        }
+
+        HelperOvertimeService overtimeService = helperOvertimeService.getIfAvailable();
+        if (overtimeService == null) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "OVERTIME_SERVICE_UNAVAILABLE",
+                    "Overtime workflow is not enabled");
+        }
+        overtimeService.decide(authentication, bookingId, pendingIds.getFirst(), approve);
     }
 
     @Transactional
