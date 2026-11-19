@@ -100,7 +100,7 @@ public class HelperJobService {
         if(s.get("otp_locked_at")!=null||s.get("otp_verified_at")!=null||s.get("started_at")!=null)throw new OtpRejected();
         Instant expiry=s.get("otp_expires_at")==null?Instant.EPOCH:((java.sql.Timestamp)s.get("otp_expires_at")).toInstant();
         String hash=(String)s.get("start_otp_hash");
-        if(!expiry.isAfter(now)||hash==null||code==null||!code.matches("\\d{4,8}")||!passwords.matches(id+":"+code,hash)){
+        if(!expiry.isAfter(now)||hash==null||code==null||!code.matches("[0-9]{6}")||!passwords.matches(id+":"+code,hash)){
             jdbc.update("UPDATE job_sessions SET otp_attempt_count=otp_attempt_count+1,otp_locked_at=CASE WHEN otp_attempt_count+1>=? THEN ? ELSE otp_locked_at END WHERE booking_id=?",policy.otpMaxAttempts(),at(now),id);
             throw new OtpRejected();
         }

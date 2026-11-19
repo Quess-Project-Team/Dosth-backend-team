@@ -322,8 +322,74 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.started'",Integer.class,b)).isEqualTo(1);
         long other=helper(20,85),another=assignedAndArrived(other);jobs.issueStartOtp(auth(customer,"CUSTOMER"),another);
-        assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),another,otp.code()+"0")).isInstanceOf(HelperJobService.OtpRejected.class);
+        String otherCode=otp.code().startsWith("0")?"100000":"000000";
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(another+":"+otherCode),another);
+        assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),another,otp.code())).isInstanceOf(HelperJobService.OtpRejected.class);
         assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),b,otp.code())).isInstanceOf(ApiException.class);
+    }
+    @Test void startHttpRejectsMalformedCodesWithoutAttemptsAndPreservesLeadingZerosAndRetries()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        var json=context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+        String key="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:start:"+h+":"+b;
+        for(String code:List.of(""," ","12345","1234567"," 123456","123456 ","12 456","12345a","12345\n","\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16"))
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("code",code))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        for(String body:List.of("{}","{\"code\":null}","{\"code\":123456}","{\"code\":true}"))
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+        assertThat(redis.hasKey(key)).isFalse();
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(b+":000042"),b);
+        mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\"000043\"}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("JOB_OTP_REJECTED"));
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        var started=mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\"000042\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STARTED")).andExpect(header().string("Cache-Control","no-store"))
+            .andReturn();
+        String startedAt=json.readTree(started.getResponse().getContentAsString()).path("started_at").asText();
+        mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\"000043\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.started_at").value(startedAt));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.started'",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isNull();
+    }
+    @Test void directStartRejectsMatchingLegacyFiveDigitVerifierWithoutStarting(){
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(b+":01234"),b);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"01234")).isInstanceOf(HelperJobService.OtpRejected.class);
+        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("EN_ROUTE");
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NULL AND started_at IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+    }
+    @Test void jobStartRechecksCurrentAccountRestrictionsAfterAssignment()throws Exception{
+        for(String restriction:List.of("DEACTIVATED","SUSPENDED","HELPER_SUSPENDED")){
+            long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+            if(restriction.equals("HELPER_SUSPENDED"))jdbc.update("UPDATE helper_profiles SET approval_status='SUSPENDED' WHERE user_id=?",h);
+            else jdbc.update("UPDATE users SET status=?::user_status WHERE id=?",restriction,h);
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\""+otp.code()+"\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(restriction.equals("DEACTIVATED")?"HELPER_ACCOUNT_DEACTIVATED":"HELPER_ACCOUNT_SUSPENDED"));
+            assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+            assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NULL AND started_at IS NULL AND start_otp_hash IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        }
+    }
+    @Test void concurrentWrongCodesPersistLockoutAndRegenerationCannotResetIt()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(b+":000042"),b);
+        var pool=Executors.newFixedThreadPool(6);var release=new CountDownLatch(1);
+        try{
+            var attempts=new ArrayList<Future<Boolean>>();
+            for(int n=0;n<6;n++)attempts.add(pool.submit(()->{
+                if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Test release timed out");
+                try{jobs.start(auth(h,"HELPER"),b,"000043");return false;}catch(HelperJobService.OtpRejected rejected){return true;}
+            }));
+            release.countDown();
+            for(var attempt:attempts)assertThat(attempt.get(20,TimeUnit.SECONDS)).isTrue();
+        }finally{release.countDown();pool.shutdownNow();}
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT otp_locked_at IS NOT NULL AND otp_verified_at IS NULL AND started_at IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(5);
+        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("EN_ROUTE");
     }
     @Test void unapprovedOvertimeAndEarlyEstimatedBillsNeverBecomeCompletedActualBilling(){
         long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,otp.code());

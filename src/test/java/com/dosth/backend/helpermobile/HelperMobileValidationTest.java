@@ -2,6 +2,7 @@ package com.dosth.backend.helpermobile;
 
 import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.dto.HelperMobileDtos.*;
+import com.dosth.backend.dto.HelperWorkflowDtos.Start;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Validation;
 import java.time.Duration;
@@ -10,6 +11,24 @@ import static org.assertj.core.api.Assertions.*;
 
 class HelperMobileValidationTest {
     private final ObjectMapper json = new ObjectMapper();
+
+    @Test void jobStartRequiresExactlySixAsciiDigitsAndPreservesLeadingZeros() throws Exception {
+        try(var factory=Validation.buildDefaultValidatorFactory()){
+            var validator=factory.getValidator();
+            var leadingZero=json.readValue("{\"code\":\"000042\"}",Start.class);
+            assertThat(leadingZero.code()).isEqualTo("000042");
+            assertThat(validator.validate(leadingZero)).isEmpty();
+            assertThat(validator.validate(new Start("123456"))).isEmpty();
+            assertThat(validator.validate(new Start(null))).isNotEmpty();
+            for(String code:new String[]{""," ","12345","1234567"," 123456","123456 ","12 456","12345a","12345\n","\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16","\u0661\u0662\u0663\u0664\u0665\u0666","+12345","123.45"})
+                assertThat(validator.validate(new Start(code))).isNotEmpty();
+        }
+    }
+
+    @Test void jobStartRejectsMissingAndNonStringJsonCodes(){
+        for(String body:new String[]{"{}","[]","{\"code\":null}","{\"code\":123456}","{\"code\":true}","{\"code\":[]}","{\"code\":{}}"})
+            assertThatThrownBy(()->json.readValue(body,Start.class)).isInstanceOf(Exception.class);
+    }
 
     @Test void profileUpdatesCannotMassAssignProtectedOrUnknownFields() {
         for (String body : new String[]{"{}", "[]", "{\"full_name\":null}",
