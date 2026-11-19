@@ -1,0 +1,330 @@
+# Admin Dashboard, Profile, and Catalog (Categories & Rates) API
+
+Base path: `/api/v1/admin`
+
+This document details the backend specification and implementation for the Admin Dashboard (D1), Admin Profile (P1), and Category Catalog & Rate Management (C1–C5) APIs on the `feat/admin-dashboard-profile-catalog` branch.
+
+---
+
+## Authentication & Authorization
+
+All endpoints in this specification require an active admin bearer access token:
+
+```http
+Authorization: Bearer <admin-access-token>
+```
+
+- Unauthenticated requests receive HTTP `401 Unauthorized`.
+- Authenticated requests bearing `CUSTOMER` or `HELPER` roles receive HTTP `403 Forbidden`.
+- Suspended or inactive admin accounts receive HTTP `403 Forbidden` (`ACCOUNT_INACTIVE`).
+- Admin access tokens are verified against the configured issuer (`dosth-backend`) and audience (`dosth-admin`).
+
+---
+
+## Summary of Implemented Endpoints
+
+| ID | Method | Path | Purpose | Audit Action |
+|---|---|---|---|---|
+| **D1** | `GET` | `/api/v1/admin/dashboard` | Aggregated marketplace operations and financial dashboard | — (Read-only) |
+| **P1** | `GET` | `/api/v1/admin/auth/me` | Authenticated admin user identity and session summary | — (Read-only) |
+| **C1** | `GET` | `/api/v1/admin/categories` | Paginated catalog categories with current rates and counts | — (Read-only) |
+| **C2** | `POST` | `/api/v1/admin/categories` | Create a new active category (rate-less) | `CATEGORY_CREATED` |
+| **C3** | `PATCH` | `/api/v1/admin/categories/{id}` | Update category details or soft-deactivate | `CATEGORY_UPDATED` / `CATEGORY_DEACTIVATED` |
+| **C4** | `GET` | `/api/v1/admin/categories/{id}/rates` | Chronological rate and commission history | — (Read-only) |
+| **C5** | `POST` | `/api/v1/admin/categories/{id}/rates` | Publish and schedule new hourly rates and commissions | `CATEGORY_RATE_PUBLISHED` |
+
+---
+
+## D1: Admin Dashboard (`GET /api/v1/admin/dashboard`)
+
+Returns real-time marketplace metrics across customer registrations, helper approval pipelines, KYC applications, booking statuses, payment gross collection, financial platform earnings, and catalog health.
+
+### Query Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `from` | ISO date (`YYYY-MM-DD`) | Today − 30 days | Start date in `Asia/Kolkata` time zone (inclusive, midnight `00:00:00+05:30`) |
+| `to` | ISO date (`YYYY-MM-DD`) | Today | End date in `Asia/Kolkata` time zone (inclusive, end of day `23:59:59.999+05:30`) |
+
+### Validation Rules
+- `from` must be on or before `to`; otherwise returns HTTP `400` with code `INVALID_DATE_RANGE`.
+- Date range between `from` and `to` must not exceed 366 days; otherwise returns HTTP `400` with code `INVALID_DATE_RANGE`.
+- All monetary metrics are formatted to scale 2 with `RoundingMode.HALF_UP` (e.g. `0.00`).
+- All sub-aggregations are guaranteed non-null (zero-safe).
+
+### Response Schema (`200 OK`)
+
+```json
+{
+  "customers": {
+    "total": 1250,
+    "active": 1180,
+    "blocked": 70,
+    "newInRange": 45
+  },
+  "helpers": {
+    "total": 310,
+    "byApprovalStatus": {
+      "PENDING_APPROVAL": 15,
+      "APPROVED": 280,
+      "REJECTED": 10,
+      "SUSPENDED": 5
+    },
+    "activeAccounts": 275,
+    "newInRange": 12
+  },
+  "kyc": {
+    "pendingReview": 15,
+    "inReview": 4,
+    "approved": 280,
+    "rejected": 10,
+    "draft": 22,
+    "newestPendingAgeHours": 6
+  },
+  "bookings": {
+    "total": 4500,
+    "byStatus": {
+      "SEARCHING": 2,
+      "ASSIGNED": 8,
+      "EN_ROUTE": 5,
+      "STARTED": 12,
+      "COMPLETED": 4100,
+      "PAID": 3950,
+      "CANCELLED": 320,
+      "NO_HELPER": 25,
+      "DISPUTED": 3
+    },
+    "createdInRange": 180,
+    "completedInRange": 165
+  },
+  "payments": {
+    "countByStatus": {
+      "CREATED": 5,
+      "PENDING": 3,
+      "SUCCESS": 3950,
+      "FAILED": 42,
+      "REFUNDED": 10
+    },
+    "paidInRangeCount": 160,
+    "grossCollectedInRange": 84250.00,
+    "failedInRange": 2
+  },
+  "earnings": {
+    "platformCommissionInRange": 12637.50,
+    "gatewayFeesInRange": 1980.20,
+    "helperEarningsInRange": 69632.30
+  },
+  "catalog": {
+    "activeCategories": 12,
+    "inactiveCategories": 2,
+    "categoriesWithoutCurrentRate": 1
+  },
+  "generatedAt": "2026-11-19T09:30:00Z",
+  "range": {
+    "from": "2026-10-20",
+    "to": "2026-11-19"
+  }
+}
+```
+
+---
+
+## P1: Admin Profile (`GET /api/v1/admin/auth/me`)
+
+Returns the profile and session attributes for the authenticated admin actor.
+
+### Security Guarantees
+- Strictly requires an admin bearer token; does not allow public or non-admin access.
+- Never serializes sensitive credentials, password hashes, encryption keys, or MFA secrets.
+
+### Response Schema (`200 OK`)
+
+```json
+{
+  "userId": 10001,
+  "username": "superadmin",
+  "role": "ADMIN",
+  "accountStatus": "ACTIVE",
+  "totpEnabled": true,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-15T12:00:00Z"
+}
+```
+
+---
+
+## C1: List Categories (`GET /api/v1/admin/categories`)
+
+Retrieves paginated categories with their current rates and aggregated helper/booking counts in single grouped queries (zero N+1 queries).
+
+### Query Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `page` | integer | `0` | Zero-based page number (must be >= 0) |
+| `size` | integer | `20` | Page size between 1 and 100 |
+| `active` | boolean | — | Filter by active state (`true` or `false`); null for all |
+| `q` | string | — | Optional search query; case-insensitive match on name or description (special SQL wildcard characters `%`, `_`, `\` are escaped) |
+
+### Response Schema (`200 OK`)
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "name": "Cleaning",
+      "description": "Standard home cleaning and housekeeping",
+      "active": true,
+      "hasRate": true,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-10T10:00:00Z",
+      "currentRate": {
+        "id": 101,
+        "hourlyRate": 300.00,
+        "minimumHours": 1.0,
+        "commissionPercent": 15.00,
+        "effectiveFrom": "2026-01-01T00:00:00Z",
+        "effectiveTo": null
+      },
+      "helperCount": 24,
+      "bookingCount": 150
+    }
+  ],
+  "page": 0,
+  "size": 20,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+
+---
+
+## C2: Create Category (`POST /api/v1/admin/categories`)
+
+Creates a new active category. Categories are initially created without rates (`hasRate = false`, `currentRate = null`).
+
+### Request Body
+
+```json
+{
+  "name": "Appliance Repair",
+  "description": "Kitchen and laundry appliance maintenance"
+}
+```
+
+### Constraints & Auditing
+- `name` is mandatory, trimmed, 1–100 characters.
+- Duplicate names (case-insensitive) are rejected with HTTP `409 Conflict` (`CATEGORY_NAME_TAKEN`). Enforced both in service and by unique partial index `uq_categories_name_lower`.
+- Automatically writes an audit log: `action = 'CATEGORY_CREATED'`, `entity_type = 'categories'`, `entity_id = <category.id>`.
+
+---
+
+## C3: Update Category (`PATCH /api/v1/admin/categories/{id}`)
+
+Partially updates category metadata or modifies active status (soft-deactivation).
+
+### Request Body
+
+```json
+{
+  "name": "Major Appliance Repair",
+  "description": "Certified appliance inspection and repairs",
+  "active": false
+}
+```
+
+### Soft-Deactivation & Impact Analysis
+- Categories are never hard-deleted to preserve foreign key integrity with historical bookings, helper skills, and KYC category selections.
+- When `active` is changed to `false`, the response includes an `impact` object calculating:
+  - `helperCount`: Number of approved helpers currently mapped to this category.
+  - `activeBookingCount`: Number of bookings currently in progress (`SEARCHING`, `ASSIGNED`, `EN_ROUTE`, `STARTED`).
+- Auditing:
+  - Writes `action = 'CATEGORY_UPDATED'` when attributes change.
+  - Writes `action = 'CATEGORY_DEACTIVATED'` when `active` transitions from `true` to `false`.
+
+---
+
+## C4: Rate History (`GET /api/v1/admin/categories/{id}/rates`)
+
+Returns the complete chronological rate and commission version history for a category.
+
+### Computed Status Definitions
+- **`CURRENT`**: `effective_from <= NOW() AND (effective_to IS NULL OR effective_to > NOW())`
+- **`SCHEDULED`**: `effective_from > NOW() AND (effective_to IS NULL OR effective_to > NOW())`
+- **`EXPIRED`**: `effective_to IS NOT NULL AND effective_to <= NOW()`
+
+### Response Schema (`200 OK`)
+
+```json
+[
+  {
+    "id": 102,
+    "categoryId": 1,
+    "hourlyRate": 350.00,
+    "minimumHours": 1.5,
+    "commissionPercent": 12.50,
+    "effectiveFrom": "2026-12-01T00:00:00Z",
+    "effectiveTo": null,
+    "createdAt": "2026-11-19T08:00:00Z",
+    "status": "SCHEDULED"
+  },
+  {
+    "id": 101,
+    "categoryId": 1,
+    "hourlyRate": 300.00,
+    "minimumHours": 1.0,
+    "commissionPercent": 15.00,
+    "effectiveFrom": "2026-01-01T00:00:00Z",
+    "effectiveTo": "2026-12-01T00:00:00Z",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "status": "CURRENT"
+  }
+]
+```
+
+---
+
+## C5: Publish Rate (`POST /api/v1/admin/categories/{id}/rates`)
+
+Publishes a new rate version or schedules a future rate version.
+
+### Request Body
+
+```json
+{
+  "hourlyRate": 350.00,
+  "minimumHours": 1.5,
+  "commissionPercent": 12.50,
+  "effectiveFrom": "2026-12-01T00:00:00Z"
+}
+```
+
+### Invariants & Validation Rules
+- `hourlyRate`: `> 0.00` and `<= 100000.00`.
+- `minimumHours`: `>= 0.5`, `<= 24.0`, and must be a multiple of 0.5 (e.g. 1.0, 1.5, 2.0).
+- `commissionPercent`: `>= 0.00` and `<= 100.00`.
+- `effectiveFrom`: Defaults to `NOW()` if omitted. If provided, must not be in the past (clock skew tolerance of 60 seconds).
+- **Rate Ordering Rule**: Any new rate must have an `effectiveFrom` strictly after all existing rate versions and scheduled rate versions; otherwise returns HTTP `400` (`RATE_EFFECTIVE_DATE_INVALID`).
+- **Single Open Rate Invariant**: When an immediate or future rate is published, the preceding open rate's `effective_to` is atomically updated to match the new version's `effective_from`. At most one open-ended rate (`effective_to IS NULL`) exists per category, enforced by database constraint `uq_category_rates_single_open_rate`.
+- **Concurrency Guard**: Synchronized via row-level locking on the category (`SELECT id FROM categories WHERE id = ? FOR UPDATE`). Verified under 8-thread concurrent execution.
+- Auditing: Writes `action = 'CATEGORY_RATE_PUBLISHED'` with old and new rate metadata.
+
+---
+
+## Database Migration (`V9__add_catalog_indexes.sql`)
+
+Migration V9 was added to enforce data integrity:
+1. `uq_category_rates_single_open_rate`: Partial unique index on `category_rates (category_id) WHERE effective_to IS NULL`.
+2. `uq_categories_name_lower`: Case-insensitive unique index on `categories (lower(name))`.
+
+---
+
+## Assumptions to Confirm with Team Lead
+
+1. **Category Soft-Deactivation Policy**: When an active category is deactivated (`active = false`), existing approved helpers retain their category skill tags, and in-flight bookings continue to completion. New booking creation and customer dispatch for that category are prohibited.
+2. **Scheduled Rate Transitions**: The current rate is evaluated dynamically using `effective_from <= NOW() AND (effective_to IS NULL OR effective_to > NOW())`. When the wall-clock time reaches a scheduled rate's `effective_from`, it automatically becomes `CURRENT` without requiring a scheduled cron background job.
+3. **Admin Token Expiration**: Admin access tokens have a lifetime of 15 minutes (`900s`). When the token expires, the client frontend must use the refresh token endpoint (`POST /api/v1/admin/auth/refresh`) to obtain a fresh access token.
+4. **Dashboard Historical Volume**: `payments.paid_at` is the authoritative timestamp for payment volume bucketing. For ledger entries, `created_at` is used.

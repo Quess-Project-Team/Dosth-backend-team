@@ -1,0 +1,334 @@
+{
+  "info": {
+    "_postman_id": "7f139d1b-325b-4c28-912c-0e86b24d9c71",
+    "name": "DOSTH Admin Dashboard, Profile & Catalog",
+    "description": "Postman collection for Admin Dashboard (D1), Admin Profile (P1), and Catalog & Rate Management (C1-C5) endpoints. Requires adminAccessToken with ADMIN role.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{adminAccessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080/api/v1"
+    },
+    {
+      "key": "adminAccessToken",
+      "value": ""
+    },
+    {
+      "key": "categoryId",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Dashboard (D1)",
+      "item": [
+        {
+          "name": "Get Dashboard - Default 30 Days",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/admin/dashboard",
+            "description": "Returns operational metrics across customers, helpers, KYC, bookings, payments, earnings, and catalog for the default 30-day window in Asia/Kolkata."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Dashboard - Custom Date Range",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard?from=2026-01-01&to=2026-01-31",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "dashboard"],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-01-31"
+                }
+              ]
+            },
+            "description": "Returns operational metrics for a specific custom date window."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Dashboard - Invalid Date Range (from > to 400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard?from=2026-05-10&to=2026-05-01",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "dashboard"],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-05-10"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-05-01"
+                }
+              ]
+            },
+            "description": "Rejects invalid date ranges where from date is after to date with 400 INVALID_DATE_RANGE."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Admin Profile (P1)",
+      "item": [
+        {
+          "name": "Get Current Admin Profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/admin/auth/me",
+            "description": "Returns authenticated admin identity, username, role, account status, and TOTP status. Does not leak any secret keys or password hashes."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Catalog Management (C1 - C5)",
+      "item": [
+        {
+          "name": "C1 - List Categories (Default Paginated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/admin/categories?page=0&size=20",
+            "description": "Returns paginated categories with current active rates and grouped helper/booking counts (zero N+1 queries)."
+          },
+          "response": []
+        },
+        {
+          "name": "C1 - List Categories (Filter Active & Search)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/categories?active=true&q=clean&page=0&size=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "categories"],
+              "query": [
+                {
+                  "key": "active",
+                  "value": "true"
+                },
+                {
+                  "key": "q",
+                  "value": "clean"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Search categories by case-insensitive name/description substring with active status filter."
+          },
+          "response": []
+        },
+        {
+          "name": "C2 - Create Category",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('categoryId', json.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Appliance Care\",\n  \"description\": \"Kitchen and laundry appliance maintenance and repair\"\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories",
+            "description": "Creates a new category without an initial rate. Audited as CATEGORY_CREATED."
+          },
+          "response": []
+        },
+        {
+          "name": "C2 - Create Category (Duplicate Conflict 409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"appliance care\",\n  \"description\": \"Duplicate test\"\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories",
+            "description": "Rejects case-insensitive duplicate category names with 409 Conflict (CATEGORY_NAME_TAKEN)."
+          },
+          "response": []
+        },
+        {
+          "name": "C3 - Update Category Details",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Major Appliance Care\",\n  \"description\": \"Certified electrical and appliance diagnostics\"\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories/{{categoryId}}",
+            "description": "Partially updates category name or description. Audited as CATEGORY_UPDATED."
+          },
+          "response": []
+        },
+        {
+          "name": "C3 - Soft Deactivate Category (Impact Calculation)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": false\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories/{{categoryId}}",
+            "description": "Soft-deactivates category and returns impact summary (mapped helperCount and in-flight activeBookingCount). Audited as CATEGORY_DEACTIVATED."
+          },
+          "response": []
+        },
+        {
+          "name": "C4 - Get Rate History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/admin/categories/{{categoryId}}/rates",
+            "description": "Returns full chronological rate history with computed statuses: CURRENT, SCHEDULED, EXPIRED."
+          },
+          "response": []
+        },
+        {
+          "name": "C5 - Publish Rate (Immediate Current)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hourlyRate\": 350.00,\n  \"minimumHours\": 1.5,\n  \"commissionPercent\": 15.00\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories/{{categoryId}}/rates",
+            "description": "Publishes a new rate version effective immediately, automatically closing the previous open rate. Audited as CATEGORY_RATE_PUBLISHED."
+          },
+          "response": []
+        },
+        {
+          "name": "C5 - Publish Rate (Future Scheduled)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hourlyRate\": 400.00,\n  \"minimumHours\": 2.0,\n  \"commissionPercent\": 12.00,\n  \"effectiveFrom\": \"2027-01-01T00:00:00Z\"\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories/{{categoryId}}/rates",
+            "description": "Schedules a future rate version starting at effectiveFrom. Audited as CATEGORY_RATE_PUBLISHED."
+          },
+          "response": []
+        },
+        {
+          "name": "C5 - Publish Rate (Invalid Effective Date 400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hourlyRate\": 320.00,\n  \"minimumHours\": 1.0,\n  \"commissionPercent\": 10.00,\n  \"effectiveFrom\": \"2020-01-01T00:00:00Z\"\n}"
+            },
+            "url": "{{baseUrl}}/admin/categories/{{categoryId}}/rates",
+            "description": "Rejects effective dates in the past with 400 Bad Request (RATE_EFFECTIVE_DATE_INVALID)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Security Verification",
+      "item": [
+        {
+          "name": "Unauthorized Access (No Token 401)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/admin/dashboard",
+            "description": "Verifies that unauthenticated access receives 401 Unauthorized."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

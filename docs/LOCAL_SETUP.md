@@ -417,3 +417,39 @@ $adminPayment = Invoke-RestMethod -Method Get `
     -Headers $adminHeaders
 ```
 
+## 15. Admin Dashboard, Profile & Catalog API Smoke Test (PowerShell)
+
+With an admin access token obtained via section 8 (`$adminToken`), you can smoke-test the 7 admin endpoints:
+
+```powershell
+$adminHeaders = @{ "Authorization" = "Bearer $adminToken" }
+
+# 1. Dashboard (D1)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/dashboard" -Headers $adminHeaders
+
+# 2. Admin Profile (P1)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/auth/me" -Headers $adminHeaders
+
+# 3. List Categories (C1)
+$categories = Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/categories?page=0&size=10" -Headers $adminHeaders
+
+# 4. Create Category (C2)
+$newCat = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/admin/categories" `
+    -Headers $adminHeaders -ContentType "application/json" `
+    -Body '{"name":"Deep Cleaning","description":"Intensive residential sanitization"}'
+
+# 5. Update Category (C3)
+Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/admin/categories/$($newCat.id)" `
+    -Headers $adminHeaders -ContentType "application/json" `
+    -Body '{"description":"Intensive residential and commercial sanitization"}'
+
+# 6. Publish Rate (C5)
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/admin/categories/$($newCat.id)/rates" `
+    -Headers $adminHeaders -ContentType "application/json" `
+    -Body '{"hourlyRate":350.00,"minimumHours":1.5,"commissionPercent":15.00}'
+
+# 7. Get Rate History (C4)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/categories/$($newCat.id)/rates" -Headers $adminHeaders
+```
+
+
