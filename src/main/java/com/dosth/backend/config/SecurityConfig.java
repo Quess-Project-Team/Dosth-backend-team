@@ -53,6 +53,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/bookings/*/bill").hasAnyRole("CUSTOMER", "HELPER", "ADMIN")
                 .requestMatchers("/api/v1/helpers/me/earnings").hasRole("HELPER")
 
+                // Admin profile endpoint
+                .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/me").hasRole("ADMIN")
+
                 // Admin authentication: first and second factors, refresh, logout and recovery
                 .requestMatchers(
                     "/api/v1/admin/auth/login",

@@ -1,0 +1,315 @@
+{
+  "info": {
+    "_postman_id": "b8f521c3-4d69-4a0e-9134-11884488aa21",
+    "name": "DOSTH Admin Bookings & Disputes",
+    "description": "Postman collection for Admin Bookings (API086, API087) and Admin Disputes (API088, API089, API090). Requires adminAccessToken with ADMIN role.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{adminAccessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080/api/v1"
+    },
+    {
+      "key": "bookingId",
+      "value": "1"
+    },
+    {
+      "key": "disputeId",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Bookings (API086, API087)",
+      "item": [
+        {
+          "name": "API086 - List Bookings (Default Pagination)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API086 - List Bookings (Filtered by Status & Date Range)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings?status=COMPLETED&from=2026-01-01&to=2026-12-31",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings"],
+              "query": [
+                { "key": "status", "value": "COMPLETED" },
+                { "key": "from", "value": "2026-01-01" },
+                { "key": "to", "value": "2026-12-31" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API086 - List Bookings (Filtered by Category & Helper)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings?categoryId=1&helperId=2",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings"],
+              "query": [
+                { "key": "categoryId", "value": "1" },
+                { "key": "helperId", "value": "2" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API086 - Negative (400 Invalid Date Range)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings?from=2026-12-31&to=2026-01-01",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings"],
+              "query": [
+                { "key": "from", "value": "2026-12-31" },
+                { "key": "to", "value": "2026-01-01" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API086 - Negative (403 Forbidden with Non-Admin Token)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                { "key": "token", "value": "{{customerAccessToken}}", "type": "string" }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings"]
+            }
+          }
+        },
+        {
+          "name": "API087 - Get Booking Detail (Evidence Pack)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings/{{bookingId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings", "{{bookingId}}"]
+            }
+          }
+        },
+        {
+          "name": "API087 - Negative (404 Booking Not Found)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings/99999999",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings", "99999999"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Disputes (API088, API089, API090)",
+      "item": [
+        {
+          "name": "API088 - List Disputes Queue (All States & Status Counts)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API088 - List Disputes (Filter by Status & Role)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes?status=OPEN&raisedByRole=CUSTOMER",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes"],
+              "query": [
+                { "key": "status", "value": "OPEN" },
+                { "key": "raisedByRole", "value": "CUSTOMER" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API089 - Get Dispute Detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        },
+        {
+          "name": "API089 - Negative (404 Dispute Not Found)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/99999999",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "99999999"]
+            }
+          }
+        },
+        {
+          "name": "API090 - Happy Path Step 1 (OPEN -> IN_REVIEW)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_REVIEW\",\n  \"expectedStatus\": \"OPEN\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        },
+        {
+          "name": "API090 - Happy Path Step 2 (IN_REVIEW -> RESOLVED)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RESOLVED\",\n  \"outcome\": \"Helper agreed to return and complete the pending work satisfactorily.\",\n  \"expectedStatus\": \"IN_REVIEW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        },
+        {
+          "name": "API090 - Negative (409 Conflict Already Terminal State)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"REJECTED\",\n  \"outcome\": \"Attempting to reject an already resolved dispute.\",\n  \"expectedStatus\": \"RESOLVED\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        },
+        {
+          "name": "API090 - Negative (409 Conflict Expected Status Mismatch)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_REVIEW\",\n  \"expectedStatus\": \"OPEN\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        },
+        {
+          "name": "API090 - Negative (400 Outcome Missing)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RESOLVED\",\n  \"expectedStatus\": \"IN_REVIEW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        },
+        {
+          "name": "API090 - Negative (400 Invalid Status Transition)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"OPEN\",\n  \"expectedStatus\": \"IN_REVIEW\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/disputes/{{disputeId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "disputes", "{{disputeId}}"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

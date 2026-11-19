@@ -1,0 +1,268 @@
+{
+  "info": {
+    "_postman_id": "c1a4e231-1f98-4c12-8756-3399aa4411ee",
+    "name": "DOSTH Admin Reports & Audit Logs",
+    "description": "Postman collection for Admin Reports (API092) and Admin Audit Logs Query (API093). Requires adminAccessToken with ADMIN role.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{adminAccessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080/api/v1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Reports (API092)",
+      "item": [
+        {
+          "name": "API092 - Revenue Summary (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=REVENUE_SUMMARY&from=2026-01-01&to=2026-12-31&groupBy=day&format=json",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "REVENUE_SUMMARY" },
+                { "key": "from", "value": "2026-01-01" },
+                { "key": "to", "value": "2026-12-31" },
+                { "key": "groupBy", "value": "day" },
+                { "key": "format", "value": "json" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Revenue Summary (CSV Export)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=REVENUE_SUMMARY&format=csv",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "REVENUE_SUMMARY" },
+                { "key": "format", "value": "csv" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Bookings Summary (JSON, Grouped by Week)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=BOOKINGS_SUMMARY&groupBy=week",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "BOOKINGS_SUMMARY" },
+                { "key": "groupBy", "value": "week" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Category Performance (Filtered by Category ID)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=CATEGORY_PERFORMANCE&categoryId=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "CATEGORY_PERFORMANCE" },
+                { "key": "categoryId", "value": "1" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Helper Performance (Paginated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=HELPER_PERFORMANCE&page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "HELPER_PERFORMANCE" },
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Payment Reconciliation (Anomaly Detection)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=PAYMENT_RECONCILIATION",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "PAYMENT_RECONCILIATION" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Negative (400 Missing Report Type)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"]
+            }
+          }
+        },
+        {
+          "name": "API092 - Negative (400 Invalid Date Range)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=REVENUE_SUMMARY&from=2026-12-31&to=2026-01-01",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "REVENUE_SUMMARY" },
+                { "key": "from", "value": "2026-12-31" },
+                { "key": "to", "value": "2026-01-01" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API092 - Negative (403 Forbidden Non-Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                { "key": "token", "value": "{{customerAccessToken}}", "type": "string" }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/reports?type=REVENUE_SUMMARY",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "reports"],
+              "query": [
+                { "key": "type", "value": "REVENUE_SUMMARY" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Audit Logs (API093)",
+      "item": [
+        {
+          "name": "API093 - Query Audit Logs (Default Pagination)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/audit-logs?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "audit-logs"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API093 - Query Audit Logs (Filtered by Action & Target)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/audit-logs?action=DISPUTE_UPDATED&targetType=DISPUTE",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "audit-logs"],
+              "query": [
+                { "key": "action", "value": "DISPUTE_UPDATED" },
+                { "key": "targetType", "value": "DISPUTE" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API093 - Query Audit Logs (Filtered by Actor & Date Range)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/audit-logs?actorUserId=1&from=2026-01-01&to=2026-12-31",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "audit-logs"],
+              "query": [
+                { "key": "actorUserId", "value": "1" },
+                { "key": "from", "value": "2026-01-01" },
+                { "key": "to", "value": "2026-12-31" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API093 - Negative (400 Invalid Date Range)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/audit-logs?from=2026-12-31&to=2026-01-01",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "audit-logs"],
+              "query": [
+                { "key": "from", "value": "2026-12-31" },
+                { "key": "to", "value": "2026-01-01" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "API093 - Negative (403 Forbidden Non-Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                { "key": "token", "value": "{{customerAccessToken}}", "type": "string" }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/audit-logs",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "audit-logs"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

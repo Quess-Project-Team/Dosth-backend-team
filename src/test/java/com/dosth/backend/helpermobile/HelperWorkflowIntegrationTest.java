@@ -129,7 +129,7 @@ class HelperWorkflowIntegrationTest {
         baseline.migrate();
         jdbc.update("INSERT INTO "+schema+".users(phone,role) VALUES ('synthetic-upgrade','CUSTOMER')");
         var upgraded=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
-            .locations("classpath:db/migration").load();
+            .locations("classpath:db/migration").target("8").load();
         assertThat(Arrays.stream(upgraded.info().pending()).map(info->info.getVersion().getVersion())).containsExactly("8");
         assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(1);
         upgraded.validate();
