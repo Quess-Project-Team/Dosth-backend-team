@@ -1,6 +1,8 @@
 package com.dosth.backend.service;
 
 import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.ApiFieldError;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -33,8 +35,14 @@ public class HelperMobileActor {
                 WHERE u.id=? AND u.role='HELPER'
                 """ + (write ? " FOR UPDATE OF h,u" : " FOR SHARE OF h,u"),
                 (r, n) -> new String[]{r.getString(1), r.getString(2)}, id);
-        if (states.isEmpty() || !"ACTIVE".equals(states.getFirst()[0])
-                || "SUSPENDED".equals(states.getFirst()[1])) throw denied();
+        if (states.isEmpty()) throw denied();
+        var state=states.getFirst();
+        if (!"ACTIVE".equals(state[0]) || "SUSPENDED".equals(state[1])) {
+            String code="DEACTIVATED".equals(state[0])?"HELPER_ACCOUNT_DEACTIVATED":
+                    "SUSPENDED".equals(state[0])||"SUSPENDED".equals(state[1])?"HELPER_ACCOUNT_SUSPENDED":"HELPER_ACCOUNT_RESTRICTED";
+            throw new ApiException(HttpStatus.FORBIDDEN,code,"Your Helper account is restricted",
+                    List.of(new ApiFieldError("account_status",state[0]),new ApiFieldError("approval_status",state[1])));
+        }
         return id;
     }
 

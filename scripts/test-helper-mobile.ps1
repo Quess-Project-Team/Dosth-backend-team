@@ -4,7 +4,8 @@ param(
     [ValidateRange(1, 15)][int]$RedisDatabase = 15,
     [string]$Tests,
     [switch]$Verify,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$AllowDependencyDownload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,13 +15,16 @@ if ($TestDatabaseUrl -notmatch '^jdbc:postgresql://127\.0\.0\.1:5432/dosth_helpe
 if ($RedisDatabase -ne 15) {
     throw 'The guarded Helper integration tests currently require dedicated Redis logical database 15.'
 }
-if (-not (Test-Path -LiteralPath './mvnw.cmd')) { throw 'Run from the DOSTH backend repository root.' }
+$mavenWrapper = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { './mvnw.cmd' } else { './mvnw' }
+if (-not (Test-Path -LiteralPath $mavenWrapper)) { throw 'Run from the DOSTH backend repository root.' }
 
 # Does not provision infrastructure, discover credentials, change persisted configuration, or clean shared data.
 # The caller must reserve an empty Redis database 15 and provision the dedicated test database first.
 $names = @('DOSTH_HELPER_MOBILE_TEST_URL', 'SPRING_DATASOURCE_URL', 'SPRING_DATA_REDIS_HOST',
     'SPRING_DATA_REDIS_PORT', 'SPRING_DATA_REDIS_DATABASE', 'JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY',
-    'DOSTH_KYC_UPLOAD_DIR', 'SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE', 'SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE')
+    'DOSTH_KYC_UPLOAD_DIR', 'SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE', 'SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE',
+    'PAYMENT_GATEWAY_PROVIDER', 'PAYMENT_MOCK_WEBHOOK_SECRET',
+    'KYC_STORAGE_CLEANUP_INITIAL_DELAY_MS', 'KYC_STORAGE_CLEANUP_DELAY_MS')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 function New-TestSecret {
@@ -40,6 +44,13 @@ try {
     $env:SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE = '1'
     $env:JWT_SECRET = New-TestSecret
     $env:ADMIN_TOTP_ENCRYPTION_KEY = New-TestSecret
+    # This runner never contacts a live payment gateway, regardless of the caller's environment.
+    $env:PAYMENT_GATEWAY_PROVIDER = 'mock'
+    $env:PAYMENT_MOCK_WEBHOOK_SECRET = New-TestSecret
+    # Cached test contexts share the isolated DB/storage. Tests invoke cleanup explicitly;
+    # defer background sweepers so another context cannot consume a failure-recovery fixture.
+    $env:KYC_STORAGE_CLEANUP_INITIAL_DELAY_MS = '3600000'
+    $env:KYC_STORAGE_CLEANUP_DELAY_MS = '3600000'
     $runId = [Guid]::NewGuid().ToString('N')
     $env:DOSTH_KYC_UPLOAD_DIR = Join-Path (Get-Location) "target/helper-mobile-verification/storage-$runId"
     $logDirectory = Join-Path (Get-Location) 'target/helper-mobile-verification'
@@ -47,11 +58,12 @@ try {
     $logPath = Join-Path $logDirectory "tests-$runId.log"
     # Maven clean must not delete its own open log on Windows.
     $executionLog = Join-Path ([IO.Path]::GetTempPath()) "dosth-helper-tests-$runId.log"
-    $arguments = @('-o', '-B', '-l', $executionLog)
+    $arguments = @('-B', '-l', $executionLog)
+    if (-not $AllowDependencyDownload) { $arguments = @('-o') + $arguments }
     if ($Tests) { $arguments += "-Dtest=$Tests" }
     if ($Clean) { $arguments += 'clean' }
     $arguments += $(if ($Verify) { 'verify' } else { 'test' })
-    & ./mvnw.cmd @arguments
+    & $mavenWrapper @arguments
     $result = $LASTEXITCODE
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
     Copy-Item -LiteralPath $executionLog -Destination $logPath

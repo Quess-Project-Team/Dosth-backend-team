@@ -30,12 +30,19 @@ public class HelperBookingRepository {
         return b;
     }
     public Page<Booking> list(Actor actor,int page,int size,String state){
+        return list(actor,page,size,state,null,new com.dosth.backend.service.HelperReportingRange(null,null,ZoneOffset.UTC,"ALL"));
+    }
+    public Page<Booking> list(Actor actor,int page,int size,String state,String status,com.dosth.backend.service.HelperReportingRange range){
         if(page<0||size<1||size>100||state!=null&&!Set.of("ACTIVE","HISTORY").contains(state))throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Use page >= 0, size 1-100 and ACTIVE or HISTORY");
         String owner=actor.role().equals("HELPER")?"b.helper_id":"b.customer_id";
         String filter=state==null?"":state.equals("ACTIVE")?" AND b.status IN ('SEARCHING','ASSIGNED','EN_ROUTE','STARTED')":" AND b.status IN ('COMPLETED','PAID','CANCELLED','NO_HELPER','DISPUTED')";
-        long count=jdbc.queryForObject("SELECT count(*) FROM bookings b WHERE "+owner+"=?"+filter,Long.class,actor.id());
-        var rows=jdbc.query(SELECT+" WHERE "+owner+"=?"+filter+" ORDER BY b.created_at DESC,b.id DESC LIMIT ? OFFSET ?",this::map,actor.id(),size,(long)page*size);
-        return new Page<>(rows,page,size,count);
+        if(status!=null&&!Set.of("SEARCHING","ASSIGNED","EN_ROUTE","STARTED","COMPLETED","PAID","CANCELLED","NO_HELPER","DISPUTED").contains(status))throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Unsupported booking status");
+        String where=" WHERE "+owner+"=:owner"+filter+" AND (CAST(:status AS text) IS NULL OR b.status::text=:status) AND (CAST(:start AS timestamptz) IS NULL OR b.created_at>=:start) AND (CAST(:end AS timestamptz) IS NULL OR b.created_at<:end)";
+        var args=new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("owner",actor.id()).addValue("status",status).addValue("start",range.start()).addValue("end",range.endExclusive()).addValue("size",size).addValue("offset",(long)page*size);
+        var named=new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        long count=named.queryForObject("SELECT count(*) FROM bookings b"+where,args,Long.class);
+        var rows=named.query(SELECT+where+" ORDER BY b.created_at DESC,b.id DESC LIMIT :size OFFSET :offset",args,this::map);
+        return new Page<>(rows,page,size,count,"BOOKING_CREATED_AT",range.zone().getId(),range.from(),range.to());
     }
     public void transition(long id,String from,String to,Instant now){
         int changed=jdbc.update("UPDATE bookings SET status=?::booking_status,updated_at=? WHERE id=? AND status=?::booking_status",to,at(now),id,from);

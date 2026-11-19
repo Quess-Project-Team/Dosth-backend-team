@@ -27,7 +27,7 @@ public class HelperWorkflowConfiguration {
     }
     @Bean @Order(2)
     @ConditionalOnWebApplication(type=ConditionalOnWebApplication.Type.SERVLET)
-    public SecurityFilterChain helperWorkflowSecurity(HttpSecurity http,JwtAuthenticationConverter converter)throws Exception{
+    public SecurityFilterChain helperWorkflowSecurity(HttpSecurity http,JwtAuthenticationConverter converter,HelperApiSecurity errors)throws Exception{
         // Exact scoped routes; the existing shared Bill and Payment security chains retain ownership.
         http.securityMatcher("/api/v1/helpers/me/job-requests","/api/v1/helpers/me/availability-windows","/api/v1/helpers/events",
             "/api/v1/bookings","/api/v1/bookings/{id}","/api/v1/bookings/{id}/accept","/api/v1/bookings/{id}/reject",
@@ -41,7 +41,8 @@ public class HelperWorkflowConfiguration {
                     "/api/v1/bookings/{id}/en-route","/api/v1/bookings/{id}/arrived","/api/v1/bookings/{id}/start",
                     "/api/v1/bookings/{id}/complete","/api/v1/bookings/{id}/overtime-requests").hasRole("HELPER")
                 .anyRequest().hasAnyRole("HELPER","CUSTOMER"))
-            .oauth2ResourceServer(o->o.jwt(j->j.jwtAuthenticationConverter(converter)));
+            .exceptionHandling(e->e.authenticationEntryPoint(errors).accessDeniedHandler(errors))
+            .oauth2ResourceServer(o->o.authenticationEntryPoint(errors).accessDeniedHandler(errors).jwt(j->j.jwtAuthenticationConverter(converter)));
         return http.build();
     }
 }
