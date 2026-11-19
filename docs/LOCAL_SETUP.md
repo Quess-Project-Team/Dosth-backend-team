@@ -452,4 +452,79 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/admin/categori
 Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/categories/$($newCat.id)/rates" -Headers $adminHeaders
 ```
 
+## 16. Admin Bookings, Disputes, Reports & Audit Logs Smoke Test (PowerShell)
+
+With an admin access token obtained via section 8 (`$adminToken`), you can smoke-test the remaining Admin Panel endpoints (API086, API087, API088, API089, API090, API092, API093).
+
+### Step 1: Seed a Test Booking and Dispute (Optional / Dev DB)
+If testing in an environment where no bookings or disputes exist yet, you can seed one test booking and dispute outside the repository in `$env:TEMP`:
+
+```powershell
+$seedSql = @"
+DO `$\$
+DECLARE
+    v_cust_id BIGINT;
+    v_cat_id BIGINT;
+    v_book_id BIGINT;
+BEGIN
+    SELECT id INTO v_cust_id FROM users WHERE role = 'CUSTOMER' LIMIT 1;
+    SELECT id INTO v_cat_id FROM categories WHERE is_active = true LIMIT 1;
+    IF v_cust_id IS NOT NULL AND v_cat_id IS NOT NULL THEN
+        INSERT INTO bookings (customer_id, category_id, status, city, pickup_address, pickup_lat, pickup_lon)
+        VALUES (v_cust_id, v_cat_id, 'DISPUTED', 'Bengaluru', 'Dev Address 1', 12.9716, 77.5946)
+        RETURNING id INTO v_book_id;
+
+        INSERT INTO disputes (booking_id, raised_by, reason, status)
+        VALUES (v_book_id, v_cust_id, 'Helper arrived late and did not complete tasks', 'OPEN');
+    END IF;
+END `$\$;
+"@
+
+$seedFile = Join-Path $env:TEMP "seed_admin_smoke.sql"
+Set-Content -LiteralPath $seedFile -Value $seedSql -Encoding UTF8
+Get-Content -LiteralPath $seedFile | docker compose exec -T db psql -U postgres -d dosth
+Remove-Item -LiteralPath $seedFile -Force
+```
+
+### Step 2: Smoke-Test the Endpoints
+
+```powershell
+$adminHeaders = @{ "Authorization" = "Bearer $adminToken" }
+
+# 1. List Bookings (API086)
+$bookings = Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/bookings?page=0&size=5" -Headers $adminHeaders
+
+# 2. Get Booking Detail (API087)
+$bookingId = $bookings.content[0].id
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/bookings/$bookingId" -Headers $adminHeaders
+
+# 3. List Dispute Queue with Status Counts (API088)
+$disputes = Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/disputes?status=OPEN" -Headers $adminHeaders
+
+# 4. Get Dispute Detail & Evidence Pack (API089)
+$disputeId = $disputes.content[0].id
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/disputes/$disputeId" -Headers $adminHeaders
+
+# 5. Resolve Dispute (API090)
+$resolveBody = @{
+    status = "RESOLVED"
+    outcome = "Admin investigated evidence and resolved the matter with customer confirmation."
+    expectedStatus = "OPEN"
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/v1/admin/disputes/$disputeId" `
+    -Headers $adminHeaders -ContentType "application/json" -Body $resolveBody
+
+# 6. Generate Business Reports (API092)
+# Revenue Summary (JSON)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/reports?type=REVENUE_SUMMARY&groupBy=day" -Headers $adminHeaders
+# Bookings Summary (JSON)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/reports?type=BOOKINGS_SUMMARY&groupBy=day" -Headers $adminHeaders
+# Revenue Summary (CSV)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/reports?type=REVENUE_SUMMARY&format=csv" -Headers $adminHeaders
+
+# 7. Query Redacted Audit Logs (API093)
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/audit-logs?page=0&size=10" -Headers $adminHeaders
+```
+
 
