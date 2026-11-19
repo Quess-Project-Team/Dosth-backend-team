@@ -28,15 +28,25 @@ public class HelperJobService {
     private final HelperWorkflowProperties policy;
     private final PasswordEncoder passwords;
     private final Clock clock;
+    private final HelperJobOtpGuard otpGuard;
+    private final BillService bills;
+    private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
     public HelperJobService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             HelperWorkflowEvents events,HelperDispatchService dispatch,HelperWorkflowProperties policy,
-            PasswordEncoder passwords,@Qualifier("helperMobileClock") Clock clock){
+            PasswordEncoder passwords,@Qualifier("helperMobileClock") Clock clock,HelperJobOtpGuard otpGuard,
+            org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery,BillService bills){
         this.jdbc=jdbc;this.bookings=bookings;this.actors=actors;this.events=events;this.dispatch=dispatch;
         this.policy=policy;this.passwords=passwords;this.clock=clock;
+        this.otpGuard=otpGuard;this.otpDelivery=otpDelivery;
+        this.bills=bills;
     }
     @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.participant(auth,false),id,false);}
     @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.participant(auth,false),page,size,state);}
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Page<Booking> list(Authentication auth,int page,int size,String state,String status,LocalDate from,LocalDate to,String zone){
+        return bookings.list(actors.participant(auth,false),page,size,state,status,HelperReportingRange.resolve(from,to,null,zone,clock));
+    }
     @Transactional public Booking enRoute(Authentication auth,long id){
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
         if(b.status().equals("EN_ROUTE"))return b;
@@ -48,6 +58,18 @@ public class HelperJobService {
         if(!hasEvent(id,"job.arrived"))record(b,actor.id(),"job.arrived",clock.instant());return b;
     }
     public record IssuedOtp(String code,Instant expiresAt){@Override public String toString(){return "IssuedOtp[REDACTED]";}}
+    public record OtpDeliveryResult(String status,Instant expiresAt){}
+    /** Shared Customer module calls this boundary after authenticating the owner; never expose codes to Helpers. */
+    @Transactional public OtpDeliveryResult deliverStartOtp(Authentication customer,long id){
+        var actor=actors.participant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        bookings.owned(actor,id,true);
+        var provider=otpDelivery.getIfAvailable();
+        if(provider==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DELIVERY_UNCONFIGURED","Customer job code delivery is not configured");
+        var issued=issueStartOtp(customer,id);
+        try{provider.deliver(actor.id(),id,issued.code(),issued.expiresAt());}
+        catch(RuntimeException failure){throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DELIVERY_UNAVAILABLE","Customer job code delivery could not be accepted");}
+        return new OtpDeliveryResult("PROVIDER_ACCEPTED",issued.expiresAt());
+    }
     /** Customer Booking integration hook. The caller must deliver only to the authenticated Customer. */
     @Transactional public IssuedOtp issueStartOtp(Authentication customer,long id){
         var actor=actors.participant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
@@ -55,7 +77,8 @@ public class HelperJobService {
         // Rotating a code never resets the booking's attempt budget or unlocks a locked session.
         var locked=jdbc.queryForList("SELECT otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
         if(!locked.isEmpty()&&(locked.getFirst().get("otp_locked_at")!=null||locked.getFirst().get("otp_verified_at")!=null))throw conflict();
-        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));Instant expiry=clock.instant().plusSeconds(300);
+        otpGuard.check(actor.id(),id,true);
+        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));Instant expiry=clock.instant().plus(otpGuard.ttl());
         jdbc.update("""
             INSERT INTO job_sessions(booking_id,start_otp_hash,otp_expires_at) VALUES (?,?,?)
             ON CONFLICT(booking_id) DO UPDATE SET start_otp_hash=excluded.start_otp_hash,otp_expires_at=excluded.otp_expires_at
@@ -67,14 +90,17 @@ public class HelperJobService {
     }
     @Transactional(noRollbackFor=OtpRejected.class) public Booking start(Authentication auth,long id,String code){
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
+        // A retry can recover the already-verified start; it cannot consume a code again or restart time.
+        if(b.status().equals("STARTED")&&b.startedAt()!=null&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND otp_verified_at IS NOT NULL AND start_otp_hash IS NULL)",Boolean.class,id)))return b;
         if(!b.status().equals("EN_ROUTE")||!hasEvent(id,"job.arrived"))throw conflict();
         if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
+        otpGuard.check(actor.id(),id,false);
         var rows=jdbc.queryForList("SELECT * FROM job_sessions WHERE booking_id=? FOR UPDATE",id);
         if(rows.isEmpty())throw new OtpRejected();var s=rows.getFirst();
         if(s.get("otp_locked_at")!=null||s.get("otp_verified_at")!=null||s.get("started_at")!=null)throw new OtpRejected();
         Instant expiry=s.get("otp_expires_at")==null?Instant.EPOCH:((java.sql.Timestamp)s.get("otp_expires_at")).toInstant();
         String hash=(String)s.get("start_otp_hash");
-        if(!expiry.isAfter(now)||hash==null||code==null||!code.matches("\\d{4,8}")||!passwords.matches(id+":"+code,hash)){
+        if(!expiry.isAfter(now)||hash==null||code==null||!code.matches("[0-9]{6}")||!passwords.matches(id+":"+code,hash)){
             jdbc.update("UPDATE job_sessions SET otp_attempt_count=otp_attempt_count+1,otp_locked_at=CASE WHEN otp_attempt_count+1>=? THEN ? ELSE otp_locked_at END WHERE booking_id=?",policy.otpMaxAttempts(),at(now),id);
             throw new OtpRejected();
         }
@@ -91,13 +117,14 @@ public class HelperJobService {
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
         if(Set.of("COMPLETED","PAID").contains(b.status())&&b.endedAt()!=null)return b;
         if(!b.status().equals("STARTED")||b.startedAt()==null||b.endedAt()!=null||now.isBefore(b.startedAt()))throw conflict();
-        if(hasFinancialRecord(id))throw billingHold();
+        if(hasPayments(id))throw billingHold();
         long approved=jdbc.queryForObject("SELECT COALESCE(sum(additional_minutes),0) FROM helper_overtime_requests WHERE booking_id=? AND status='APPROVED'",Long.class,id);
         long allowed=b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).longValue()+approved*60;
         // Kuna's calculator currently bills all elapsed time. Fail closed until he supports an approved-overtime cap.
         if(Duration.between(b.startedAt(),now).getSeconds()>allowed)throw billingHold();
         jdbc.update("UPDATE job_sessions SET ended_at=? WHERE booking_id=? AND ended_at IS NULL",at(now),id);
         bookings.transition(id,"STARTED","COMPLETED",now);
+        bills.finalizeTrackedBill(id);
         jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         record(b,actor.id(),"job.completed",now);return bookings.find(id,false);
@@ -116,6 +143,7 @@ public class HelperJobService {
     private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.participant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
     private boolean hasEvent(long id,String type){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=?)",Boolean.class,id,type));}
     private boolean hasFinancialRecord(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM billing_records WHERE booking_id=?) OR EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id,id));}
+    private boolean hasPayments(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id));}
     private ApiException billingHold(){return new ApiException(HttpStatus.CONFLICT,"BILLING_POLICY_REVIEW_REQUIRED","Billing must be reconciled with actual approved service time before this transition");}
     private void record(Booking b,long actor,String type,Instant now){bookings.event(b.id(),actor,type,now);events.emit(b.id(),b.customerId(),type,now);events.emit(b.id(),b.helperId(),type,now);}
 }

@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -26,12 +27,16 @@ public class HelperMobileService {
     private final HelperMobilePresenceStore presence;
     private final HelperMobileProperties properties;
     private final Clock clock;
+    private final EarningsService postedEarnings;
+    private final String reportingZone;
 
     public HelperMobileService(HelperMobileActor actors, HelperMobileRepository repository,
             HelperEligibilityService eligibility, HelperMobilePresenceStore presence,
-            HelperMobileProperties properties, @Qualifier("helperMobileClock") Clock clock) {
+            HelperMobileProperties properties, @Qualifier("helperMobileClock") Clock clock,
+            EarningsService postedEarnings, @Value("${helper.reporting.zone:UTC}") String reportingZone) {
         this.actors = actors; this.repository = repository; this.eligibility = eligibility;
         this.presence = presence; this.properties = properties; this.clock = clock;
+        this.postedEarnings=postedEarnings; this.reportingZone=reportingZone;
     }
 
     @Transactional
@@ -51,7 +56,8 @@ public class HelperMobileService {
         long id = actors.requireHelper(auth, false);
         return new Dashboard(repository.profile(id), availability(id, clock.instant(), true),
                 repository.completedJobs(id), repository.activeBookingCount(id), repository.activeBookings(id),
-                repository.earnings(id, null, null, 0, 1).totals());
+                repository.earnings(id, null, null, 0, 1).totals(),
+                postedEarnings.getHelperEarnings(id,0,1,null,null,"TODAY",reportingZone),clock.instant());
     }
 
     @Transactional
@@ -101,23 +107,32 @@ public class HelperMobileService {
     }
 
     private void requireEligible(long id) {
-        var result = eligibility.check(id);
-        if (!result.eligible()) throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_NOT_ELIGIBLE",
-                "Approved KYC and usable approved documents are required to become available",
-                List.of(new ApiFieldError("eligibility", String.join(", ", result.reasons()))));
+        var reasons=operationalReasons(id);
+        if (!reasons.isEmpty()) throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_NOT_ELIGIBLE",
+                "Approved KYC, usable approved documents and an active selected category are required",
+                List.of(new ApiFieldError("eligibility", String.join(", ", reasons))));
+    }
+
+    private List<String> operationalReasons(long id){
+        var reasons=new java.util.ArrayList<>(eligibility.check(id).reasons());
+        if(!repository.hasActiveCategory(id))reasons.add("NO_ACTIVE_CATEGORY");
+        return List.copyOf(reasons);
+    }
+    private Availability state(String status,boolean eligible,List<String> reasons,Instant expiry,boolean fresh,Location location,Instant now){
+        return new Availability(status,eligible,reasons,expiry,fresh,location,now,properties.presenceTtl().toSeconds(),properties.locationMaxAge().toSeconds());
     }
 
     private Availability availability(long id, Instant now, boolean tolerateRedisFailure) {
-        var result = eligibility.check(id);
-        if (!result.eligible()) return new Availability("OFFLINE", false, result.reasons(), null, false, null);
+        var reasons=operationalReasons(id);
+        if (!reasons.isEmpty()) return state("OFFLINE", false, reasons, null, false, null,now);
         try {
             var state = presence.read(id, now);
             boolean fresh = state.online() && state.location() != null && state.location().freshUntil().isAfter(now);
-            return new Availability(state.online() ? "ONLINE" : "OFFLINE", true, List.of(), state.expiresAt(),
-                    fresh, fresh ? state.location() : null);
+            return state(state.online() ? "ONLINE" : "OFFLINE", true, List.of(), state.expiresAt(),
+                    fresh, fresh ? state.location() : null,now);
         } catch (ApiException e) {
             if (!tolerateRedisFailure) throw e;
-            return new Availability("UNAVAILABLE", true, List.of("PRESENCE_UNAVAILABLE"), null, false, null);
+            return state("UNAVAILABLE", true, List.of("PRESENCE_UNAVAILABLE"), null, false, null,now);
         }
     }
 }

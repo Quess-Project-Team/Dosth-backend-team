@@ -3,6 +3,7 @@ package com.dosth.backend.common.exception;
 import com.dosth.backend.Controller.HelperMobileController;
 import com.dosth.backend.Controller.HelperCalculatedEarningsController;
 import com.dosth.backend.Controller.HelperWorkflowController;
+import com.dosth.backend.Controller.HelperReviewsController;
 import com.dosth.backend.dto.ApiError;
 import com.dosth.backend.dto.ApiFieldError;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,13 +26,17 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {HelperMobileController.class, HelperCalculatedEarningsController.class, HelperWorkflowController.class})
+@RestControllerAdvice(assignableTypes = {HelperMobileController.class, HelperCalculatedEarningsController.class, HelperWorkflowController.class, HelperReviewsController.class,com.dosth.backend.Controller.HelperEarningsController.class,com.dosth.backend.Controller.BookingBillController.class})
 public class HelperMobileExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(HelperMobileExceptionHandler.class);
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handle(Exception error, HttpServletRequest request) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if(cause instanceof com.dosth.backend.service.HelperJobOtpGuard.RateLimited limited){
+                var result=response(limited.getStatus(),limited.getCode(),limited.getMessage(),null,request);
+                return ResponseEntity.status(result.getStatusCode()).headers(result.getHeaders()).header("Retry-After",Integer.toString(limited.retryAfterSeconds())).body(result.getBody());
+            }
             if (cause instanceof ApiException api) return response(api.getStatus(), api.getCode(), api.getMessage(), api.getFieldErrors(), request);
         }
         if (error instanceof MethodArgumentNotValidException invalid) {

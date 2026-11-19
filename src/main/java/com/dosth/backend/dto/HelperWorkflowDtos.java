@@ -1,6 +1,9 @@
 package com.dosth.backend.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.dosth.backend.common.exception.ApiException;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.validation.Valid;
@@ -8,6 +11,7 @@ import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 
 public final class HelperWorkflowDtos {
     private HelperWorkflowDtos(){}
@@ -15,14 +19,28 @@ public final class HelperWorkflowDtos {
     public record Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,
             String status,String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,
             BigDecimal hourlyRate,Instant startedAt,Instant endedAt){}
-    public record Page<T>(List<T> content,int page,int size,long totalElements){}
+    public record Page<T>(List<T> content,int page,int size,long totalElements,String dateBasis,String zone,java.time.LocalDate from,java.time.LocalDate to){
+        public Page(List<T> content,int page,int size,long totalElements){this(content,page,size,totalElements,null,null,null,null);}
+    }
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record OfferDecision(long bookingId,String status,Instant respondedAt,Instant serverTime){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Offer(long id,long bookingId,String status,Instant createdAt,Instant expiresAt,
-            String category,BigDecimal estimatedHours,BigDecimal estimateAmount,double latitude,double longitude){}
+            String category,BigDecimal estimatedHours,BigDecimal estimateAmount,Double latitude,Double longitude,
+            String bookingType,Instant scheduledAt,List<com.dosth.backend.service.HelperBookingReadSupport.Task> tasks,
+            com.dosth.backend.service.HelperBookingReadSupport.PricePreview pricePreview,
+            String locationVisibility,Instant serverTime,long expiresInSeconds){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Window(@NotNull Instant startsAt,@NotNull Instant endsAt,@NotBlank String zoneId){}
     public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}
-    public record Start(@NotBlank @Pattern(regexp="\\d{4,8}") String code){
+    public record Start(@NotBlank @Pattern(regexp="[0-9]{6}") String code){
+        @JsonCreator(mode=JsonCreator.Mode.DELEGATING)
+        public static Start parse(JsonNode body){
+            if(body==null||!body.isObject()||!body.path("code").isTextual())
+                throw new ApiException(HttpStatus.BAD_REQUEST,"VALIDATION_ERROR","Job code must be a six-digit string",
+                    List.of(new ApiFieldError("code","Use exactly six numeric digits as a string")));
+            return new Start(body.get("code").textValue());
+        }
         @Override public String toString(){return "Start[REDACTED]";}
     }
     public record Overtime(@Min(30) @Max(1440) int minutes){}
@@ -38,5 +56,12 @@ public final class HelperWorkflowDtos {
     public record DeviceResult(String installationId,String platform,boolean active){}
     public record Created(long id){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt){}
+    public record Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt,
+            Instant serverTime,int schemaVersion,String reconcilePath,String deliverySemantics){
+        public Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt){
+            this(eventId,recipientUserId,bookingId,type,occurredAt,Instant.now(),1,
+                type.startsWith("dispatch.")?"/api/v1/helpers/me/job-requests":"/api/v1/bookings/"+bookingId,
+                "AT_LEAST_ONCE_REST_AUTHORITATIVE");
+        }
+    }
 }

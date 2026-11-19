@@ -77,21 +77,66 @@ class HelperWorkflowIntegrationTest {
         category=jdbc.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Synthetic-"+UUID.randomUUID());
         customer=user("CUSTOMER");
     }
-    @AfterEach void ephemeralCleanup(){for(long h:helpers)presence.offline(h);for(String f:files)storage.delete(f);}
+    @AfterEach void ephemeralCleanup(){for(long h:helpers)presence.offline(h);for(String f:files)storage.delete(f);var keys=redis.keys("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:*");if(keys!=null&&!keys.isEmpty())redis.delete(keys);}
     @Test void exactV1ThroughV8MigrateWithoutPaymentDuplication(){
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class)).isEqualTo(2);
+        flyway.validate();
+        assertThat(flyway.migrate().migrationsExecuted).isZero();
+    }
+    @Test void activeV7MatchesVerifiedPaymentPrAndV8IsRegisteredOnce()throws Exception{
+        String filename="V7__create_payments_and_ledger_schema.sql";
+        var process=new ProcessBuilder("git","show",HelperWorkflowTestMigrations.PAYMENT_COMMIT+":src/main/resources/db/migration/"+filename).start();
+        byte[] verified=process.getInputStream().readAllBytes();assertThat(process.waitFor()).isZero();
+        // Git may check SQL out with CRLF on Windows; Flyway's logical content must remain identical.
+        String source=java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration",filename)).replace("\r\n","\n");
+        assertThat(source).isEqualTo(new String(verified,java.nio.charset.StandardCharsets.UTF_8).replace("\r\n","\n"));
+        var activeV8=java.nio.file.Path.of("src/main/resources/db/migration/V8__add_helper_mobile_workflows.sql");
+        assertThat(activeV8).exists();
+        assertThat(java.nio.file.Path.of("src/main/resources/db/helper-mobile-review/V8__add_helper_mobile_workflows.sql")).doesNotExist();
+        var resources=Collections.list(getClass().getClassLoader().getResources("db/migration/V8__add_helper_mobile_workflows.sql"));
+        assertThat(resources).hasSize(1);
+        try(var resource=resources.getFirst().openStream()){
+            assertThat(resource.readAllBytes()).isEqualTo(java.nio.file.Files.readAllBytes(activeV8));
+        }
+    }
+    @Test void parallelStartAndCompletionRetriesProduceOneTimelineAndOneBill()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        assertThat(race(()->jobs.start(auth(h,"HELPER"),b,code.code()),()->jobs.start(auth(h,"HELPER"),b,code.code()))).containsExactly(true,true);
+        assertThat(race(()->jobs.complete(auth(h,"HELPER"),b),()->jobs.complete(auth(h,"HELPER"),b))).containsExactly(true,true);
+        for(String type:List.of("job.started","job.completed"))assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type=?",Integer.class,b,type)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+    }
+    @Test void committedAccountDeactivationWinsAgainstWaitingAcceptance()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        ExecutorService pool=Executors.newFixedThreadPool(2);CountDownLatch locked=new CountDownLatch(1),release=new CountDownLatch(1);
+        try{
+            var deactivated=pool.submit(()->new TransactionTemplate(transactions).execute(tx->{
+                jdbc.update("UPDATE users SET status='DEACTIVATED' WHERE id=?",h);locked.countDown();
+                try{if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Test release timed out");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}return true;
+            }));
+            assertThat(locked.await(5,TimeUnit.SECONDS)).isTrue();
+            var acceptance=pool.submit(()->{try{dispatch.accept(auth(h,"HELPER"),b);return true;}catch(ApiException denied){return false;}});
+            release.countDown();assertThat(deactivated.get(10,TimeUnit.SECONDS)).isTrue();assertThat(acceptance.get(10,TimeUnit.SECONDS)).isFalse();
+            assertThat(jdbc.queryForObject("SELECT helper_id FROM bookings WHERE id=?",Long.class,b)).isNull();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE booking_id=?",Integer.class,b)).isZero();
+        }finally{release.countDown();pool.shutdownNow();}
     }
     @Test void upgradingVerifiedV7PreservesPreexistingRowsAndAddsOnlyHelperWorkflowSchema()throws Exception{
         String schema="helper_upgrade_"+UUID.randomUUID().toString().replace("-","");
         var baseline=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
-            .locations(flyway.getConfiguration().getLocations()).target("7").load();
+            .locations("classpath:db/migration").target("7").load();
         baseline.migrate();
         jdbc.update("INSERT INTO "+schema+".users(phone,role) VALUES ('synthetic-upgrade','CUSTOMER')");
         var upgraded=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
-            .locations(flyway.getConfiguration().getLocations()).load();upgraded.migrate();upgraded.validate();
+            .locations("classpath:db/migration").load();
+        assertThat(Arrays.stream(upgraded.info().pending()).map(info->info.getVersion().getVersion())).containsExactly("8");
+        assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(1);
+        upgraded.validate();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM "+schema+".users WHERE phone='synthetic-upgrade'",Integer.class)).isEqualTo(1);
         assertThat(upgraded.info().current().getVersion().getVersion()).isEqualTo("8");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class,schema)).isEqualTo(2);
+        assertThat(upgraded.migrate().migrationsExecuted).isZero();
     }
     @Test void actualHelperAuthenticationAndKycApprovalConnectToSeededBookingLifecycle()throws Exception{
         String username="wf"+UUID.randomUUID().toString().replace("-","").substring(0,18),password="Synthetic!Pass92";
@@ -173,6 +218,33 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='ACCEPTED'",Integer.class,b)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='WITHDRAWN'",Integer.class,b)).isEqualTo(1);
     }
+    @Test void offersExposeTasksCanonicalEstimateAndExpiryWithoutPrematureBillsOrExactLocation()throws Exception{
+        long h=helper(20,85),b=booking(null);
+        long task=jdbc.queryForObject("INSERT INTO tasks(category_id,name) VALUES (?,'Synthetic task') RETURNING id",Long.class,category);
+        jdbc.update("INSERT INTO booking_items(booking_id,task_id,quantity,estimated_hours,estimated_price_snapshot) VALUES (?,?,2,2,600)",b,task);
+        dispatch.dispatch(b);
+        mvc.perform(get("/api/v1/helpers/me/job-requests").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].booking_type").value("INSTANT"))
+            .andExpect(jsonPath("$.content[0].tasks[0].quantity").value(2))
+            .andExpect(jsonPath("$.content[0].price_preview.gross_amount").value(600))
+            .andExpect(jsonPath("$.content[0].price_preview.basis").value("ESTIMATED_NOT_POSTED"))
+            .andExpect(jsonPath("$.content[0].latitude").isEmpty()).andExpect(jsonPath("$.content[0].longitude").isEmpty())
+            .andExpect(jsonPath("$.content[0].expires_in_seconds").value(org.hamcrest.Matchers.greaterThan(0)))
+            .andExpect(jsonPath("$.content[0].server_time").isString());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void offerDecisionsArePrivateTypedAndRejectionRetriesDoNotDuplicateDispatchWork(){
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        long outsider=helper(20,85);
+        assertThatThrownBy(()->dispatch.accept(auth(outsider,"HELPER"),b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OFFER_NOT_FOUND"));
+        var first=dispatch.reject(auth(h,"HELPER"),b);var second=dispatch.reject(auth(h,"HELPER"),b);
+        assertThat(second.respondedAt()).isEqualTo(first.respondedAt());
+        assertThat(second.status()).isEqualTo("REJECTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id=? AND event_type='dispatch.timeout'",Integer.class,b)).isEqualTo(2);
+        long expired=booking(null);dispatch.dispatch(expired);
+        jdbc.update("UPDATE helper_job_offers SET created_at=now()-interval '2 minutes',expires_at=now()-interval '1 second' WHERE booking_id=?",expired);
+        assertThatThrownBy(()->dispatch.accept(auth(h,"HELPER"),expired)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OFFER_EXPIRED"));
+    }
     @Test void oneHelperCannotAcceptOverlappingScheduledBookings()throws Exception{
         long h=helper(20,85);Instant start=Instant.now().plusSeconds(3600);schedules.save(auth(h,"HELPER"),List.of(new Window(start.minusSeconds(600),start.plusSeconds(14400),"Asia/Kolkata")));
         long b1=booking(start),b2=booking(start);dispatch.dispatch(b1);dispatch.dispatch(b2);
@@ -192,7 +264,7 @@ class HelperWorkflowIntegrationTest {
         assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(HelperJobService.OtpRejected.class);
         assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
         Instant before=Instant.now();var started=jobs.start(auth(h,"HELPER"),b,otp.code());assertThat(started.startedAt()).isAfterOrEqualTo(before.minusMillis(1));
-        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,otp.code())).isInstanceOf(ApiException.class);
+        assertThat(jobs.start(auth(h,"HELPER"),b,otp.code()).startedAt()).isEqualTo(started.startedAt());
         var request=overtime.request(auth(h,"HELPER"),b,30);
         assertThatThrownBy(()->overtime.request(auth(h,"HELPER"),b,30)).isInstanceOf(ApiException.class);
         assertThat(overtime.decide(auth(customer,"CUSTOMER"),b,request.id(),true).status()).isEqualTo("APPROVED");
@@ -204,7 +276,21 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT rating_count FROM helper_profiles WHERE user_id=?",Integer.class,h)).isEqualTo(1);
         feedback.dispute(auth(h,"HELPER"),b,"Synthetic dispute");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.arrived'",Integer.class,b)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_records WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT actual_minutes FROM billing_records WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void completionPersistsAndRecoversCanonicalBillWithoutClaimingPaymentOrPayout()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,code.code());
+        mvc.perform(get("/api/v1/bookings/"+b+"/bill").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.billingState").value("PREVIEW_NOT_POSTED"));
+        mvc.perform(post("/api/v1/bookings/"+b+"/complete").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"))
+            .andExpect(jsonPath("$.billing_summary.durationBasis").value("SERVER_JOB_SESSION"))
+            .andExpect(jsonPath("$.billing_summary.actualMinutes").value(0)).andExpect(jsonPath("$.billing_summary.billableMinutes").value(60))
+            .andExpect(jsonPath("$.billing_summary.totalAmount").value(300)).andExpect(jsonPath("$.earnings_state").value("NOT_VERIFIED_PAID"))
+            .andExpect(jsonPath("$.posted_earnings.totalEarned").value(0));
+        var end=jobs.details(auth(h,"HELPER"),b).endedAt();jobs.complete(auth(h,"HELPER"),b);
+        assertThat(jobs.details(auth(h,"HELPER"),b).endedAt()).isEqualTo(end);
+        mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.billing_summary.totalAmount").value(300));
     }
     @Test void otpExpiryAndAttemptBudgetSurviveFailuresAndCodeRotation(){
         long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
@@ -214,6 +300,96 @@ class HelperWorkflowIntegrationTest {
         for(int n=0;n<4;n++)assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(HelperJobService.OtpRejected.class);
         assertThat(jdbc.queryForObject("SELECT otp_locked_at IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
         assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+    }
+    @Test void customerJobOtpBoundaryEnforcesOwnerDeliveryConfigurationAndTimeLimits(){
+        long h=helper(20,85),b=assignedAndArrived(h);
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(user("CUSTOMER"),"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->jobs.deliverStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OTP_DELIVERY_UNCONFIGURED"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+        for(int n=0;n<3;n++)jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(HelperJobOtpGuard.RateLimited.class);
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void startRetriesAreIdempotentAndCodesCannotStartAnotherBooking()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        String key="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:start:"+h+":"+b;
+        redis.opsForValue().set(key,"10",Duration.ofSeconds(60));
+        mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\""+otp.code()+"\"}"))
+            .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+        redis.delete(key);var started=jobs.start(auth(h,"HELPER"),b,otp.code());
+        assertThat(jobs.start(auth(h,"HELPER"),b,"0000000").startedAt()).isEqualTo(started.startedAt());
+        assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.started'",Integer.class,b)).isEqualTo(1);
+        long other=helper(20,85),another=assignedAndArrived(other);jobs.issueStartOtp(auth(customer,"CUSTOMER"),another);
+        String otherCode=otp.code().startsWith("0")?"100000":"000000";
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(another+":"+otherCode),another);
+        assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),another,otp.code())).isInstanceOf(HelperJobService.OtpRejected.class);
+        assertThatThrownBy(()->jobs.start(auth(other,"HELPER"),b,otp.code())).isInstanceOf(ApiException.class);
+    }
+    @Test void startHttpRejectsMalformedCodesWithoutAttemptsAndPreservesLeadingZerosAndRetries()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        var json=context.getBean(com.fasterxml.jackson.databind.ObjectMapper.class);
+        String key="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:start:"+h+":"+b;
+        for(String code:List.of(""," ","12345","1234567"," 123456","123456 ","12 456","12345a","12345\n","\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16"))
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("code",code))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        for(String body:List.of("{}","{\"code\":null}","{\"code\":123456}","{\"code\":true}"))
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+        assertThat(redis.hasKey(key)).isFalse();
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(b+":000042"),b);
+        mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\"000043\"}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("JOB_OTP_REJECTED"));
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        var started=mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\"000042\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("STARTED")).andExpect(header().string("Cache-Control","no-store"))
+            .andReturn();
+        String startedAt=json.readTree(started.getResponse().getContentAsString()).path("started_at").asText();
+        mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\"000043\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.started_at").value(startedAt));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.started'",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isNull();
+    }
+    @Test void directStartRejectsMatchingLegacyFiveDigitVerifierWithoutStarting(){
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(b+":01234"),b);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"01234")).isInstanceOf(HelperJobService.OtpRejected.class);
+        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("EN_ROUTE");
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NULL AND started_at IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+    }
+    @Test void jobStartRechecksCurrentAccountRestrictionsAfterAssignment()throws Exception{
+        for(String restriction:List.of("DEACTIVATED","SUSPENDED","HELPER_SUSPENDED")){
+            long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+            if(restriction.equals("HELPER_SUSPENDED"))jdbc.update("UPDATE helper_profiles SET approval_status='SUSPENDED' WHERE user_id=?",h);
+            else jdbc.update("UPDATE users SET status=?::user_status WHERE id=?",restriction,h);
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"code\":\""+otp.code()+"\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(restriction.equals("DEACTIVATED")?"HELPER_ACCOUNT_DEACTIVATED":"HELPER_ACCOUNT_SUSPENDED"));
+            assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+            assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NULL AND started_at IS NULL AND start_otp_hash IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        }
+    }
+    @Test void concurrentWrongCodesPersistLockoutAndRegenerationCannotResetIt()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        jdbc.update("UPDATE job_sessions SET start_otp_hash=? WHERE booking_id=?",context.getBean(org.springframework.security.crypto.password.PasswordEncoder.class).encode(b+":000042"),b);
+        var pool=Executors.newFixedThreadPool(6);var release=new CountDownLatch(1);
+        try{
+            var attempts=new ArrayList<Future<Boolean>>();
+            for(int n=0;n<6;n++)attempts.add(pool.submit(()->{
+                if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Test release timed out");
+                try{jobs.start(auth(h,"HELPER"),b,"000043");return false;}catch(HelperJobService.OtpRejected rejected){return true;}
+            }));
+            release.countDown();
+            for(var attempt:attempts)assertThat(attempt.get(20,TimeUnit.SECONDS)).isTrue();
+        }finally{release.countDown();pool.shutdownNow();}
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT otp_locked_at IS NOT NULL AND otp_verified_at IS NULL AND started_at IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(5);
+        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("EN_ROUTE");
     }
     @Test void unapprovedOvertimeAndEarlyEstimatedBillsNeverBecomeCompletedActualBilling(){
         long h=helper(20,85),b=assignedAndArrived(h);var otp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,otp.code());
@@ -238,10 +414,43 @@ class HelperWorkflowIntegrationTest {
         mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.started_at").isEmpty());
         mvc.perform(put("/api/v1/helpers/me/availability-windows").header("Authorization","Bearer "+token(h,"HELPER")).contentType("application/json").content("{\"windows\":[{\"starts_at\":null,\"ends_at\":null,\"zone_id\":\"bad\"}]}" )).andExpect(status().isBadRequest());
     }
+    @Test void arrivalIsRecoverableFromPersistedEventsWithoutChangingSharedStatus()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);jobs.arrived(auth(h,"HELPER"),b);
+        mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(b)).andExpect(jsonPath("$.status").value("EN_ROUTE"))
+            .andExpect(jsonPath("$.display_state").value("ARRIVED")).andExpect(jsonPath("$.timeline.assigned_at").isString())
+            .andExpect(jsonPath("$.timeline.en_route_at").isString()).andExpect(jsonPath("$.timeline.arrived_at").isString())
+            .andExpect(jsonPath("$.price_preview.basis").value("ESTIMATED_NOT_POSTED"))
+            .andExpect(jsonPath("$.posted_earnings.totalEarned").value(0)).andExpect(jsonPath("$.start_otp_hash").doesNotExist());
+        mvc.perform(get("/api/v1/bookings").param("state","ACTIVE").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].display_state").value("ARRIVED"));
+    }
+    @Test void bookingHistoryFiltersUseOwnedCreationDatesAndValidateStatus()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        jdbc.update("UPDATE bookings SET created_at='2026-11-17T18:30:00Z' WHERE id=?",b);
+        mvc.perform(get("/api/v1/bookings").param("from","2026-11-18").param("to","2026-11-18").param("zone","Asia/Kolkata").param("status","ASSIGNED").header("Authorization","Bearer "+token(h,"HELPER")))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.dateBasis").value("BOOKING_CREATED_AT"));
+        mvc.perform(get("/api/v1/bookings").param("status","PAID").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+        mvc.perform(get("/api/v1/bookings").param("status","ARRIVED").header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isBadRequest());
+    }
     @Test void searchingCustomerCanCancelAndAssignedCancellationRequiresPolicy(){
         long b=booking(null);assertThat(jobs.cancel(auth(customer,"CUSTOMER"),b,"Changed plans").status()).isEqualTo("CANCELLED");
         long h=helper(20,85),assigned=booking(null);dispatch.dispatch(assigned);dispatch.accept(auth(h,"HELPER"),assigned);
         assertThatThrownBy(()->jobs.cancel(auth(customer,"CUSTOMER"),assigned,"Changed plans")).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("CANCELLATION_POLICY_REQUIRED"));
+    }
+    @Test void overtimeExpiryIsDurableAndRepeatedCustomerDecisionsDoNotExtendAgain(){
+        long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,code.code());
+        var approved=overtime.request(auth(h,"HELPER"),b,30);overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true);
+        var end=jdbc.queryForObject("SELECT occupied_end FROM helper_booking_reservations WHERE booking_id=?",OffsetDateTime.class,b);
+        overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true);
+        assertThat(jdbc.queryForObject("SELECT occupied_end FROM helper_booking_reservations WHERE booking_id=?",OffsetDateTime.class,b)).isEqualTo(end);
+        var expired=overtime.request(auth(h,"HELPER"),b,30);
+        jdbc.update("UPDATE helper_overtime_requests SET created_at=now()-interval '2 minutes',expires_at=now()-interval '1 second' WHERE id=?",expired.id());
+        assertThatThrownBy(()->overtime.decide(auth(customer,"CUSTOMER"),b,expired.id(),true)).isInstanceOf(HelperOvertimeService.OvertimeExpired.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM helper_overtime_requests WHERE id=?",String.class,expired.id())).isEqualTo("EXPIRED");
+        assertThatThrownBy(()->overtime.decide(auth(user("CUSTOMER"),"CUSTOMER"),b,approved.id(),true)).isInstanceOf(ApiException.class);
+        jobs.complete(auth(h,"HELPER"),b);
+        assertThat(overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true).status()).isEqualTo("APPROVED");
     }
     @Test void automaticRecoveryRetainsFutureWakeupsAndDoesNotDuplicatePendingWork(){
         long b=booking(Instant.now().plusSeconds(172800));

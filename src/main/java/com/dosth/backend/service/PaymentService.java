@@ -466,7 +466,7 @@ public class PaymentService {
         return results.get(0);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public BookingBillResponse getBillForUser(Long userId, String userRole, Long bookingId) {
         String bookingSql = "SELECT id, customer_id, helper_id FROM bookings WHERE id = ?";
         List<BookingRecord> bookings = jdbcTemplate.query(bookingSql, (rs, rowNum) -> new BookingRecord(
@@ -490,7 +490,7 @@ public class PaymentService {
             throw new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found");
         }
 
-        BillingRecordDto bill = billService.getOrCreateBill(bookingId);
+        BillingRecordDto bill = billService.getBillForRead(bookingId);
 
         // Check if there is an actual payment split recorded in ledger
         String ledgerSql = "SELECT entry_type, amount, fee_source FROM ledger_entries WHERE booking_id = ?";
@@ -549,7 +549,9 @@ public class PaymentService {
                 bill.commissionPercentSnapshot(),
                 bill.commissionAmount(),
                 bill.totalAmount(),
-                splitResponse
+                splitResponse,
+                bill.id()==null?"PREVIEW_NOT_POSTED":"RECORDED",
+                billService.durationBasis(bill),properties.getGateway().getCurrency()
         );
     }
 

@@ -40,14 +40,14 @@ public class HelperMobileRepository {
 
     public Profile profile(long id) {
         return jdbc.queryForObject("""
-                SELECT h.*,u.phone,COALESCE(k.status,'DRAFT') AS kyc_status
+                SELECT h.*,u.phone,u.status::text AS account_status,COALESCE(k.status,'DRAFT') AS kyc_status
                 FROM helper_profiles h JOIN users u ON u.id=h.user_id
                 LEFT JOIN helper_kyc_applications k ON k.helper_id=h.user_id WHERE h.user_id=?
                 """, (r, n) -> new Profile(id, r.getString("full_name"), r.getString("phone"),
                 r.getString("photo_object_key"), r.getString("approval_status"), r.getString("kyc_status"),
                 r.getBigDecimal("rating_average"), r.getInt("rating_count"), r.getBigDecimal("acceptance_rate"),
                 categories.selected(id), r.getObject("created_at", OffsetDateTime.class),
-                r.getObject("updated_at", OffsetDateTime.class)), id);
+                r.getObject("updated_at", OffsetDateTime.class), r.getString("account_status")), id);
     }
 
     public void updateDisplayName(long id, String name) {
@@ -57,6 +57,10 @@ public class HelperMobileRepository {
                 INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id)
                 VALUES (?,'HELPER_SELF_PROFILE_UPDATED','HELPER',?)
                 """, id, id);
+    }
+
+    public boolean hasActiveCategory(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE hc.helper_id=? AND c.active)",Boolean.class,id));
     }
 
     public long completedJobs(long id) {

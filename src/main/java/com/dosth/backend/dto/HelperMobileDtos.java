@@ -21,7 +21,7 @@ public final class HelperMobileDtos {
     public record Profile(long helperId, String fullName, String phone, String photoObjectKey,
             String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
             BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
-            OffsetDateTime updatedAt) {}
+            OffsetDateTime updatedAt, String accountStatus) {}
 
     public record ProfileUpdate(@NotBlank @Size(max = 150) String fullName) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -72,7 +72,8 @@ public final class HelperMobileDtos {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Availability(String status, boolean eligible, List<String> reasons,
-            Instant expiresAt, boolean locationFresh, Location location) {}
+            Instant expiresAt, boolean locationFresh, Location location, Instant serverTime,
+            long presenceLeaseSeconds, long locationMaxAgeSeconds) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ActiveBooking(long bookingId, String status, String bookingType, String category,
@@ -80,7 +81,8 @@ public final class HelperMobileDtos {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Dashboard(Profile profile, Availability availability, long completedJobs,
-            long activeBookingCount, List<ActiveBooking> activeBookings, EarningsTotals earnings) {}
+            long activeBookingCount, List<ActiveBooking> activeBookings, EarningsTotals earnings,
+            HelperEarningsResponse todayEarnings, Instant serverTime) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record EarningsTotals(long billedJobs, long unbilledCompletedJobsAllTime,

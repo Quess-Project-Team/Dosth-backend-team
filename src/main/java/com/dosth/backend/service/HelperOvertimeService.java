@@ -24,9 +24,10 @@ public class HelperOvertimeService {
     @Transactional public OvertimeResult request(Authentication auth,long booking,int minutes){
         var a=actors.participant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(a,booking,true);Instant now=clock.instant();
-        if(!b.status().equals("STARTED")||minutes<30||minutes%30!=0||minutes>policy.maxOvertimeMinutes())throw conflict();
+        if(!b.status().equals("STARTED"))throw new ApiException(HttpStatus.CONFLICT,"OVERTIME_INVALID_STATE","Overtime requires a started job");
+        if(minutes<30||minutes%30!=0||minutes>policy.maxOvertimeMinutes())throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_OVERTIME_MINUTES","Use a permitted multiple of 30 minutes");
         jdbc.update("UPDATE helper_overtime_requests SET status='EXPIRED',decided_at=? WHERE booking_id=? AND status='PENDING' AND expires_at<=?",at(now),booking,at(now));
-        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_overtime_requests WHERE booking_id=? AND status='PENDING')",Boolean.class,booking)))throw conflict();
+        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_overtime_requests WHERE booking_id=? AND status='PENDING')",Boolean.class,booking)))throw new ApiException(HttpStatus.CONFLICT,"OVERTIME_ALREADY_PENDING","An overtime decision is already pending");
         long total=jdbc.queryForObject("SELECT COALESCE(sum(additional_minutes),0) FROM helper_overtime_requests WHERE booking_id=? AND status='APPROVED'",Long.class,booking);
         if(total+minutes>policy.maxOvertimeMinutes())throw conflict();
         Instant expiry=now.plus(policy.overtimeTimeout());
@@ -35,17 +36,23 @@ public class HelperOvertimeService {
         return new OvertimeResult(id,booking,minutes,"PENDING",expiry);
     }
     /** Customer module integration hook; no unapproved Customer decision HTTP route is published. */
-    @Transactional public OvertimeResult decide(Authentication auth,long booking,long request,boolean approved){
+    @Transactional(noRollbackFor=OvertimeExpired.class) public OvertimeResult decide(Authentication auth,long booking,long request,boolean approved){
         var a=actors.participant(auth,false);if(!a.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         // Lock the Helper first, consistently with acceptance/window edits, before locking the booking.
         var snapshot=bookings.owned(a,booking,false);
         jdbc.queryForList("SELECT user_id FROM helper_profiles WHERE user_id=? FOR UPDATE",snapshot.helperId());
-        var b=bookings.owned(a,booking,true);if(!b.status().equals("STARTED"))throw conflict();Instant now=clock.instant();
+        var b=bookings.owned(a,booking,true);Instant now=clock.instant();
         var rows=jdbc.query("SELECT additional_minutes,status,expires_at FROM helper_overtime_requests WHERE id=? AND booking_id=? FOR UPDATE",(r,n)->new OvertimeResult(request,booking,r.getInt(1),r.getString(2),r.getObject(3,OffsetDateTime.class).toInstant()),request,booking);
-        if(rows.isEmpty())throw conflict();var old=rows.getFirst();
+        if(rows.isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"OVERTIME_REQUEST_NOT_FOUND","Overtime request is unavailable");var old=rows.getFirst();
         String status=approved?"APPROVED":"REJECTED";
         if(old.status().equals(status))return old;
-        if(!old.status().equals("PENDING")||!old.expiresAt().isAfter(now))throw conflict();
+        if(old.status().equals("EXPIRED"))throw new OvertimeExpired();
+        if(old.status().equals("PENDING")&&!old.expiresAt().isAfter(now)){
+            jdbc.update("UPDATE helper_overtime_requests SET status='EXPIRED',decided_at=? WHERE id=? AND status='PENDING'",at(now),request);
+            bookings.event(booking,a.id(),"overtime.expired",now);events.emit(booking,b.helperId(),"overtime.expired",now);
+            throw new OvertimeExpired();
+        }
+        if(!b.status().equals("STARTED")||!old.status().equals("PENDING"))throw conflict();
         if(approved){
             int changed=jdbc.update("""
                 UPDATE helper_booking_reservations r SET occupied_end=r.occupied_end+(?*interval '1 minute')
@@ -60,5 +67,8 @@ public class HelperOvertimeService {
         jdbc.update("UPDATE helper_overtime_requests SET status=?,decided_by=?,decided_at=? WHERE id=?",status,a.id(),at(now),request);
         bookings.event(booking,a.id(),"overtime."+status.toLowerCase(),now);events.emit(booking,b.helperId(),"overtime."+status.toLowerCase(),now);
         return new OvertimeResult(request,booking,old.minutes(),status,old.expiresAt());
+    }
+    public static class OvertimeExpired extends ApiException {
+        public OvertimeExpired(){super(HttpStatus.CONFLICT,"OVERTIME_REQUEST_EXPIRED","The overtime decision window has expired");}
     }
 }
