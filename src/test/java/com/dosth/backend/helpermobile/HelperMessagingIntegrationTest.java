@@ -106,6 +106,31 @@ class HelperMessagingIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,restricted)).isZero();
         }finally{helperSocket.abort();}
     }
+    @Test void helperCancellationPersistsAndConsumesBothParticipantEventsWithoutDuplicates()throws Exception{
+        Listener mine=new Listener(),outsider=new Listener();var own=connect(helper,"HELPER",mine);var otherSocket=connect(other,"HELPER",outsider);
+        try(var client=HttpClient.newHttpClient()){
+            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/v1/bookings/"+booking+"/cancel"))
+                .header("Authorization","Bearer "+token(helper,"HELPER",Instant.now().plusSeconds(600)))
+                .header("Content-Type","application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"reason\":\"Private cancellation reason\"}")).build();
+            assertThat(client.send(request,HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            assertThat(client.send(request,HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            var ids=jdbc.queryForList("SELECT id FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.cancelled' ORDER BY id",Long.class,booking);
+            assertThat(ids).hasSize(2);
+            for(long id:ids){worker.consume(id);worker.consume(id);}
+            assertThat(jdbc.queryForList("SELECT user_id FROM notifications WHERE booking_id=? AND event_type='booking.cancelled'",Long.class,booking))
+                .containsExactlyInAnyOrder(customer,helper);
+            String delivered=mine.messages.poll(5,TimeUnit.SECONDS);
+            assertThat(delivered).contains("booking.cancelled").contains("\"booking_id\":"+booking).doesNotContain("Private cancellation reason");
+            assertThat(mine.messages.poll(300,TimeUnit.MILLISECONDS)).isNull();
+            assertThat(outsider.messages.poll(300,TimeUnit.MILLISECONDS)).isNull();
+
+            long forged=emit("booking.cancelled",user("CUSTOMER"));worker.consume(forged);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,forged)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,booking)).isEqualTo(1);
+            verifyNoInteractions(gateway);
+        }finally{own.abort();otherSocket.abort();}
+    }
     @Test void consumerFailureUsesBoundedDurableRetryAndOperatorRecovery(){
         long id=emit("booking.assigned",helper);
         for(int n=0;n<4;n++)assertThat(worker.deliveryFailed(id)).isTrue();
