@@ -90,6 +90,22 @@ class HelperMessagingIntegrationTest {
             assertThat(listener.messages.poll(300,TimeUnit.MILLISECONDS)).isNull();
         }finally{socket.abort();}
     }
+    @Test void customerAssignmentNotificationsRemainOwnedAndDeduplicated()throws Exception{
+        Listener helperListener=new Listener();var helperSocket=connect(helper,"HELPER",helperListener);
+        try{
+            long owned=emit("booking.assigned",customer);worker.consume(owned);worker.consume(owned);
+            assertThat(jdbc.queryForList("SELECT user_id FROM notifications WHERE helper_outbox_id=?",Long.class,owned))
+                .containsExactly(customer);
+            assertThat(helperListener.messages.poll(300,TimeUnit.MILLISECONDS)).isNull();
+
+            long unrelated=user("CUSTOMER"),forged=emit("booking.assigned",unrelated);worker.consume(forged);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,forged)).isZero();
+
+            jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?",customer);
+            long restricted=emit("booking.assigned",customer);worker.consume(restricted);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,restricted)).isZero();
+        }finally{helperSocket.abort();}
+    }
     @Test void consumerFailureUsesBoundedDurableRetryAndOperatorRecovery(){
         long id=emit("booking.assigned",helper);
         for(int n=0;n<4;n++)assertThat(worker.deliveryFailed(id)).isTrue();

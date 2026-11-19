@@ -217,6 +217,11 @@ class HelperWorkflowIntegrationTest {
         assertThat(outcomes.stream().filter(Boolean::booleanValue).count()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='ACCEPTED'",Integer.class,b)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND status='WITHDRAWN'",Integer.class,b)).isEqualTo(1);
+        long winner=jdbc.queryForObject("SELECT helper_id FROM bookings WHERE id=?",Long.class,b);
+        assertThat(jdbc.query("""
+            SELECT (payload->>'recipient_user_id')::bigint FROM outbox
+            WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.assigned'
+            """,(r,n)->r.getLong(1),b)).containsExactlyInAnyOrder(customer,winner);
     }
     @Test void acceptancePersistsAssignmentEventsForCustomerAndWinningHelper(){
         long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
@@ -230,6 +235,22 @@ class HelperWorkflowIntegrationTest {
             SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE'
             AND aggregate_id=? AND event_type='booking.assigned' AND (payload->>'booking_id')::bigint=?
             """,Integer.class,b,b)).isEqualTo(2);
+    }
+    @Test void concurrentAcceptanceRetriesDoNotDuplicateEitherAssignmentEvent()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);
+        var outcomes=race(()->dispatch.accept(auth(h,"HELPER"),b),()->dispatch.accept(auth(h,"HELPER"),b));
+        assertThat(outcomes).containsExactly(true,true);
+        dispatch.accept(auth(h,"HELPER"),b);
+        assertThat(jdbc.query("""
+            SELECT (payload->>'recipient_user_id')::bigint FROM outbox
+            WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.assigned'
+            """,(r,n)->r.getLong(1),b)).containsExactlyInAnyOrder(customer,h);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='booking.assigned'",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE booking_id=? AND released_at IS NULL",Integer.class,b)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=?
+            AND event_type='booking.assigned' AND payload-'booking_id'-'recipient_user_id'<>'{}'::jsonb
+            """,Integer.class,b)).isZero();
     }
     @Test void offersExposeTasksCanonicalEstimateAndExpiryWithoutPrematureBillsOrExactLocation()throws Exception{
         long h=helper(20,85),b=booking(null);
