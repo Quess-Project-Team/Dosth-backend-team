@@ -14,7 +14,7 @@ public interface HelperProfileRepository extends JpaRepository<HelperProfile, Lo
             select new com.dosth.backend.dto.HelperDirectoryProjection(
                 h.userId, h.fullName, u.phone, h.photoObjectKey,
                 h.approvalStatus, h.ratingAverage, h.ratingCount,
-                h.acceptanceRate, h.approvedAt, h.createdAt, h.updatedAt
+                h.acceptanceRate, h.approvedAt, h.createdAt, h.updatedAt, u.status
             )
             from HelperProfile h
             join h.user u
@@ -27,7 +27,7 @@ public interface HelperProfileRepository extends JpaRepository<HelperProfile, Lo
             select new com.dosth.backend.dto.HelperDirectoryProjection(
                 h.userId, h.fullName, u.phone, h.photoObjectKey,
                 h.approvalStatus, h.ratingAverage, h.ratingCount,
-                h.acceptanceRate, h.approvedAt, h.createdAt, h.updatedAt
+                h.acceptanceRate, h.approvedAt, h.createdAt, h.updatedAt, u.status
             )
             from HelperProfile h
             join h.user u

@@ -79,11 +79,12 @@ class AdminHelperApiIntegrationTest {
         JsonNode approved = fixtureRows.getFirst();
         Set<String> fieldNames = Set.of("user_id", "full_name", "phone", "photo_object_key",
                 "approval_status", "rating_average", "rating_count", "acceptance_rate",
-                "approved_at", "created_at", "updated_at");
+                "approved_at", "created_at", "updated_at", "account_status");
         List<String> actualFields = new ArrayList<>();
         approved.fieldNames().forEachRemaining(actualFields::add);
         assertThat(actualFields).containsExactlyInAnyOrderElementsOf(fieldNames);
         assertThat(approved.path("full_name").asText()).endsWith("-approved");
+        assertThat(approved.path("account_status").asText()).isEqualTo("SUSPENDED");
         assertThat(approved.path("phone").asText()).startsWith("+91");
         assertThat(approved.path("photo_object_key").isNull()).isTrue();
         assertThat(approved.path("rating_average").decimalValue()).isEqualByComparingTo("4.80");

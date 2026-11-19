@@ -1,6 +1,7 @@
 package com.dosth.backend.dto;
 
 import com.dosth.backend.entity.HelperApprovalStatus;
+import com.dosth.backend.entity.UserStatus;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
@@ -15,6 +16,7 @@ public record HelperDirectoryProjection(
         BigDecimal acceptanceRate,
         OffsetDateTime approvedAt,
         OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        OffsetDateTime updatedAt,
+        UserStatus accountStatus
 ) {
 }

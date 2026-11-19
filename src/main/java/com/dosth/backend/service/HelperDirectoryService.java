@@ -48,7 +48,8 @@ public class HelperDirectoryService {
                 row.acceptanceRate(),
                 utc(row.approvedAt()),
                 utc(row.createdAt()),
-                utc(row.updatedAt())
+                utc(row.updatedAt()),
+                row.accountStatus()
         );
     }
 
