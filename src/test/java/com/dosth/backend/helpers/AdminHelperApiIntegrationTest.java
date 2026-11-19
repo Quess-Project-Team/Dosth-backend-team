@@ -3,7 +3,9 @@ package com.dosth.backend.helpers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
+import com.dosth.backend.entity.UserStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -12,6 +14,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -94,6 +98,48 @@ class AdminHelperApiIntegrationTest {
         assertThat(approved.path("created_at").asText()).isEqualTo("2026-10-04T08:15:00Z");
         assertThat(approved.path("updated_at").asText()).isEqualTo("2026-10-04T08:15:00Z");
         assertThat(fixtureRows.get(1).path("approved_at").isNull()).isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserStatus.class)
+    void directoryKeepsAccountStatusSeparateFromEveryApprovalState(UserStatus accountStatus) throws Exception {
+        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
+        List<Long> ids = List.of(fixture.approvedId(), fixture.pendingId(),
+                fixture.rejectedId(), fixture.suspendedId());
+        jdbcTemplate.update("UPDATE users SET status = CAST(? AS user_status) WHERE id IN (?, ?, ?, ?)",
+                accountStatus.name(), ids.get(0), ids.get(1), ids.get(2), ids.get(3));
+
+        String body = mockMvc.perform(get("/api/v1/admin/helpers")
+                        .header("Authorization", "Bearer " + token("ADMIN", false)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        List<JsonNode> rows = StreamSupport.stream(objectMapper.readTree(body).path("data").spliterator(), false)
+                .filter(row -> ids.contains(row.path("user_id").asLong())).toList();
+
+        assertThat(rows).extracting(row -> row.path("user_id").asLong()).containsExactlyElementsOf(ids);
+        assertThat(rows).allSatisfy(row ->
+                assertThat(row.path("account_status").asText()).isEqualTo(accountStatus.name()));
+        assertThat(rows).extracting(row -> row.path("approval_status").asText())
+                .containsExactly("APPROVED", "PENDING_APPROVAL", "REJECTED", "SUSPENDED");
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserStatus.class)
+    void detailKeepsAccountStatusSeparateFromEveryApprovalState(UserStatus accountStatus) throws Exception {
+        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
+        List<Long> ids = List.of(fixture.approvedId(), fixture.pendingId(),
+                fixture.rejectedId(), fixture.suspendedId());
+        List<String> approvals = List.of("APPROVED", "PENDING_APPROVAL", "REJECTED", "SUSPENDED");
+        String admin = "Bearer " + token("ADMIN", false);
+        for (int i = 0; i < ids.size(); i++) {
+            long id = ids.get(i);
+            jdbcTemplate.update("UPDATE users SET status = CAST(? AS user_status) WHERE id = ?",
+                    accountStatus.name(), id);
+            mockMvc.perform(get("/api/v1/admin/helpers/{id}", id).header("Authorization", admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user_id").value(id))
+                    .andExpect(jsonPath("$.account_status").value(accountStatus.name()))
+                    .andExpect(jsonPath("$.approval_status").value(approvals.get(i)));
+        }
     }
 
     @Test
