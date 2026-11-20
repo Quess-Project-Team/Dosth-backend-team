@@ -1,0 +1,64 @@
+package com.dosth.backend.customer;
+
+import com.dosth.backend.Controller.CustomerBookingController;
+import com.dosth.backend.Controller.CustomerBookingLifecycleController;
+import com.dosth.backend.Controller.HelperWorkflowController;
+import com.dosth.backend.service.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+class CustomerConditionalMappingTest {
+
+    private final WebApplicationContextRunner contextRunner = new WebApplicationContextRunner()
+            .withBean(CustomerBookingService.class, () -> mock(CustomerBookingService.class))
+            .withBean(HelperDispatchService.class, () -> mock(HelperDispatchService.class))
+            .withBean(HelperSchedulingService.class, () -> mock(HelperSchedulingService.class))
+            .withBean(HelperJobService.class, () -> mock(HelperJobService.class))
+            .withBean(HelperOvertimeService.class, () -> mock(HelperOvertimeService.class))
+            .withBean(HelperFeedbackService.class, () -> mock(HelperFeedbackService.class))
+            .withBean(HelperDeviceService.class, () -> mock(HelperDeviceService.class))
+            .withBean(HelperBookingViewService.class, () -> mock(HelperBookingViewService.class))
+            .withUserConfiguration(
+                    CustomerBookingController.class,
+                    CustomerBookingLifecycleController.class,
+                    HelperWorkflowController.class
+            );
+
+    @Test
+    void whenHelperWorkflowsDisabled_customerBookingLifecycleIsActive() {
+        contextRunner
+                .withPropertyValues("helper.workflows.enabled=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(CustomerBookingController.class);
+                    assertThat(context).hasSingleBean(CustomerBookingLifecycleController.class);
+                    assertThat(context).doesNotHaveBean(HelperWorkflowController.class);
+                });
+    }
+
+    @Test
+    void whenHelperWorkflowsEnabled_helperWorkflowControllerIsActive() {
+        contextRunner
+                .withPropertyValues("helper.workflows.enabled=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(CustomerBookingController.class);
+                    assertThat(context).doesNotHaveBean(CustomerBookingLifecycleController.class);
+                    assertThat(context).hasSingleBean(HelperWorkflowController.class);
+                });
+    }
+
+    @Test
+    void whenHelperWorkflowsPropertyMissing_defaultsToCustomerLifecycleActive() {
+        contextRunner
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(CustomerBookingController.class);
+                    assertThat(context).hasSingleBean(CustomerBookingLifecycleController.class);
+                    assertThat(context).doesNotHaveBean(HelperWorkflowController.class);
+                });
+    }
+}
