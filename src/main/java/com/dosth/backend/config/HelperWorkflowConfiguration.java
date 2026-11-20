@@ -10,6 +10,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
@@ -27,13 +28,15 @@ public class HelperWorkflowConfiguration {
     }
     @Bean @Order(2)
     @ConditionalOnWebApplication(type=ConditionalOnWebApplication.Type.SERVLET)
-    public SecurityFilterChain helperWorkflowSecurity(HttpSecurity http,JwtAuthenticationConverter converter,HelperApiSecurity errors)throws Exception{
+    public SecurityFilterChain helperWorkflowSecurity(HttpSecurity http,JwtAuthenticationConverter converter,HelperApiSecurity errors,
+            UrlBasedCorsConfigurationSource corsConfigurationSource)throws Exception{
         // Exact scoped routes; the existing shared Bill and Payment security chains retain ownership.
         http.securityMatcher("/api/v1/helpers/me/job-requests","/api/v1/helpers/me/availability-windows","/api/v1/helpers/events",
             "/api/v1/bookings","/api/v1/bookings/{id}","/api/v1/bookings/{id}/accept","/api/v1/bookings/{id}/reject",
             "/api/v1/bookings/{id}/en-route","/api/v1/bookings/{id}/arrived","/api/v1/bookings/{id}/cancel",
             "/api/v1/bookings/{id}/start","/api/v1/bookings/{id}/complete","/api/v1/bookings/{id}/overtime-requests",
             "/api/v1/bookings/{id}/rating","/api/v1/bookings/{id}/disputes","/api/v1/me/devices/{installationId}")
+            .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable)
             .sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a->a

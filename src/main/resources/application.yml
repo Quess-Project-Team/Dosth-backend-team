@@ -66,6 +66,11 @@ kyc:
     max-pixels: ${DOSTH_KYC_MAX_PIXELS:20000000}
     allowed-media-types: image/jpeg,image/png
     retired-retention-days: ${DOSTH_KYC_RETIRED_RETENTION_DAYS:30}
+dosth:
+  cors:
+    # Comma-separated exact browser origins; localhost must also be explicitly listed.
+    allowed-origins: ${DOSTH_CORS_ALLOWED_ORIGINS:}
+
 user-auth:
   login:
     window-seconds: 900
