@@ -13,6 +13,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @EnableConfigurationProperties({HelperMobileProperties.class, HelperWorkflowProperties.class})
@@ -27,9 +28,11 @@ public class HelperMobileConfiguration {
     @Order(1)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain helperMobileSecurity(HttpSecurity http,
-            JwtAuthenticationConverter converter,HelperApiSecurity errors) throws Exception {
+            JwtAuthenticationConverter converter,HelperApiSecurity errors,
+            UrlBasedCorsConfigurationSource corsConfigurationSource) throws Exception {
         http.securityMatcher("/api/v1/helpers/me/profile", "/api/v1/helpers/me/dashboard",
                         "/api/v1/helpers/me/earnings", "/api/v1/helpers/me/reviews", "/api/v1/helpers/availability", "/api/v1/helpers/location")
+                .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -44,8 +47,10 @@ public class HelperMobileConfiguration {
     /** Preserve canonical Bill access for Customer/Admin and add current-account checks for Helpers. */
     @Bean @Order(3)
     @ConditionalOnWebApplication(type=ConditionalOnWebApplication.Type.SERVLET)
-    public SecurityFilterChain helperBillSecurity(HttpSecurity http,JwtAuthenticationConverter converter,HelperEarningsAccess access,HelperApiSecurity errors)throws Exception{
+    public SecurityFilterChain helperBillSecurity(HttpSecurity http,JwtAuthenticationConverter converter,HelperEarningsAccess access,HelperApiSecurity errors,
+            UrlBasedCorsConfigurationSource corsConfigurationSource)throws Exception{
         http.securityMatcher("/api/v1/bookings/{id}/bill").csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable)
+            .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a->a.anyRequest().access((authentication,context)->{
                 var auth=authentication.get();boolean helper=auth.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("ROLE_HELPER"));
