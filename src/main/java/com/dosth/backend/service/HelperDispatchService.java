@@ -76,7 +76,7 @@ public class HelperDispatchService {
         long helper=actors.requireHelper(auth,true);
         requireOffered(helper,bookingId);
         Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
-        if(Objects.equals(b.helperId(),helper)&&!b.status().equals("SEARCHING")&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
+        if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
         if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
         var current=presence.read(helper,now);
         if(!eligibility.check(helper).eligible()||!current.online()||current.location()==null||!current.location().freshUntil().isAfter(now))
@@ -90,7 +90,10 @@ public class HelperDispatchService {
         jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
         withdraw(b.id(),helper,now);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='ASSIGNED' WHERE booking_id=? AND status='OPEN'",b.id());
-        bookings.event(b.id(),helper,"booking.assigned",now);events.emit(b.id(),helper,"booking.assigned",now);return bookings.find(b.id(),false);
+        bookings.event(b.id(),helper,"booking.assigned",now);
+        events.emit(b.id(),helper,"booking.assigned",now);
+        events.emit(b.id(),b.customerId(),"booking.assigned",now);
+        return bookings.find(b.id(),false);
     }
     @Transactional public OfferDecision reject(Authentication auth,long bookingId){
         long helper=actors.requireHelper(auth,true);requireOffered(helper,bookingId);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();

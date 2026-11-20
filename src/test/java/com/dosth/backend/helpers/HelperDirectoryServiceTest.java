@@ -3,6 +3,7 @@ package com.dosth.backend.helpers;
 import com.dosth.backend.dto.HelperDirectoryItemResponse;
 import com.dosth.backend.dto.HelperDirectoryProjection;
 import com.dosth.backend.entity.HelperApprovalStatus;
+import com.dosth.backend.entity.UserStatus;
 import com.dosth.backend.repository.HelperProfileRepository;
 import com.dosth.backend.service.HelperDirectoryService;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,13 +36,15 @@ class HelperDirectoryServiceTest {
         when(repository.findDirectory()).thenReturn(List.of(
                 new HelperDirectoryProjection(42L, "Example Helper", "+919000010042", null,
                         HelperApprovalStatus.APPROVED, new BigDecimal("4.80"), 126,
-                        new BigDecimal("92.25"), localTime, localTime, localTime)));
+                        new BigDecimal("92.25"), localTime, localTime, localTime, UserStatus.SUSPENDED)));
 
         HelperDirectoryItemResponse item = service.listHelpers().data().getFirst();
 
         assertThat(item.userId()).isEqualTo(42L);
         assertThat(item.phone()).isEqualTo("+919000010042");
         assertThat(item.photoObjectKey()).isNull();
+        assertThat(item.accountStatus()).isEqualTo(UserStatus.SUSPENDED);
+        assertThat(item.approvalStatus()).isEqualTo(HelperApprovalStatus.APPROVED);
         assertThat(item.ratingAverage()).isEqualByComparingTo("4.80");
         assertThat(item.ratingCount()).isEqualTo(126);
         assertThat(item.acceptanceRate()).isEqualByComparingTo("92.25");
@@ -63,7 +66,7 @@ class HelperDirectoryServiceTest {
         when(repository.findDirectory()).thenReturn(List.of(
                 new HelperDirectoryProjection(43L, "Pending Helper", "+919000010043", null,
                         HelperApprovalStatus.PENDING_APPROVAL, BigDecimal.ZERO, 0,
-                        BigDecimal.ZERO, null, created, created)));
+                        BigDecimal.ZERO, null, created, created, UserStatus.ACTIVE)));
 
         assertThat(service.listHelpers().data().getFirst().approvedAt()).isNull();
     }
