@@ -56,6 +56,30 @@ public class SecurityConfig {
                 // Admin profile endpoint
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/me").hasRole("ADMIN")
 
+                // Public catalog and discovery (explicit paths; /api/v1/helpers/events is excluded –
+                // it is a WebSocket endpoint owned by HelperWorkflowConfiguration's security chain)
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/v1/categories",
+                    "/api/v1/categories/**",
+                    "/api/v1/helpers",
+                    "/api/v1/helpers/{id}",
+                    "/api/v1/helpers/{id}/reviews"
+                ).permitAll()
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/api/v1/locations/validate"
+                ).permitAll()
+
+                // Customer mobile authenticated endpoints
+                .requestMatchers(
+                    "/api/v1/customers/**",
+                    "/api/v1/me/**",
+                    "/api/v1/notifications",
+                    "/api/v1/bookings",
+                    "/api/v1/bookings/**"
+                ).hasAnyRole("CUSTOMER", "ADMIN")
+
                 // Admin authentication: first and second factors, refresh, logout and recovery
                 .requestMatchers(
                     "/api/v1/admin/auth/login",

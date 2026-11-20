@@ -71,7 +71,19 @@ try {
     Select-String -LiteralPath $logPath -Pattern 'Tests run:|BUILD SUCCESS|BUILD FAILURE|ERROR.*(Tests|Failures|Errors|Failed to execute)' |
         ForEach-Object { Write-Output $_.Line }
     Write-Output "Test execution log: $logPath"
-    if ($result -ne 0) { throw "Maven verification failed with exit code $result. Inspect the local test log." }
+    if ($result -ne 0) {
+        Write-Output "=== SUREFIRE ERROR REPORTS ==="
+        Get-ChildItem -Path "target/surefire-reports" -Filter "*.txt" -ErrorAction SilentlyContinue | ForEach-Object {
+            $content = Get-Content -LiteralPath $_.FullName -Raw
+            if ($content -match 'FAILURE!|ERROR!') {
+                Write-Output "--- $($_.Name) ---"
+                Write-Output $content
+            }
+        }
+        Get-Content -LiteralPath $logPath | Select-String -Pattern '<<< ERROR!|<<< FAILURE!|Caused by:|AssertionFailedError' -Context 0, 3 |
+            ForEach-Object { Write-Output $_ }
+        throw "Maven verification failed with exit code $result. Inspect the local test log."
+    }
 } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
 }
