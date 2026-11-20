@@ -37,7 +37,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         CustomerBookingController.class,
         CustomerBookingLifecycleController.class,
         CustomerHelperDiscoveryController.class,
-        CustomerNotificationController.class
+        CustomerNotificationController.class,
+        CustomerDeviceController.class
 })
 @AutoConfigureMockMvc
 @Import({SecurityConfig.class, GlobalExceptionHandler.class})
