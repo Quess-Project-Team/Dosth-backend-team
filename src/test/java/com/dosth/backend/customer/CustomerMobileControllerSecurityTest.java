@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         CustomerCatalogController.class,
         CustomerLocationController.class,
         CustomerBookingController.class,
+        CustomerBookingLifecycleController.class,
         CustomerHelperDiscoveryController.class,
         CustomerNotificationController.class
 })

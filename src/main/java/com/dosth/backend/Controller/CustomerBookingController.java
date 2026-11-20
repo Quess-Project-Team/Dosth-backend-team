@@ -36,36 +36,6 @@ public class CustomerBookingController {
         return ResponseEntity.status(HttpStatus.CREATED).body(bookingService.createBooking(customerId, request));
     }
 
-    @GetMapping
-    public ResponseEntity<CustomerPageResponse<CustomerBookingDetailResponse>> listBookings(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestParam(required = false) String state,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
-    ) {
-        Long customerId = Long.valueOf(jwt.getSubject());
-        return ResponseEntity.ok(bookingService.listBookings(customerId, state, page, size));
-    }
-
-    @GetMapping("/{id}")
-    public ResponseEntity<CustomerBookingDetailResponse> getBooking(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable Long id
-    ) {
-        Long customerId = Long.valueOf(jwt.getSubject());
-        return ResponseEntity.ok(bookingService.getBookingDetails(customerId, id));
-    }
-
-    @PostMapping("/{id}/cancel")
-    public ResponseEntity<CustomerBookingDetailResponse> cancelBooking(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable Long id,
-            @RequestBody(required = false) BookingCancellationRequest request
-    ) {
-        Long customerId = Long.valueOf(jwt.getSubject());
-        return ResponseEntity.ok(bookingService.cancelBooking(customerId, id, request));
-    }
-
     @GetMapping("/{id}/tracking")
     public ResponseEntity<BookingTrackingResponse> getTracking(
             @AuthenticationPrincipal Jwt jwt,
@@ -123,27 +93,5 @@ public class CustomerBookingController {
         Long customerId = Long.valueOf(jwt.getSubject());
         bookingService.decideOvertime(authentication, customerId, id, false);
         return ResponseEntity.ok().build();
-    }
-
-    @PostMapping("/{id}/disputes")
-    public ResponseEntity<Void> createDispute(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable Long id,
-            @Valid @RequestBody CustomerDisputeRequest request
-    ) {
-        Long customerId = Long.valueOf(jwt.getSubject());
-        bookingService.createDispute(customerId, id, request);
-        return ResponseEntity.status(HttpStatus.CREATED).build();
-    }
-
-    @PostMapping("/{id}/rating")
-    public ResponseEntity<Void> createRating(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable Long id,
-            @Valid @RequestBody CustomerRatingRequest request
-    ) {
-        Long customerId = Long.valueOf(jwt.getSubject());
-        bookingService.createRating(customerId, id, request);
-        return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 }

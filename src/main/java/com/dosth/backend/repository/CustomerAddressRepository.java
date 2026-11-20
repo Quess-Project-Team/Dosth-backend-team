@@ -15,7 +15,7 @@ public interface CustomerAddressRepository extends JpaRepository<CustomerAddress
 
     Optional<CustomerAddress> findByIdAndCustomerId(Long id, Long customerId);
 
-    @Modifying
+    @Modifying(clearAutomatically = true)
     @Query("UPDATE CustomerAddress a SET a.isDefault = false WHERE a.customerId = :customerId")
     void clearDefaultAddresses(@Param("customerId") Long customerId);
 
