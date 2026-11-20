@@ -18,6 +18,8 @@ public class HelperRealtimeConfiguration implements WebSocketConfigurer {
     private final HelperRealtimeHandler handler;
     public HelperRealtimeConfiguration(HelperRealtimeHandler handler){this.handler=handler;}
     @Override public void registerWebSocketHandlers(WebSocketHandlerRegistry registry){
+        // Resolve the reserved events path before REST /helpers/{id} tries to parse "events" as a Long.
+        if(registry instanceof ServletWebSocketHandlerRegistry servletRegistry){servletRegistry.setOrder(-1);}
         registry.addHandler(handler,"/api/v1/helpers/events").addInterceptors(new HandshakeInterceptor(){
             public boolean beforeHandshake(ServerHttpRequest request,ServerHttpResponse response,WebSocketHandler ws,Map<String,Object> attributes){
                 // Native clients send Authorization; query-string credentials are never accepted.
