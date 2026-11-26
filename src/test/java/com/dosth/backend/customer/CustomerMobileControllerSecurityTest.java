@@ -94,6 +94,28 @@ class CustomerMobileControllerSecurityTest {
     }
 
     @Test
+    void publicHelperDiscoveryEndpointsAccessibleWithoutAuth() throws Exception {
+        PublicHelperResponse helper = new PublicHelperResponse(
+                201L, "Sunil Kumar", "photos/sunil.jpg",
+                new BigDecimal("4.85"), 24, new BigDecimal("95.50"),
+                List.of("Cleaning")
+        );
+        when(discoveryService.getHelperProfile(201L)).thenReturn(helper);
+        mockMvc.perform(get("/api/v1/helpers/201"))
+                .andExpect(status().isOk());
+
+        when(discoveryService.getHelperReviews(201L)).thenReturn(List.of());
+        mockMvc.perform(get("/api/v1/helpers/201/reviews"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void nonNumericHelperRouteDoesNotMatchDiscoveryController() throws Exception {
+        mockMvc.perform(get("/api/v1/helpers/events"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void customerProfileRejectsUnauthenticated() throws Exception {
         mockMvc.perform(get("/api/v1/customers/me"))
                 .andExpect(status().isUnauthorized());

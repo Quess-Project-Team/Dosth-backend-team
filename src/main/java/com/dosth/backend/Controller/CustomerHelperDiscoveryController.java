@@ -28,12 +28,12 @@ public class CustomerHelperDiscoveryController {
         return ResponseEntity.ok(discoveryService.discoverHelpers(categoryId, page, size));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public ResponseEntity<PublicHelperResponse> getHelperProfile(@PathVariable Long id) {
         return ResponseEntity.ok(discoveryService.getHelperProfile(id));
     }
 
-    @GetMapping("/{id}/reviews")
+    @GetMapping("/{id:\\d+}/reviews")
     public ResponseEntity<List<HelperReviewResponse>> getHelperReviews(@PathVariable Long id) {
         return ResponseEntity.ok(discoveryService.getHelperReviews(id));
     }
