@@ -6,6 +6,7 @@ import com.dosth.backend.entity.KycDocumentType;
 import java.nio.file.*;
 import java.io.*;
 import java.awt.image.BufferedImage;
+import java.util.Comparator;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -13,9 +14,22 @@ import org.springframework.mock.web.MockMultipartFile;
 import static org.assertj.core.api.Assertions.*;
 class LocalKycDocumentStorageTest {
     @TempDir Path temp;
+    Path storageTemp;
     KycStorageProperties properties;
     LocalKycDocumentStorage storage;
-    @BeforeEach void setup(){properties=new KycStorageProperties();properties.setRoot(temp.resolve("kyc").toString());storage=new LocalKycDocumentStorage(properties);}
+    @BeforeEach void setup()throws Exception{
+        storageTemp=Files.createTempDirectory(Path.of(System.getProperty("user.dir"),"target"),"kyc-storage-test-");
+        properties=new KycStorageProperties();
+        properties.setRoot(storageTemp.resolve("kyc").toString());
+        storage=new LocalKycDocumentStorage(properties);
+    }
+    @AfterEach void cleanup()throws Exception{
+        if(storageTemp!=null&&Files.exists(storageTemp)){
+            try(var paths=Files.walk(storageTemp)){
+                for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);
+            }
+        }
+    }
     @Test void writesValidImageAndVerifiesIntegrity()throws Exception{
         var image=new KycUploadValidator(properties).validate(image());
         String key=storage.newKey(1,KycDocumentType.GOVERNMENT_ID_FRONT,image.extension());
