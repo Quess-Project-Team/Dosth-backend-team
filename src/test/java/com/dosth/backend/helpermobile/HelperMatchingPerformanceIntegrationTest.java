@@ -97,6 +97,7 @@ class HelperMatchingPerformanceIntegrationTest {
                     Instrumentation.statements.get(), calls(presence, "read"), calls(storage, "open"));
             assertThat(measured.redis()).isEqualTo(count);
             assertThat(measured.documents()).isEqualTo(4L * count);
+            assertThat(measured.sql()).as("bounded SQL round trips with unchanged integrity checks").isLessThanOrEqualTo(4L * count);
             samples.add(measured);
         }
         var elapsed = samples.stream().mapToDouble(Measurement::millis).sorted().toArray();
