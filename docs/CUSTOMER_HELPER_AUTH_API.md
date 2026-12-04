@@ -281,7 +281,7 @@ All errors adhere to the standard `ApiError` format:
 | `400` | `MALFORMED_REQUEST` | Request body is empty, invalid JSON, or missing required structure. |
 | `401` | `AUTHENTICATION_FAILED` | Invalid username, wrong password, role mismatch, or inactive token. Message is always `"Invalid username or password"`. |
 | `403` | `ACCOUNT_NOT_ACTIVE` | The user account status in `users` table is not `ACTIVE` (e.g., `SUSPENDED` or `DEACTIVATED`). |
-| `403` | `HELPER_ACCOUNT_BLOCKED` | Helper profile `approval_status` is `REJECTED` or `SUSPENDED`. |
+| `403` | `HELPER_ACCOUNT_BLOCKED` | Helper profile `approval_status` is `SUSPENDED`. |
 | `409` | `USERNAME_TAKEN` | The chosen username is already taken by another customer, helper, or admin. |
 | `409` | `PHONE_ALREADY_REGISTERED` | The normalized phone number already exists in the `users` table. |
 | `429` | `TOO_MANY_REQUESTS` | Rate limit exceeded. Contains `Retry-After` header indicating seconds to wait. |
@@ -292,11 +292,12 @@ All errors adhere to the standard `ApiError` format:
 ## 7. Account and Approval Rules
 
 - **Customer Login**: Allowed when `users.status = 'ACTIVE'`.
-- **Helper Login**:
-  - `PENDING_APPROVAL`: Permitted to log in. The application directs the helper to KYC onboarding.
-  - `APPROVED`: Permitted to log in for full operations.
-  - `REJECTED`: Login blocked with `403 HELPER_ACCOUNT_BLOCKED`.
-  - `SUSPENDED`: Login blocked with `403 HELPER_ACCOUNT_BLOCKED`.
+- **Helper Login & Refresh**:
+  - `PENDING_APPROVAL`: Permitted to log in and refresh tokens (`approvalStatus: "PENDING_APPROVAL"`). The application directs the helper to KYC onboarding; operational endpoints (going online, location updates, dispatch offers) remain blocked.
+  - `REJECTED`: Permitted to log in, refresh tokens, call `/api/v1/auth/me`, `/api/v1/auth/logout`, and KYC resubmission endpoints (`/api/v1/helpers/me/kyc/**`) (`approvalStatus: "REJECTED"`). All operational endpoints remain blocked by database status (`helper_profiles.approval_status <> 'APPROVED'`).
+  - `APPROVED`: Permitted to log in and refresh tokens for full operations (`approvalStatus: "APPROVED"`).
+  - `SUSPENDED`: Login blocked with `403 HELPER_ACCOUNT_BLOCKED`; refresh blocked with `401 Unauthorized`.
+  - Any `users.status` other than `ACTIVE` (`SUSPENDED`, `DEACTIVATED`): Login blocked with `403 ACCOUNT_NOT_ACTIVE`; refresh blocked with `401 Unauthorized`.
 
 ---
 
@@ -314,9 +315,9 @@ All errors adhere to the standard `ApiError` format:
 ## 9. Rate Limiting Rules
 
 Login endpoints enforce brute-force protection backed by Redis:
-- **Per Username**: Maximum 5 attempts per normalized username per 15-minute (900s) fixed window.
-- **Per Client IP**: Maximum 100 attempts per client IP per 15-minute fixed window.
-- **Key Names**: Redis keys are prefixed with `user-login:user:<sha256(username)>` and `user-login:ip:<ip>`. Usernames are hashed in Redis keys to preserve privacy.
+- **Per Username & IP Pair**: Maximum 5 failed attempts per `sha256(normalizedUsername + "\n" + clientIp)` per 15-minute (900s) fixed window (prevents a single remote attacker from locking out a user for other IPs).
+- **Per Client IP**: Maximum 100 failed attempts per client IP per 15-minute fixed window.
+- **Key Names & Atomic Counting**: Redis keys are prefixed with `user-login:user:<sha256(username + "\n" + clientIp)>` and `user-login:ip:<ip>`. Counters and expiry are updated atomically, and a successful login clears the pair's user-scoped counter and decrements the IP counter so repeated valid logins do not accumulate toward lockout.
 - **Response**: When limits are exceeded, returns HTTP `429 Too Many Requests` with a `Retry-After: <seconds>` header.
 - **Fail-Closed**: If Redis is unreachable, login requests return HTTP `503 Service Unavailable`.
 
@@ -337,7 +338,7 @@ Login endpoints enforce brute-force protection backed by Redis:
 - **Trim Inputs**: Always trim leading and trailing whitespace before sending usernames, names, or emails.
 - **Token Security**: Store the `refreshToken` in secure hardware-backed storage (iOS Keychain, Android EncryptedSharedPreferences).
 - **Validation Errors**: Check the `fieldErrors` array on `400 VALIDATION_ERROR` responses to map errors to form input fields.
-- **KYC Onboarding**: When `approvalStatus` in `/login` or `/me` is `PENDING_APPROVAL`, guide the helper to complete their KYC documents and category selection.
+- **KYC Onboarding & Resubmission**: Both `UserAuthResponse.user.approvalStatus` (returned by `/login` and `/refresh`) and `GET /api/v1/auth/me` expose `approvalStatus` (`PENDING_APPROVAL`, `REJECTED`, `APPROVED`, or `SUSPENDED` if queried prior to expiry). When `approvalStatus` is `PENDING_APPROVAL` or `REJECTED`, guide the helper to the KYC submission/correction screen (`/api/v1/helpers/me/kyc`). Do not cache `approvalStatus` from a JWT claim — fetch live state from login/refresh/`/me`.
 
 ---
 

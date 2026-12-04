@@ -116,7 +116,9 @@ public class UserTokenService {
         }
         if ("HELPER".equalsIgnoreCase(account.role())) {
             String approval = account.approvalStatus();
-            if (!("PENDING_APPROVAL".equalsIgnoreCase(approval) || "APPROVED".equalsIgnoreCase(approval))) {
+            if (!("PENDING_APPROVAL".equalsIgnoreCase(approval)
+                    || "REJECTED".equalsIgnoreCase(approval)
+                    || "APPROVED".equalsIgnoreCase(approval))) {
                 throw invalidRefreshToken();
             }
         }
@@ -236,7 +238,9 @@ public class UserTokenService {
         }
         if ("HELPER".equalsIgnoreCase(account.role())) {
             String approval = account.approvalStatus();
-            if (!("PENDING_APPROVAL".equalsIgnoreCase(approval) || "APPROVED".equalsIgnoreCase(approval))) {
+            if (!("PENDING_APPROVAL".equalsIgnoreCase(approval)
+                    || "REJECTED".equalsIgnoreCase(approval)
+                    || "APPROVED".equalsIgnoreCase(approval))) {
                 throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_ACCOUNT_BLOCKED", "Helper account is blocked");
             }
         }

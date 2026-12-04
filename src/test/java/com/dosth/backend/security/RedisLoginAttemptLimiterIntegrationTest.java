@@ -43,8 +43,8 @@ class RedisLoginAttemptLimiterIntegrationTest {
     }
 
     private void trackKeysFor(String username, String ip) {
-        if (username != null) {
-            keysToClean.add("admin-login:user:" + sha256Hex(username));
+        if (username != null && ip != null) {
+            keysToClean.add("admin-login:user:" + sha256Hex(username + "\n" + ip));
         }
         if (ip != null) {
             keysToClean.add("admin-login:ip:" + ip);
@@ -131,7 +131,7 @@ class RedisLoginAttemptLimiterIntegrationTest {
     }
 
     @Test
-    @DisplayName("4. Stored Redis key uses SHA-256 digest and does not contain raw username")
+    @DisplayName("4. Stored Redis key uses SHA-256 digest of username+IP and does not contain raw username")
     void testKeyUsesSha256Digest() {
         String rawUsername = "sensitive_admin_user_" + UUID.randomUUID();
         String ip = randomIp();
@@ -139,7 +139,7 @@ class RedisLoginAttemptLimiterIntegrationTest {
 
         limiter.consume(rawUsername, ip);
 
-        String expectedHash = sha256Hex(rawUsername);
+        String expectedHash = sha256Hex(rawUsername + "\n" + ip);
         String expectedKey = "admin-login:user:" + expectedHash;
 
         assertThat(redisTemplate.hasKey(expectedKey)).isTrue();
@@ -148,11 +148,11 @@ class RedisLoginAttemptLimiterIntegrationTest {
     }
 
     @Test
-    @DisplayName("5. Existing counter without expiry receives TTL on consume and count is incremented to 3")
+    @DisplayName("5. Existing counter without expiry receives TTL atomically on consume and count is incremented to 3")
     void testExistingCounterWithoutExpiryReceivesTtl() {
         String username = randomUsername();
         String ip = randomIp();
-        String userKey = "admin-login:user:" + sha256Hex(username);
+        String userKey = "admin-login:user:" + sha256Hex(username + "\n" + ip);
         trackKeysFor(username, ip);
 
         try {
@@ -168,5 +168,28 @@ class RedisLoginAttemptLimiterIntegrationTest {
         } finally {
             redisTemplate.delete(userKey);
         }
+    }
+
+    @Test
+    @DisplayName("6. Same username from a different IP is NOT locked out, and recordSuccess resets user+IP bucket")
+    void testIpScopedUsernameIsolationAndResetOnSuccess() {
+        String username = randomUsername();
+        String ip1 = randomIp();
+        String ip2 = randomIp();
+        trackKeysFor(username, ip1);
+        trackKeysFor(username, ip2);
+
+        for (int i = 1; i <= 5; i++) {
+            limiter.consume(username, ip1);
+        }
+        assertThatThrownBy(() -> limiter.consume(username, ip1))
+                .isInstanceOf(LoginRateLimitExceededException.class);
+
+        // Second IP must remain unaffected
+        assertThatCode(() -> limiter.consume(username, ip2)).doesNotThrowAnyException();
+
+        // Successful login from ip1 clears ip1 bucket
+        limiter.recordSuccess(username, ip1);
+        assertThatCode(() -> limiter.consume(username, ip1)).doesNotThrowAnyException();
     }
 }

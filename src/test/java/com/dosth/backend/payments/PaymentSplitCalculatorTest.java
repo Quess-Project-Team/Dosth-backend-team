@@ -105,16 +105,21 @@ class PaymentSplitCalculatorTest {
     }
 
     @Test
-    @DisplayName("Reject non-positive total amount")
-    void testRejectNonPositiveTotal() {
-        assertThatThrownBy(() -> PaymentSplitCalculator.calculate(
+    @DisplayName("Zero total returns zeroed split; reject negative or null total")
+    void testZeroAndNegativeTotal() {
+        PaymentSplit zeroSplit = PaymentSplitCalculator.calculate(
                 BigDecimal.ZERO,
                 new BigDecimal("10.00"),
                 new BigDecimal("2.00"),
                 new BigDecimal("18.00"),
                 null,
                 null
-        )).isInstanceOf(IllegalArgumentException.class);
+        );
+        assertThat(zeroSplit.total()).isEqualByComparingTo("0.00");
+        assertThat(zeroSplit.commission()).isEqualByComparingTo("0.00");
+        assertThat(zeroSplit.gatewayFee()).isEqualByComparingTo("0.00");
+        assertThat(zeroSplit.gatewayTax()).isEqualByComparingTo("0.00");
+        assertThat(zeroSplit.helperEarning()).isEqualByComparingTo("0.00");
 
         assertThatThrownBy(() -> PaymentSplitCalculator.calculate(
                 new BigDecimal("-100.00"),

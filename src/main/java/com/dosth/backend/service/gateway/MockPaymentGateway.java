@@ -68,10 +68,7 @@ public class MockPaymentGateway implements PaymentGateway {
     @Override
     public ParsedWebhookEvent parseWebhook(byte[] rawBody, Map<String, String> headers) {
         String rawPayload = new String(rawBody, StandardCharsets.UTF_8);
-        String eventId = headers.get("X-Razorpay-Event-Id");
-        if (eventId == null || eventId.isBlank()) {
-            eventId = headers.get("x-razorpay-event-id");
-        }
+        String eventId = findHeaderIgnoreCase(headers, "X-Razorpay-Event-Id");
         if (eventId == null || eventId.isBlank()) {
             eventId = sha256Hex(rawBody);
         }
@@ -122,6 +119,18 @@ public class MockPaymentGateway implements PaymentGateway {
 
     @Override
     public String publicKeyId() {
+        return null;
+    }
+
+    private static String findHeaderIgnoreCase(Map<String, String> headers, String targetName) {
+        if (headers == null || targetName == null) {
+            return null;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(targetName)) {
+                return entry.getValue();
+            }
+        }
         return null;
     }
 

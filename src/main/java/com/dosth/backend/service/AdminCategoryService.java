@@ -17,6 +17,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.http.HttpStatus;
@@ -51,10 +52,18 @@ public class AdminCategoryService {
         StringBuilder whereClause = new StringBuilder(" WHERE 1=1 ");
         List<Object> params = new ArrayList<>();
 
-        if (activeFilter != null && !activeFilter.equalsIgnoreCase("all")) {
-            boolean active = Boolean.parseBoolean(activeFilter);
-            whereClause.append(" AND c.active = ? ");
-            params.add(active);
+        if (activeFilter != null) {
+            String normalizedActive = activeFilter.trim().toLowerCase(Locale.ROOT);
+            if ("true".equals(normalizedActive)) {
+                whereClause.append(" AND c.active = ? ");
+                params.add(true);
+            } else if ("false".equals(normalizedActive)) {
+                whereClause.append(" AND c.active = ? ");
+                params.add(false);
+            } else if (!"all".equals(normalizedActive)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PARAMETER",
+                        "Invalid active filter: must be 'all', 'true', or 'false'");
+            }
         }
 
         if (query != null && !query.trim().isEmpty()) {

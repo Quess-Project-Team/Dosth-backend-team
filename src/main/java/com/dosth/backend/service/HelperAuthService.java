@@ -115,7 +115,9 @@ public class HelperAuthService {
         }
 
         String approvalStatus = account.approvalStatus();
-        if ("REJECTED".equalsIgnoreCase(approvalStatus) || "SUSPENDED".equalsIgnoreCase(approvalStatus)) {
+        if (!("PENDING_APPROVAL".equalsIgnoreCase(approvalStatus)
+                || "REJECTED".equalsIgnoreCase(approvalStatus)
+                || "APPROVED".equalsIgnoreCase(approvalStatus))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_ACCOUNT_BLOCKED", "Helper account is blocked");
         }
 

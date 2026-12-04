@@ -4,13 +4,13 @@ import com.dosth.backend.security.LoginRateLimitExceededException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
 import java.util.HexFormat;
-import java.util.concurrent.TimeUnit;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,6 +20,28 @@ public class RedisUserLoginAttemptLimiter implements UserLoginAttemptLimiter {
 
     private static final Logger log =
             LoggerFactory.getLogger(RedisUserLoginAttemptLimiter.class);
+
+    @SuppressWarnings("rawtypes")
+    private static final DefaultRedisScript<List> INCREMENT_WITH_EXPIRY_SCRIPT = new DefaultRedisScript<>("""
+            local count = redis.call('INCR', KEYS[1])
+            local ttl = redis.call('TTL', KEYS[1])
+            if ttl == -1 then
+                redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+                ttl = tonumber(ARGV[1])
+            end
+            return {count, ttl}
+            """, List.class);
+
+    private static final DefaultRedisScript<Long> RESET_ON_SUCCESS_SCRIPT = new DefaultRedisScript<>("""
+            redis.call('DEL', KEYS[1])
+            local cur = tonumber(redis.call('GET', KEYS[2]) or '0')
+            if cur > 1 then
+                redis.call('DECR', KEYS[2])
+            else
+                redis.call('DEL', KEYS[2])
+            end
+            return 1
+            """, Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final long windowSeconds;
@@ -43,21 +65,19 @@ public class RedisUserLoginAttemptLimiter implements UserLoginAttemptLimiter {
         String safeUsername = normalizedUsername != null ? normalizedUsername : "";
         String safeIp = clientIp != null ? clientIp : "unknown";
 
-        String userKey = "user-login:user:" + sha256Hex(safeUsername);
-        String ipKey = "user-login:ip:" + safeIp;
+        String userKey = userBucketKey(safeUsername, safeIp);
+        String ipKey = ipBucketKey(safeIp);
 
         try {
-            long userAttempts = incrementWithExpiry(userKey);
-            long ipAttempts = incrementWithExpiry(ipKey);
+            long[] userState = incrementWithExpiryAtomic(userKey);
+            long[] ipState = incrementWithExpiryAtomic(ipKey);
 
-            if (userAttempts > maxAttemptsPerUsername) {
-                long retryAfter = getRemainingTtl(userKey);
-                throw new LoginRateLimitExceededException(retryAfter);
+            if (userState[0] > maxAttemptsPerUsername) {
+                throw new LoginRateLimitExceededException(userState[1] > 0 ? userState[1] : 1L);
             }
 
-            if (ipAttempts > maxAttemptsPerIp) {
-                long retryAfter = getRemainingTtl(ipKey);
-                throw new LoginRateLimitExceededException(retryAfter);
+            if (ipState[0] > maxAttemptsPerIp) {
+                throw new LoginRateLimitExceededException(ipState[1] > 0 ? ipState[1] : 1L);
             }
 
         } catch (LoginRateLimitExceededException ex) {
@@ -68,18 +88,41 @@ public class RedisUserLoginAttemptLimiter implements UserLoginAttemptLimiter {
         }
     }
 
-    private long incrementWithExpiry(String key) {
-        Long count = redisTemplate.opsForValue().increment(key);
-        Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-        if (ttl == null || ttl < 0) {
-            redisTemplate.expire(key, Duration.ofSeconds(windowSeconds));
+    @Override
+    public void recordSuccess(String normalizedUsername, String clientIp) {
+        String safeUsername = normalizedUsername != null ? normalizedUsername : "";
+        String safeIp = clientIp != null ? clientIp : "unknown";
+
+        try {
+            redisTemplate.execute(
+                    RESET_ON_SUCCESS_SCRIPT,
+                    List.of(userBucketKey(safeUsername, safeIp), ipBucketKey(safeIp))
+            );
+        } catch (Exception ex) {
+            log.warn("Could not reset user login rate limiter after successful authentication: {}", ex.getMessage());
         }
-        return count == null ? 0L : count;
     }
 
-    private long getRemainingTtl(String key) {
-        Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
-        return (ttl != null && ttl > 0) ? ttl : 1L;
+    String userBucketKey(String safeUsername, String safeIp) {
+        return "user-login:user:" + sha256Hex(safeUsername + "\n" + safeIp);
+    }
+
+    String ipBucketKey(String safeIp) {
+        return "user-login:ip:" + safeIp;
+    }
+
+    private long[] incrementWithExpiryAtomic(String key) {
+        List<?> result = redisTemplate.execute(
+                INCREMENT_WITH_EXPIRY_SCRIPT,
+                List.of(key),
+                String.valueOf(windowSeconds)
+        );
+        if (result == null || result.size() < 2) {
+            throw new IllegalStateException("Unexpected Redis script result for user login rate limiter");
+        }
+        long count = ((Number) result.get(0)).longValue();
+        long ttl = ((Number) result.get(1)).longValue();
+        return new long[]{count, ttl};
     }
 
     private String sha256Hex(String input) {

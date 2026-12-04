@@ -264,26 +264,29 @@ class HelperAuthServiceTest {
     }
 
     @Test
-    @DisplayName("7. Helper login with REJECTED or SUSPENDED approvalStatus throws 403 HELPER_ACCOUNT_BLOCKED")
+    @DisplayName("7. Helper login allows REJECTED (for KYC resubmission) and throws 403 HELPER_ACCOUNT_BLOCKED for SUSPENDED")
     void testLoginBlockedApprovalStatus() {
         UserLoginRequest request = new UserLoginRequest("helper_bob", "Secure@Pass123");
 
-        // REJECTED
+        // REJECTED -> login allowed so helper can access KYC resubmission
         LoginAccount rejected = new LoginAccount(
                 201L, "helper_bob", REAL_HASH, "HELPER", "ACTIVE", "+919876543210", "Bob", null, "REJECTED"
         );
+        UserSummaryResponse rejectedSummary = new UserSummaryResponse(
+                201L, "helper_bob", "HELPER", "Bob", "+919876543210", null, "REJECTED"
+        );
+        UserAuthResponse rejectedTokenResponse = new UserAuthResponse(
+                "access.jwt", "refresh.raw", "Bearer", 900, rejectedSummary
+        );
         when(userAuthRepository.findLoginAccount("helper_bob")).thenReturn(Optional.of(rejected));
         when(passwordEncoder.matches("Secure@Pass123", REAL_HASH)).thenReturn(true);
+        when(userTokenService.issueTokens(201L)).thenReturn(rejectedTokenResponse);
 
-        assertThatThrownBy(() -> helperAuthService.login(request))
-                .isInstanceOf(ApiException.class)
-                .satisfies(ex -> {
-                    ApiException apiEx = (ApiException) ex;
-                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
-                    assertThat(apiEx.getCode()).isEqualTo("HELPER_ACCOUNT_BLOCKED");
-                });
+        UserAuthResponse rejectedResponse = helperAuthService.login(request);
+        assertThat(rejectedResponse.user().approvalStatus()).isEqualTo("REJECTED");
+        verify(userTokenService, times(1)).issueTokens(201L);
 
-        // SUSPENDED
+        // SUSPENDED -> still blocked with 403 HELPER_ACCOUNT_BLOCKED
         LoginAccount suspended = new LoginAccount(
                 201L, "helper_bob", REAL_HASH, "HELPER", "ACTIVE", "+919876543210", "Bob", null, "SUSPENDED"
         );
@@ -297,7 +300,7 @@ class HelperAuthServiceTest {
                     assertThat(apiEx.getCode()).isEqualTo("HELPER_ACCOUNT_BLOCKED");
                 });
 
-        verify(userTokenService, never()).issueTokens(any());
+        verify(userTokenService, times(1)).issueTokens(201L);
     }
 
     @Test

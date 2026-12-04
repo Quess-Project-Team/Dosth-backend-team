@@ -157,9 +157,17 @@ public class AdminBookingService {
 
         if (q != null && !q.isBlank()) {
             String trimmedQ = q.trim();
+            Long parsedId = null;
             if (trimmedQ.matches("^\\d+$")) {
+                try {
+                    parsedId = Long.parseLong(trimmedQ);
+                } catch (NumberFormatException ignored) {
+                    parsedId = null;
+                }
+            }
+            if (parsedId != null) {
                 whereClause.append(" AND b.id = ?");
-                params.add(Long.parseLong(trimmedQ));
+                params.add(parsedId);
             } else {
                 String pattern = "%" + escapeLikeWildcards(trimmedQ.toLowerCase(Locale.ROOT)) + "%";
                 whereClause.append("""
