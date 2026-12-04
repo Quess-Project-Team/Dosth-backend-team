@@ -436,7 +436,7 @@ class CustomerHelperAuthApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("7. Helper login with PENDING_APPROVAL -> 200; after DB update to REJECTED -> 403 HELPER_ACCOUNT_BLOCKED; SUSPENDED -> 403 ACCOUNT_NOT_ACTIVE")
+    @DisplayName("7. Helper login with PENDING_APPROVAL/REJECTED -> 200; approval SUSPENDED -> 403 HELPER_ACCOUNT_BLOCKED; users.status SUSPENDED -> 403 ACCOUNT_NOT_ACTIVE")
     void testHelperApprovalStatusTransitions() throws Exception {
         String suffix = randomSuffix();
         String username = "t_help_" + suffix;
@@ -474,8 +474,17 @@ class CustomerHelperAuthApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.approvalStatus").value("PENDING_APPROVAL"));
 
-        // Direct DB update to REJECTED -> 403 HELPER_ACCOUNT_BLOCKED
+        // Direct DB update to REJECTED -> 200 with approvalStatus=REJECTED (KYC resubmission policy)
         jdbcTemplate.update("UPDATE helper_profiles SET approval_status = CAST('REJECTED' AS helper_approval_status) WHERE user_id = ?", userId);
+
+        mockMvc.perform(post("/api/v1/auth/helper/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.approvalStatus").value("REJECTED"));
+
+        // Direct DB update to SUSPENDED -> 403 HELPER_ACCOUNT_BLOCKED
+        jdbcTemplate.update("UPDATE helper_profiles SET approval_status = CAST('SUSPENDED' AS helper_approval_status) WHERE user_id = ?", userId);
 
         mockMvc.perform(post("/api/v1/auth/helper/login")
                         .contentType(MediaType.APPLICATION_JSON)

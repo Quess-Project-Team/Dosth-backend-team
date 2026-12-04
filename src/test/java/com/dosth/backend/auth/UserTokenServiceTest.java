@@ -249,7 +249,7 @@ class UserTokenServiceTest {
     }
 
     @Test
-    @DisplayName("6. Helper REJECTED or SUSPENDED during rotation throws 401")
+    @DisplayName("6. Helper REJECTED refresh succeeds with approvalStatus=REJECTED; SUSPENDED throws 401")
     void testRotateBlockedHelperThrows401() {
         String rawRefreshToken = "helper-token";
         String tokenHash = sha256Hex(rawRefreshToken);
@@ -264,12 +264,24 @@ class UserTokenServiceTest {
 
         when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(existing));
         when(userAuthRepository.findAccountSummary(201L)).thenReturn(Optional.of(rejectedHelper));
+        when(refreshTokenRepository.revokeIfActive(eq(505L), any(), any())).thenReturn(1);
+        when(jwtEncoder.encode(any(JwtEncoderParameters.class))).thenReturn(createMockJwt("rejected.helper.jwt"));
+
+        UserAuthResponse rotated = userTokenService.rotateRefreshToken(rawRefreshToken);
+        assertThat(rotated.user().approvalStatus()).isEqualTo("REJECTED");
+        verify(refreshTokenRepository).revokeIfActive(eq(505L), any(), any());
+
+        // SUSPENDED helper refresh must still be rejected without revocation
+        LoginAccount suspendedHelper = new LoginAccount(
+                201L, "helper_bob", "hash", "HELPER", "ACTIVE", "+919876543210", "Bob", null, "SUSPENDED"
+        );
+        when(userAuthRepository.findAccountSummary(201L)).thenReturn(Optional.of(suspendedHelper));
 
         assertThatThrownBy(() -> userTokenService.rotateRefreshToken(rawRefreshToken))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
 
-        verify(refreshTokenRepository, never()).revokeIfActive(any(), any(), any());
+        verify(refreshTokenRepository, org.mockito.Mockito.times(1)).revokeIfActive(any(), any(), any());
     }
 
     @Test
