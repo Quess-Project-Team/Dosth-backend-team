@@ -142,16 +142,15 @@ public class GlobalExceptionHandler {
                     .toList()
         );
 
-        List<ApiFieldError> fieldErrors = null;
-        if (request.getRequestURI() != null && request.getRequestURI().startsWith("/api/v1/auth/")) {
-            LinkedHashMap<String, String> fieldErrorMap = new LinkedHashMap<>();
-            for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
-                fieldErrorMap.putIfAbsent(fe.getField(), fe.getDefaultMessage());
-            }
-            fieldErrors = fieldErrorMap.entrySet().stream()
-                    .map(entry -> new ApiFieldError(entry.getKey(), entry.getValue()))
-                    .toList();
+        LinkedHashMap<String, String> fieldErrorMap = new LinkedHashMap<>();
+        for (FieldError fe : ex.getBindingResult().getFieldErrors()) {
+            fieldErrorMap.putIfAbsent(fe.getField(), fe.getDefaultMessage());
         }
+        List<ApiFieldError> fieldErrors = fieldErrorMap.isEmpty()
+                ? null
+                : fieldErrorMap.entrySet().stream()
+                        .map(entry -> new ApiFieldError(entry.getKey(), entry.getValue()))
+                        .toList();
 
         return buildError(
             HttpStatus.BAD_REQUEST,

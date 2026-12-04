@@ -265,7 +265,8 @@ docker compose down -v         # remove containers AND all local data (you must 
 - **`curl: (52) Empty reply from server` right after starting** - the API is still booting. Wait 30 seconds and retry; if it persists, run `docker compose logs --tail 40 api`.
 - **"docker compose" unknown command, or access denied on `.docker\config.json`** - run the command in your own PowerShell (not inside an IDE assistant's shell) with Docker Desktop running.
 - **Login returns 503** - Redis is not running (the limiter fails closed): `docker compose up -d redis`.
-- **Login returns 429** - rate limit reached; wait up to 15 minutes or clear the keys (section 10.2).
+- **Login returns 429** - rate limit reached on failed attempts for that username+IP pair or IP; wait up to 15 minutes or clear the keys (section 10.2). A successful login clears its failed-attempt counter.
+- **CORS blocked in browser / Proxy IP headers** - under non-prod profiles (`!prod & !production`), `dosth.cors.allowed-origins` (`DOSTH_CORS_ALLOWED_ORIGINS`) defaults to `http://localhost:5173,http://localhost:5174,http://localhost:3000,http://localhost:8081` (must be set explicitly in prod). `server.forward-headers-strategy` (`SERVER_FORWARD_HEADERS_STRATEGY`) defaults to `none` so `X-Forwarded-For` is ignored unless deployed behind a trusted reverse proxy (`framework` / `native`).
 - **Port already in use (8080, 5432, 6379, 5672)** - stop the other program using it, or stop a leftover stack with `docker compose down`.
 - **Tests fail with "connection refused"** - start db, redis and rabbitmq first: `docker compose up -d db redis rabbitmq`.
 - **Authenticator code rejected** - the code was already used or has expired (30 seconds); wait for the next one and make sure your phone's clock is set to automatic.

@@ -1,8 +1,10 @@
 package com.dosth.backend.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
@@ -61,7 +63,15 @@ public class SecurityConfig {
     @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            UrlBasedCorsConfigurationSource corsConfigurationSource) throws Exception {
+            UrlBasedCorsConfigurationSource corsConfigurationSource,
+            ObjectProvider<ObjectMapper> objectMapperProvider) throws Exception {
+
+        ObjectMapper objectMapper = objectMapperProvider.getIfAvailable(
+                () -> new ObjectMapper().findAndRegisterModules()
+        );
+        SecurityErrorResponseWriter errorWriter = new SecurityErrorResponseWriter(objectMapper);
+        var entryPoint = SecurityErrorResponseWriter.entryPoint(errorWriter);
+        var accessDeniedHandler = SecurityErrorResponseWriter.accessDeniedHandler(errorWriter, "Access denied");
 
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -147,10 +157,18 @@ public class SecurityConfig {
                 .anyRequest().authenticated()
             )
 
+            .exceptionHandling(exception -> exception
+                .authenticationEntryPoint(entryPoint)
+                .accessDeniedHandler(accessDeniedHandler)
+            )
+
             .oauth2ResourceServer(oauth2 ->
-                oauth2.jwt(jwt ->
-                    jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())
-                )
+                oauth2
+                    .authenticationEntryPoint(entryPoint)
+                    .accessDeniedHandler(accessDeniedHandler)
+                    .jwt(jwt ->
+                        jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())
+                    )
             );
 
         return http.build();
