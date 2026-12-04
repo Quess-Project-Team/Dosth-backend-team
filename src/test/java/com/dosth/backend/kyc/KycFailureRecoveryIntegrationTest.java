@@ -38,6 +38,9 @@ class KycFailureRecoveryIntegrationTest {
         var uploaded=service.upload(auth,KycDocumentType.ADDRESS_PROOF,0,LocalKycDocumentStorageTest.image());
         String key=repository.find(id,uploaded.documentId()).orElseThrow().objectKey();
         service.delete(auth,uploaded.documentId(),uploaded.applicationVersion());
+        // The retry scenario requires a due entry, independent of JVM/DB clock precision or skew.
+        jdbc.update("UPDATE kyc_file_cleanup SET available_at=now()-interval '1 second' WHERE object_key=?",key);
+        assertThat(jdbc.queryForObject("SELECT available_at<=now() FROM kyc_file_cleanup WHERE object_key=?",Boolean.class,key)).isTrue();
         doThrow(KycException.unavailable()).when(storage).delete(key);
         cleanup.cleanup();
         assertThat(jdbc.queryForObject("SELECT attempts FROM kyc_file_cleanup WHERE object_key=?",Integer.class,key)).isEqualTo(1);

@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 import com.dosth.backend.entity.UserStatus;
+import com.dosth.backend.kyc.KycFixtures;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -165,7 +166,7 @@ class AdminHelperApiIntegrationTest {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(issuer)
-                .subject("test-user")
+                .subject(Long.toString(KycFixtures.user(jdbcTemplate, role, "ACTIVE")))
                 .audience(List.of(audience))
                 .issuedAt(expired ? now.minusSeconds(120) : now)
                 .expiresAt(expired ? now.minusSeconds(60) : now.plusSeconds(900))

@@ -60,11 +60,16 @@ public class HelperManagementService {
         managementRepository.recordAudit(adminId, "HELPER_DEACTIVATED", helperId);
     }
 
-    private Long requireActiveAdmin(String subject) {
+    /** Recheck the database account before exposing or changing protected Helper data. */
+    @Transactional(readOnly = true)
+    public Long requireActiveAdmin(String subject) {
         final long adminId;
         try {
             adminId = Long.parseLong(subject);
         } catch (NumberFormatException | NullPointerException exception) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin account is unavailable");
+        }
+        if (adminId <= 0) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin account is unavailable");
         }
         User admin = userRepository.findById(adminId)

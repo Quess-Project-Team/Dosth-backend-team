@@ -33,12 +33,15 @@ public class AdminHelperController {
     }
 
     @GetMapping
-    public ResponseEntity<HelperDirectoryResponse> listHelpers() {
+    public ResponseEntity<HelperDirectoryResponse> listHelpers(@AuthenticationPrincipal Jwt jwt) {
+        managementService.requireActiveAdmin(jwt == null ? null : jwt.getSubject());
         return ResponseEntity.ok(helperDirectoryService.listHelpers());
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<HelperDirectoryItemResponse> getHelper(@PathVariable String id) {
+    public ResponseEntity<HelperDirectoryItemResponse> getHelper(@PathVariable String id,
+            @AuthenticationPrincipal Jwt jwt) {
+        managementService.requireActiveAdmin(jwt == null ? null : jwt.getSubject());
         return ResponseEntity.ok(helperDirectoryService.getHelper(parseHelperId(id)));
     }
 
