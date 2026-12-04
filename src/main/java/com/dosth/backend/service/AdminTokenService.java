@@ -132,6 +132,11 @@ public class AdminTokenService {
             throw invalidRefreshToken();
         }
 
+        User user = existingToken.getUser();
+        if (user == null || user.getRole() != UserRole.ADMIN) {
+            throw invalidRefreshToken();
+        }
+
         int updatedRows = refreshTokenRepository.revokeIfActive(
                 existingToken.getId(),
                 now,

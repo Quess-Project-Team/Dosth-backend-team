@@ -36,6 +36,12 @@ public class AdminDisputeService {
 
     private static final Set<String> ALLOWED_ROLES = Set.of("CUSTOMER", "HELPER");
 
+    private static final Map<String, String> SORT_COLUMNS = Map.of(
+            "createdat", "d.created_at",
+            "updatedat", "COALESCE(d.resolved_at, d.created_at)",
+            "status", "d.status"
+    );
+
     private final JdbcTemplate jdbcTemplate;
     private final AdminAuditLogService auditLogService;
     private final AdminBookingService adminBookingService;
@@ -92,6 +98,13 @@ public class AdminDisputeService {
             }
         }
 
+        String sortKey = sortBy != null && !sortBy.isBlank()
+                ? sortBy.trim().toLowerCase(Locale.ROOT)
+                : "createdat";
+        if (!SORT_COLUMNS.containsKey(sortKey)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PARAMETER", "Invalid sortBy parameter: " + sortBy);
+        }
+        String sortColumn = SORT_COLUMNS.get(sortKey);
         String dir = "ASC".equalsIgnoreCase(direction) ? "ASC" : "DESC";
 
         // Base where clause without status for computing global statusCounts
@@ -177,7 +190,7 @@ public class AdminDisputeService {
             JOIN users u ON u.id = d.raised_by
             LEFT JOIN customer_profiles cp ON cp.user_id = d.raised_by
             LEFT JOIN helper_profiles hp ON hp.user_id = d.raised_by
-            """ + whereClause + " ORDER BY d.created_at " + dir + ", d.id " + dir + " LIMIT ? OFFSET ?";
+            """ + whereClause + " ORDER BY " + sortColumn + " " + dir + ", d.id " + dir + " LIMIT ? OFFSET ?";
 
         List<Object> finalParams = new ArrayList<>(queryParams);
         finalParams.add(size);
