@@ -1,172 +1,153 @@
-# Helper security hardening verification - 4 December 2026
+# Helper security and matching verification - 4 December 2026
 
-## Scope and baseline
+## Baseline and protected scope
 
-Development branch: `fix/helper-backend-security-performance-hardening`.
-Baseline: `aed5226b110582ecc23751d327ed310650741c12` (`main`).
-The initial working tree was clean. Existing branches and the unpublished
-`7913bc749d05da67353a17166ed3cf03b43b19d9` commit were preserved.
+Branch: fix/helper-backend-security-performance-hardening.
+Main baseline: aed5226b110582ecc23751d327ed310650741c12.
+Continuation baseline: a91313c570bbdf56eda7a74c870ca711191ca226.
+The original three commits, existing branches and unpublished 7913bc7 were preserved.
 
-The only production changes are in `AdminHelperController` and
-`HelperManagementService`. No authentication, payment, Customer, shared entity,
-frontend, mobile, dependency, CI or migration implementation was changed.
+Only three production classes change: AdminHelperController, HelperManagementService
+and HelperNearbyService. Authentication, payment, Customer, shared entities/repositories,
+CI, dependencies, migrations, frontend and mobile implementations are unchanged here.
 
 ## H-SEC-001
 
-Previously, `GET /api/v1/admin/helpers` and
-`GET /api/v1/admin/helpers/{id}` trusted the JWT ADMIN role without checking
-the current administrator account. Both controller entry points now invoke
-the existing `HelperManagementService.requireActiveAdmin` guard before any
-directory query or Helper ID parsing.
+GET /api/v1/admin/helpers and GET /api/v1/admin/helpers/{id} invoke the existing
+current-Admin guard before directory queries or target-ID parsing. It requires a
+positive numeric subject, an existing database account, current ADMIN role and ACTIVE
+status. The guard is public/read-only transactional for reuse; existing mutations
+retain the same authorization mechanism.
 
-The guard requires a positive numeric subject, an existing database account,
-current ADMIN role and ACTIVE status. It retains the existing controlled 403
-`ResponseStatusException` convention. The shared exception handler currently
-serializes these service denials with `REQUEST_FAILED`; filter-chain role
-and authentication errors retain their existing separate conventions.
+Real signed-JWT/database tests cover ACTIVE access, suspension/deactivation after token
+issuance, role changes, deleted/nonexistent accounts, invalid/absent subjects, wrong
+roles and missing/malformed/expired authentication. Envelope, ordering and detail
+compatibility remain. The directory is currently unpaginated; no new filter or
+pagination contract is introduced.
 
-The guard was made public and read-only transactional for reuse by the read
-entry points. Existing profile update/deactivation calls still use the same
-guard. Response DTOs, directory ordering, target account/approval reporting,
-profile mutation, deactivation and audit behavior remain unchanged.
+Service denials retain the existing 403 ResponseStatusException convention
+(REQUEST_FAILED in the shared handler). Filter-chain errors keep their own conventions.
+Authorized payloads, mutation behavior, audit logging and deactivation rules are unchanged.
 
-The directory currently returns the complete `data` envelope. It has no
-server-side filter or pagination contract. This change does not introduce one.
+## PERF-001 and measured comparison
 
-## Regression coverage
+The matcher previously performed spatial and reputation queries per eligible online
+candidate. It now evaluates fresh Redis coordinates and reputation in parameterized
+batches of at most 250 positions. This bounds statement size, not the population:
+all positions are evaluated before final distance/rating/acceptance/ID ordering and limit.
 
-New `helpers/AdminHelperCurrentAccountAuthorizationTest` covers malformed and
-missing identities, nonpositive/overflowing IDs, missing accounts, current
-role/status restrictions and authorization before directory access/ID parsing.
+Database eligibility and its shared locks, all document integrity checks, Redis
+freshness, active categories, radius and reservation/acceptance safeguards remain.
+Persisted coordinates do not replace Redis positions. No migration, dependency or
+cross-request authorization cache was added.
 
-New `helpers/AdminHelperCurrentAccountAuthorizationIntegrationTest` uses real
-signed JWTs, real database authorization and rollback-only fixtures. It covers
-ACTIVE Admin success, suspension/deactivation after token issuance, changed
-roles, deleted/nonexistent accounts, invalid/absent subjects, wrong roles,
-missing/malformed/expired tokens, directory envelope/ordering and detail parity.
-It compiles but has NOT RUN because isolated database infrastructure was unavailable.
+The harness uses real PostGIS, Redis and normalized synthetic PNG files. JDBC
+instrumentation counts prepared statements; delegating spies count real presence
+reads and document opens. No integration result is mocked. Samples follow warm-up.
 
-One existing Omm-authored test fixture in `AdminHelperApiIntegrationTest`
-now creates an actual ACTIVE account for its JWT subject instead of using
-`test-user`. All assertions remain intact. Other existing tests were unchanged.
+| Candidates / samples | Version | SQL | Redis | Document opens | Median ms | Observed p95 ms | Two-worker wall ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 / 7 | Original | 501 | 100 | 400 | 1295.152 | 1503.860 | 1288.967 |
+| 100 / 7 | Batched | 302 | 100 | 400 | 998.474 | 1093.692 | 1022.564 |
+| 1000 / 5 | Original | 5001 | 1000 | 4000 | 32507.846 | 33271.828 | 12469.566 |
+| 1000 / 5 | Batched | 3005 | 1000 | 4000 | 9369.884 | 9607.603 | 10369.638 |
 
-## Kuna branch compatibility
+SQL calls fell approximately 40%; observed medians fell approximately 23% and 71%.
+These small local instrumented samples are subject to cache/GC/scheduling effects.
+They are not production latency/capacity guarantees. Baseline launcher commands
+reported a JAVA_TOOL_OPTIONS stderr warning after successful Maven executions;
+Maven logs and Surefire confirmed both benchmark tests passed. Later runs used
+process-local MAVEN_ARGS and returned exit 0 normally.
 
-Fetched tip: `edc2b63ea9dc5da6e77a58a2f7712dfbcd71d3eb` on
-`origin/feat/helper-rejected-auth-and-hardening`.
-The fetched branch contains five commits, 36 changed files, 2,074 additions
-and 293 deletions relative to the baseline. Its commits are not in this branch.
+Both versions used equivalent data and benchmark-only 600-second presence/300-second
+location windows. Production defaults remain 120/60 seconds. Ten-thousand-candidate
+load was not run. Per-candidate eligibility, Redis and file I/O remain capacity concerns.
 
-GitHub CLI was unavailable. GitHub connector PR requests returned 404, and
-noninteractive Git credential lookup could not supply API authentication.
-The actual OPEN/CLOSED PR state, recent Customer PR metadata and GitHub checks
-were therefore NOT VERIFIED. Git ancestry establishes that the fetched Kuna
-tip is not merged into the inspected main.
+Tests preserve ranking and concurrent results and exercise rejected/suspended
+accounts, rejected KYC, missing document content, offline/stale presence, exclusions
+and moved Redis coordinates. A SQL budget assertion retains all four document opens
+per eligible candidate. Read-only EXPLAIN showed ordinary candidate identity/approval
+indexes, not a spatial index solving the Redis-coordinate calculation. No spatial
+index improvement is claimed.
 
-The final fetch also discovered `origin/fix/admin-customer-update-postgresql`
-at `fa18f74df12d0edc891f1cd9ae5f596d1b58c835` (one commit, eight changed files).
-It includes Customer profile/enum fixes and changes to shared User/repository
-files. That branch was inspected but was not combined, copied or modified.
-Its PR state and runtime compatibility remain unverified. Main stayed at the
-recorded baseline throughout this task.
+## Existing Omm-owned fixture corrections
 
-Review findings:
+The initial complete run had 601 tests, one failure, zero errors/skips. The unchanged
+KycFailureRecoveryIntegrationTest assumed its application-clock scheduled entry was
+already due on the database clock. Focused rerun passed unchanged. The fixture now
+makes only its own queue entry due using PostgreSQL time and asserts that precondition.
+Every original retry-count, tombstone and metadata assertion remains.
 
-- Login and token issuance/refresh add REJECTED to the allowed Helper approval
-  states while retaining ACTIVE account checks and suspension restrictions.
-  User summaries continue to expose `approvalStatus`.
-- The existing KYC actor permits ACTIVE REJECTED Helpers. Editable application
-  state, ownership, version/submission and document integrity safeguards remain
-  compatible. No KYC implementation rewrite is required.
-- `SecurityConfig` adds error writers; it does not add a current database Admin
-  check to Helper directory reads. H-SEC-001 is not resolved by that diff.
-- `HelperApiSecurity(ObjectMapper)` retains its constructor contract and delegates
-  to the new shared writer. The selected Helper WebSocket and CORS tests pass
-  against the combined source.
-- Non-production CORS defaults and forwarded-header configuration change in
-  Kuna's branch. Exact-origin validation and the WebSocket origin exclusion
-  remain. No such configuration change is included here.
-- Payment changes include gateway transaction boundaries, timeouts/constructor
-  selection, zero-value handling, webhook headers and verification ownership.
-  Helper completion/billing and ledger reporting implementations were not
-  altered here. Full payment/booking/earnings runtime compatibility is NOT VERIFIED.
-- Kuna's `RejectedHelperAuthIntegrationTest` contains an existing disabled
-  hand-off scenario asserting broader rejected-Helper restrictions. It was
-  neither changed nor enabled here; that proposed policy remains unresolved.
+AdminHelperApiIntegrationTest now creates a real ACTIVE account instead of using
+the nonnumeric test-user JWT subject. No other existing tests, assertions, shared
+test infrastructure or CI configuration were changed.
 
-A temporary detached worktree combined this branch's code with the fetched
-Kuna tip using a noncommitted merge. There were no merge conflicts. All combined
-production and test sources compiled. No temporary integration commit was
-created. The merge was aborted and only that temporary worktree was removed.
+## Verified resource isolation
 
-## Authorization and policy boundaries
+Existing PostgreSQL/PostGIS, Redis and RabbitMQ containers were healthy. The existing
+API container remained stopped. No containers, networks or volumes were created,
+recreated, restarted or deleted by this continuation.
 
-Current source requires full eligibility for going online, GPS updates,
-matching and accepting a new booking. Eligibility rechecks current database
-account/approval, KYC application and document integrity; new acceptance also
-requires current online/fresh Redis location, category and reservation checks.
+Dedicated database: dosth_helper_mobile_test_20261118_b90f; PostGIS 3.6.4 and btree_gist
+installed; no other database sessions at initial verification. Redis database 15 was
+empty/reserved with no application clients. RabbitMQ had no application connections
+or queues.
 
-ACTIVE PENDING_APPROVAL and REJECTED Helpers retain KYC/profile access, historical
-reporting and some already-owned workflow operations. Availability-window writes,
-offer visibility/decline, existing-booking continuation and overtime need an
-explicit policy decision. No new blanket APPROVED-only actor restriction was
-introduced. The approved cancellation behavior and tests are preserved.
+The actual CI workflow, pom and guarded Helper runner were inspected. The runner
+redirects the default datasource to the named dedicated database, selects Redis 15,
+uses per-run target KYC storage, defers cleanup schedulers and uses mock payments/test
+secrets. Workflow/benchmark suites use unique schemas, Redis prefixes and storage.
+Messaging topology uses unique dosth.helper-mobile.test_* names and guarded cleanup.
+Synthetic migrations and data remained in the dedicated test database. Development
+and production records were not modified.
 
-Existing Redis presence cannot by itself bypass current operational eligibility.
-The 120-second default lease, 60-second GPS freshness, atomic Lua operations,
-timestamp ordering and fail-closed mutation behavior were preserved. Physical
-presence deletion or idle socket closure was not established as a required fix.
-WebSocket, consumer and push delivery retain current recipient authorization.
+## Complete regression verification
 
-## Performance
+Source candidate: f8395c1; documentation-only commits may follow.
 
-No benchmark was safe: the existing PostgreSQL, Redis and RabbitMQ containers
-were stopped, and the dedicated test database/Redis isolation could not be
-verified. Median, p95, EXPLAIN results and before/after improvements are NOT VERIFIED.
+| Candidate | Suites | Total | Passed | Failures | Errors | Skipped | Maven clean verify |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Independent PR branch | 79 | 603 | 603 | 0 | 0 | 0 | SUCCESS, exit 0 |
+| Combined Helper + Kuna + Shiva + temporary probe | 84 | 631 | 630 | 0 | 0 | 1 existing | SUCCESS, exit 0 |
 
-`HelperNearbyService` remains unchanged. Its candidate-wide checks and final
-sorting imply an eligible/in-radius model of approximately `1 + 5N` SQL calls,
-`N` Redis reads and up to `4N` document integrity operations. This is a source
-estimate, not measured latency. The stored spatial index cannot accelerate the
-per-candidate query built from Redis coordinates. No unsafe cache, early limit,
-stale coordinate substitution or integrity-check removal was introduced.
+All existing suites were enabled, including authentication, Admin management, KYC,
+Customer/Helper Mobile, payments, migrations, Redis, RabbitMQ, WebSocket and REST CORS.
+No ignore-failure or skip-test flags were used. The targeted real-database Admin
+authorization/CRUD run also passed 31 tests with zero failures, errors or skips.
 
-## Actual local verification
+The combined skip is Kuna's pre-existing
+RejectedHelperAuthIntegrationTest.rejectedHelperOperationalEndpointsGapHandOff.
+It was not modified or newly disabled here. There are no new skips.
 
-Offline Java 21/Maven verification used existing cached dependencies. No
-database-backed suites were started against an unverified/default database.
+## Combined dependency verification
 
-| Candidate/run | Tests | Failures | Errors | Skipped | Exit |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Initial focused Helper boundary/controller/directory tests | 15 | 0 | 0 | 0 | 0 |
-| Independent branch: those suites plus WebSocket/CORS | 74 | 0 | 0 | 0 | 0 |
-| Temporary combined candidate: same suites plus auth/token/split unit tests | 99 | 0 | 0 | 0 | 0 |
+Kuna tip: edc2b63ea9dc5da6e77a58a2f7712dfbcd71d3eb.
+Shiva tip: fa18f74df12d0edc891f1cd9ae5f596d1b58c835.
+Neither is merged into the inspected main or included in this actual PR branch.
+Their exact changes combined without conflicts in a temporary detached worktree.
 
-These represent 188 executions with overlapping tests, not 188 distinct tests.
-The last two runs cover 99 distinct selected cases across their union.
-Independent suite counts: controller 2, current-account boundary 9, directory 4,
-WebSocket 14, CORS 45. Combined adds Helper auth 13, user tokens 7 and payment
-split 5. Existing/new database integration sources compiled but were not executed.
+A temporary integration-only test, outside this PR, passed real HTTP registration
+and login, actual token decoding, KYC submission/rejection, REJECTED login, refresh
+rotation with REJECTED approvalStatus, KYC retrieval, online denial, rejected-document
+revision replacement, HTTP resubmission #2, updated PENDING_APPROVAL status, logout
+and rejection of the revoked refresh token. Existing suites verified combined
+payment/booking and Customer behavior.
 
-Logs are local artifacts outside Git under `D:/Quess-Projects/outputs/`:
-`helper-hardening-focused.log`, `helper-hardening-independent.log`, and
-`helper-hardening-pr19-compatibility.log`.
+The first combined run hit Git's ownership check in the temporary worktree, preventing
+pinned migration lookup (71 context errors; no assertion failures). Exact process-local
+safe.directory trust restored access. Complete rerun passed. No global Git configuration,
+other developer test or pinned migration was changed.
 
-Full `clean verify`, database-backed Admin/KYC/auth/payment/Customer/Helper
-suites, real Redis/RabbitMQ tests, matching benchmarks and end-to-end rejected
-correction remain BLOCKED, not passed. No failure-ignoring flags, test disabling,
-CI changes or integration-test exclusion configuration were added.
+## Policy and remote verification
 
-## Publication gate
+Availability preparation, offer visibility/decline, existing booking continuation,
+overtime and historical financial access still need agreed policy. No blanket
+APPROVED-only actor restriction or cancellation-policy change was introduced.
+Current Redis eligibility and event-recipient checks remain; no required presence
+or WebSocket redesign was established.
 
-Do not push this candidate until the existing dedicated test database, reserved
-Redis database 15, isolated broker topology and KYC storage are verified and
-complete verification succeeds on both the independent and combined candidates.
-Use the existing guarded Helper runner with the verified database URL and
-`-Clean -Verify`; do not fall back to the development database.
-
-No push, PR creation or GitHub CI run was performed. Existing stopped containers
-were not started, restarted or modified. No database, network, volume, migration
-or infrastructure change was performed. Three meaningful commits cover the fix,
-real-database regression specification and this evidence; no artificial commits
-were created to reach a numerical target.
+GitHub connector/public API metadata returned 404. GitHub CLI/noninteractive API
+authentication were unavailable. The browser access host was unavailable and the
+existing GitHub window could not be captured while minimized. Remote publication,
+PR state and required GitHub CI checks must be verified separately; local success
+does not establish remote CI success.
