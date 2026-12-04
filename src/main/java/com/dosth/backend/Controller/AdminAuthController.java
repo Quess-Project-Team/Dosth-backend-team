@@ -47,8 +47,11 @@ public class AdminAuthController {
                 ? request.username().trim().toLowerCase(Locale.ROOT)
                 : null;
         // Behind a reverse proxy getRemoteAddr is the proxy address, and X-Forwarded-For must not be trusted unless the team configures server.forward-headers-strategy.
-        loginAttemptLimiter.consume(normalizedUsername, servletRequest.getRemoteAddr());
-        return ResponseEntity.ok(adminAuthService.login(request));
+        String clientIp = servletRequest.getRemoteAddr();
+        loginAttemptLimiter.consume(normalizedUsername, clientIp);
+        AdminLoginResponse response = adminAuthService.login(request);
+        loginAttemptLimiter.recordSuccess(normalizedUsername, clientIp);
+        return ResponseEntity.ok(response);
     }
 
     // Step 2: Start TOTP enrollment.

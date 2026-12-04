@@ -45,8 +45,8 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
     }
 
     private void trackKeysFor(String username, String ip) {
-        if (username != null) {
-            keysToClean.add("user-login:user:" + sha256Hex(username));
+        if (username != null && ip != null) {
+            keysToClean.add("user-login:user:" + sha256Hex(username + "\n" + ip));
         }
         if (ip != null) {
             keysToClean.add("user-login:ip:" + ip);
@@ -103,13 +103,13 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
 
         for (int i = 1; i <= 3; i++) {
             String user = randomUsername();
-            trackKeysFor(user, null);
+            trackKeysFor(user, ip);
             assertThatCode(() -> customLimiter.consume(user, ip))
                     .doesNotThrowAnyException();
         }
 
         String nextUser = randomUsername();
-        trackKeysFor(nextUser, null);
+        trackKeysFor(nextUser, ip);
         assertThatThrownBy(() -> customLimiter.consume(nextUser, ip))
                 .isInstanceOf(LoginRateLimitExceededException.class)
                 .satisfies(ex -> {
@@ -139,7 +139,7 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
     }
 
     @Test
-    @DisplayName("4. Stored Redis key uses SHA-256 digest with 'user-login:user:' prefix and does not contain raw username")
+    @DisplayName("4. Stored Redis key uses SHA-256 digest of username+IP with 'user-login:user:' prefix and does not contain raw username")
     void testKeyUsesSha256Digest() {
         String rawUsername = "sensitive_user_" + UUID.randomUUID();
         String ip = randomIp();
@@ -147,7 +147,7 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
 
         limiter.consume(rawUsername, ip);
 
-        String expectedHash = sha256Hex(rawUsername);
+        String expectedHash = sha256Hex(rawUsername + "\n" + ip);
         String expectedKey = "user-login:user:" + expectedHash;
 
         assertThat(redisTemplate.hasKey(expectedKey)).isTrue();
@@ -156,11 +156,11 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
     }
 
     @Test
-    @DisplayName("5. Existing counter without expiry receives TTL on consume and count is incremented")
+    @DisplayName("5. Existing counter without expiry receives TTL atomically on consume and count is incremented")
     void testExistingCounterWithoutExpiryReceivesTtl() {
         String username = randomUsername();
         String ip = randomIp();
-        String userKey = "user-login:user:" + sha256Hex(username);
+        String userKey = "user-login:user:" + sha256Hex(username + "\n" + ip);
         trackKeysFor(username, ip);
 
         try {

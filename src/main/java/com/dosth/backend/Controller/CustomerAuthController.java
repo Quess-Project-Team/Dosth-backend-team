@@ -48,7 +48,10 @@ public class CustomerAuthController {
                 ? request.username().trim().toLowerCase(Locale.ROOT)
                 : null;
         // Behind a reverse proxy getRemoteAddr is the proxy address, and X-Forwarded-For must not be trusted unless the team configures server.forward-headers-strategy.
-        userLoginAttemptLimiter.consume(normalizedUsername, servletRequest.getRemoteAddr());
-        return ResponseEntity.ok(customerAuthService.login(request));
+        String clientIp = servletRequest.getRemoteAddr();
+        userLoginAttemptLimiter.consume(normalizedUsername, clientIp);
+        UserAuthResponse response = customerAuthService.login(request);
+        userLoginAttemptLimiter.recordSuccess(normalizedUsername, clientIp);
+        return ResponseEntity.ok(response);
     }
 }
