@@ -10,6 +10,7 @@ import com.dosth.backend.repository.AdminCustomerAuditRepository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Locale;
 import java.util.Objects;
 
 import org.springframework.data.domain.Page;
@@ -120,17 +121,73 @@ public class AdminCustomerService {
             Long customerId,
             AdminCustomerUpdateRequest request
     ) {
+        if (request == null || (request.fullName() == null && request.email() == null && request.phone() == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one field must be provided");
+        }
+
+        String normalizedFullName = null;
+        if (request.fullName() != null) {
+            normalizedFullName = request.fullName().trim();
+            if (normalizedFullName.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Full name must not be blank");
+            }
+        }
+
+        String normalizedEmail = null;
+        if (request.email() != null) {
+            normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+            if (normalizedEmail.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email must not be blank");
+            }
+        }
+
+        String normalizedPhone = null;
+        if (request.phone() != null) {
+            normalizedPhone = request.phone().trim();
+            if (normalizedPhone.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phone number must not be blank");
+            }
+        }
+
         User customer = findCustomer(customerId);
         CustomerProfile profile = customerProfileRepository.findById(customerId).orElse(null);
         boolean profileIsNew = profile == null;
         if (profileIsNew) {
-            profile = new CustomerProfile(customerId, request.fullName());
+            profile = new CustomerProfile(customerId, normalizedFullName);
         }
 
-        if (profileIsNew || !Objects.equals(profile.getFullName(), request.fullName())) {
-            profile.changeFullName(request.fullName());
+        boolean changed = profileIsNew;
+
+        if (normalizedFullName != null && !Objects.equals(profile.getFullName(), normalizedFullName)) {
+            profile.changeFullName(normalizedFullName);
+            changed = true;
+        }
+
+        if (normalizedEmail != null && !Objects.equals(profile.getEmail(), normalizedEmail)) {
+            if (customerProfileRepository.existsByEmailIgnoreCaseAndUserIdNot(normalizedEmail, customerId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Email address already exists");
+            }
+            profile.changeEmail(normalizedEmail);
+            changed = true;
+        }
+
+        boolean phoneChanged = false;
+        if (normalizedPhone != null && !Objects.equals(customer.getPhone(), normalizedPhone)) {
+            if (userRepository.existsByPhoneAndIdNot(normalizedPhone, customerId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Phone number already exists");
+            }
+            customer.changePhone(normalizedPhone);
+            phoneChanged = true;
+            changed = true;
+        }
+
+        if (changed) {
             customerProfileRepository.save(profile);
-            customer.markUpdated();
+            if (phoneChanged) {
+                userRepository.save(customer);
+            } else {
+                customer.markUpdated();
+            }
             auditRepository.recordProfileUpdate(adminId, customerId);
         }
 

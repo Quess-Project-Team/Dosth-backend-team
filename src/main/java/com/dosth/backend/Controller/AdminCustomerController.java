@@ -115,6 +115,29 @@ public class AdminCustomerController {
     }
 
     private Long adminId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());
+        if (jwt == null || jwt.getSubject() == null || jwt.getSubject().isBlank()) {
+            throw new com.dosth.backend.common.exception.ApiException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "Admin authentication required"
+            );
+        }
+        try {
+            long id = Long.parseLong(jwt.getSubject().trim());
+            if (id <= 0) {
+                throw new com.dosth.backend.common.exception.ApiException(
+                        org.springframework.http.HttpStatus.UNAUTHORIZED,
+                        "UNAUTHORIZED",
+                        "Invalid admin subject"
+                );
+            }
+            return id;
+        } catch (NumberFormatException ex) {
+            throw new com.dosth.backend.common.exception.ApiException(
+                    org.springframework.http.HttpStatus.UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "Invalid admin subject"
+            );
+        }
     }
 }

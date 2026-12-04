@@ -61,4 +61,9 @@ public class CustomerProfile {
         this.fullName = fullName;
         this.updatedAt = OffsetDateTime.now();
     }
+
+    public void changeEmail(String email) {
+        this.email = email;
+        this.updatedAt = OffsetDateTime.now();
+    }
 }
