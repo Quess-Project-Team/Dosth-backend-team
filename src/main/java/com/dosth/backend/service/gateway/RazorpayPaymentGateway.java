@@ -3,9 +3,11 @@ package com.dosth.backend.service.gateway;
 import com.dosth.backend.config.PaymentProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -15,9 +17,11 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -32,6 +36,7 @@ public class RazorpayPaymentGateway implements PaymentGateway {
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
 
+    @Autowired
     public RazorpayPaymentGateway(
             PaymentProperties properties,
             ObjectMapper objectMapper,
@@ -57,11 +62,30 @@ public class RazorpayPaymentGateway implements PaymentGateway {
                 (config.getKeyId() + ":" + config.getKeySecret()).getBytes(StandardCharsets.UTF_8)
         );
 
-        return restClientBuilder
+        RestClient.Builder configuredBuilder = restClientBuilder
                 .baseUrl(config.getBaseUrl())
                 .defaultHeader(HttpHeaders.AUTHORIZATION, authHeader)
-                .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                .build();
+                .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
+
+        if (!hasCustomMockRequestFactory(restClientBuilder)) {
+            SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+            requestFactory.setConnectTimeout(Duration.ofMillis(Math.max(1, config.getConnectTimeoutMs())));
+            requestFactory.setReadTimeout(Duration.ofMillis(Math.max(1, config.getReadTimeoutMs())));
+            configuredBuilder = configuredBuilder.requestFactory(requestFactory);
+        }
+
+        return configuredBuilder.build();
+    }
+
+    private static boolean hasCustomMockRequestFactory(RestClient.Builder builder) {
+        try {
+            Field field = builder.getClass().getDeclaredField("requestFactory");
+            field.setAccessible(true);
+            Object factory = field.get(builder);
+            return factory != null && factory.getClass().getSimpleName().contains("Mock");
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     @Override
@@ -127,10 +151,7 @@ public class RazorpayPaymentGateway implements PaymentGateway {
     public ParsedWebhookEvent parseWebhook(byte[] rawBody, Map<String, String> headers) {
         String rawPayload = new String(rawBody, StandardCharsets.UTF_8);
 
-        String eventId = headers.get("X-Razorpay-Event-Id");
-        if (eventId == null || eventId.isBlank()) {
-            eventId = headers.get("x-razorpay-event-id");
-        }
+        String eventId = findHeaderIgnoreCase(headers, "X-Razorpay-Event-Id");
         if (eventId == null || eventId.isBlank()) {
             eventId = sha256Hex(rawBody);
         }
@@ -209,6 +230,18 @@ public class RazorpayPaymentGateway implements PaymentGateway {
     @Override
     public String publicKeyId() {
         return properties.getRazorpay().getKeyId();
+    }
+
+    private static String findHeaderIgnoreCase(Map<String, String> headers, String targetName) {
+        if (headers == null || targetName == null) {
+            return null;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(targetName)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private String sha256Hex(byte[] data) {

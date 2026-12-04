@@ -147,10 +147,11 @@ environment:
 | Status | Code | Message / Trigger |
 |---|---|---|
 | `400` | `WEBHOOK_SIGNATURE_INVALID` | HMAC-SHA256 signature verification failed on raw webhook body. |
-| `400` | `VALIDATION_ERROR` | Request body failed field validation or unknown fields were provided. |
+| `400` | `VALIDATION_ERROR` | Request body failed field validation, unknown fields were provided, or `POST /api/v1/payments/verify` omitted both `paymentId` and `orderId`. |
 | `404` | `BOOKING_NOT_FOUND` | Booking ID not found or not owned by calling user. |
-| `404` | `PAYMENT_NOT_FOUND` | Payment ID not found. |
+| `404` | `PAYMENT_NOT_FOUND` | Payment ID / order ID not found or not owned by calling user. |
 | `409` | `BOOKING_NOT_PAYABLE` | Booking is not in `COMPLETED` status. |
+| `409` | `BOOKING_NOTHING_TO_PAY` | Calculated bill total is zero (`<= 0`); no gateway order is required. |
 | `409` | `ALREADY_PAID` | Booking already has a payment in `SUCCESS` status. |
 | `503` | `PAYMENT_GATEWAY_UNAVAILABLE` | External gateway connectivity failure, 5xx, or network timeout. |
 

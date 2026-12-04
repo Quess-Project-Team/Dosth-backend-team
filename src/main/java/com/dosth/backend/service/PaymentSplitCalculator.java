@@ -32,11 +32,15 @@ public final class PaymentSplitCalculator {
             BigDecimal actualFee,
             BigDecimal actualTax
     ) {
-        if (total == null || total.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("Total amount must be greater than zero");
+        if (total == null || total.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Total amount must not be negative");
         }
         if (commissionPercent == null || commissionPercent.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalArgumentException("Commission percent must be non-negative");
+        }
+        if (total.compareTo(BigDecimal.ZERO) == 0) {
+            String zeroSource = actualFee != null ? "ACTUAL" : "ESTIMATED";
+            return new PaymentSplit(ZERO, ZERO, ZERO, ZERO, ZERO, zeroSource);
         }
 
         BigDecimal scaledTotal = total.setScale(2, RoundingMode.HALF_UP);
