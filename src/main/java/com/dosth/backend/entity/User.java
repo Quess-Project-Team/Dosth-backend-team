@@ -1,6 +1,7 @@
 package com.dosth.backend.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnTransformer;
 import java.time.OffsetDateTime;
 
 @Entity
@@ -15,10 +16,12 @@ public class User {
     private String phone;
 
     @Enumerated(EnumType.STRING)
+    @ColumnTransformer(write = "?::user_role")
     @Column(name = "role", nullable = false, columnDefinition = "user_role")
     private UserRole role;
 
     @Enumerated(EnumType.STRING)
+    @ColumnTransformer(write = "?::user_status")
     @Column(name = "status", nullable = false, columnDefinition = "user_status")
     private UserStatus status;
 
@@ -57,6 +60,11 @@ public class User {
 
     public void changeStatus(UserStatus status) {
         this.status = status;
+        this.updatedAt = OffsetDateTime.now();
+    }
+
+    public void changePhone(String phone) {
+        this.phone = phone;
         this.updatedAt = OffsetDateTime.now();
     }
 

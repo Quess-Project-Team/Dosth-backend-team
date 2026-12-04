@@ -16,6 +16,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByPhone(String phone);
 
+    boolean existsByPhoneAndIdNot(String phone, Long id);
+
     @Query(
         value = """
             SELECT u.id AS "id",
