@@ -31,9 +31,19 @@ class KycDraftIntegrationTest {
         assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("pin_code","123","date_of_birth","2099-01-01"))))
             .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKeys("pin_code","date_of_birth"));
         assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("full_legal_name","123456"))))
+            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsEntry("full_legal_name","Full name must contain alphabets only."));
+        for(String invalidName:List.of("Dilip123","Dilip Gopi 123","Dilip@Gopi")){
+            assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("full_legal_name",invalidName))))
+                .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsEntry("full_legal_name","Full name must contain alphabets only."));
+        }
+        assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("full_legal_name","   "))))
             .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKey("full_legal_name"));
+        var validSaved=service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("full_legal_name","  Dilip   Gopi  Chand  ")));
+        assertThat(validSaved.personalInformation().get("full_legal_name")).isEqualTo("Dilip Gopi Chand");
+        var validTwoWords=service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(1,Map.of("full_legal_name","Dilip Gopi")));
+        assertThat(validTwoWords.personalInformation().get("full_legal_name")).isEqualTo("Dilip Gopi");
         String underageDob=java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusYears(17).toString();
-        assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("date_of_birth",underageDob))))
+        assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(2,Map.of("date_of_birth",underageDob))))
             .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKey("date_of_birth"));
     }
     @Test void allowsExplicitNullButRejectsPhoneAndUnknownProperties()throws Exception{
