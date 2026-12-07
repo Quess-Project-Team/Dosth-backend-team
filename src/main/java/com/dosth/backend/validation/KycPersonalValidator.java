@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 @Component
 public class KycPersonalValidator {
-    private static final Pattern LEGAL_NAME=Pattern.compile("^[\\p{L}][\\p{L}\\p{M} .'’\\-‐‑·]{1,149}$");
+    private static final Pattern LEGAL_NAME_CHARACTERS=Pattern.compile("^[\\p{L}\\p{M} .'’\\-‐‑·]+$");
     private static final Pattern NAME_WHITESPACE=Pattern.compile("[\\p{Zs}\\s]+");
     private final Clock clock;
     public KycPersonalValidator(){this(Clock.systemUTC());}
@@ -44,9 +44,13 @@ public class KycPersonalValidator {
         if(value.isBlank())return "Use null to clear a field";
         int max=switch(field){case "full_legal_name"->150;case "address_line1","address_line2"->250;case "pin_code"->6;case "date_of_birth"->10;default->100;};
         if(value.length()>max||value.codePoints().anyMatch(Character::isISOControl))return "Invalid text or length";
-        // Combined policy: PR22 length/start/normalization with approved multilingual compatibility.
-        if(field.equals("full_legal_name")&&!LEGAL_NAME.matcher(normalizeName(value)).matches())
-            return "Full legal name must be 2-150 characters, start with a letter, and contain only letters, combining marks, spaces, dots, hyphens, apostrophes, or middle dots";
+        // Retain the approved Unicode/punctuation policy and PR25's invalid-character error.
+        if(field.equals("full_legal_name")){
+            String name=normalizeName(value);
+            if(!LEGAL_NAME_CHARACTERS.matcher(name).matches())return "Full name must contain alphabets only.";
+            if(name.codePointCount(0,name.length())<2||!Character.isLetter(name.codePointAt(0)))
+                return "Full legal name must be 2-150 characters, start with a letter, and contain only letters, combining marks, spaces, dots, hyphens, apostrophes, or middle dots";
+        }
         if((field.equals("city")||field.equals("state"))&&value.codePoints().allMatch(c->isNumber(c)||Character.isSpaceChar(c)))
             return "A geographical name cannot contain only numbers";
         if(field.equals("pin_code")&&!value.matches("[1-9][0-9]{5}"))return "A six-digit Indian PIN is required";

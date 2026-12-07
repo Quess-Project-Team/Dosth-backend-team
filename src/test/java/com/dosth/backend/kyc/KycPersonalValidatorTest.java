@@ -38,6 +38,16 @@ class KycPersonalValidatorTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings={"123456","Dilip123","Dilip Gopi 123","Dilip@Gopi"})
+    void preservesPr25FieldErrorsForDraftAndFinalSubmission(String name){
+        assertThatThrownBy(()->validator.merge(null,new KycDraftPatchRequest(0,Map.of("full_legal_name",name))))
+            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors())
+                .containsOnlyKeys("full_legal_name").containsEntry("full_legal_name","Full name must contain alphabets only."));
+        assertThat(validator.submissionErrors(application(name,"Test City","Test State")))
+            .containsOnlyKeys("full_legal_name").containsEntry("full_legal_name","Full name must contain alphabets only.");
+    }
+
+    @ParameterizedTest
     @CsvSource({"city,123456","state,123456","city,१२३४५६","state,١٢٣٤٥٦","city,１２３４５６","state,123 456"})
     void rejectsNumericGeographicalNames(String field,String value){
         assertThatThrownBy(()->validator.merge(null,new KycDraftPatchRequest(0,Map.of(field,value))))
