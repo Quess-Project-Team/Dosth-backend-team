@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
+import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +21,9 @@ public class HelperNearbyService {
     public record Candidate(long helperId,double distanceMeters,BigDecimal rating,int ratingCount,BigDecimal acceptanceRate) {}
     private record Position(long helperId,double latitude,double longitude) {}
     private static final int SPATIAL_BATCH_SIZE = 250;
+    private static final Comparator<Candidate> RANKING = Comparator.comparingDouble(Candidate::distanceMeters)
+        .thenComparing(Candidate::rating,Comparator.nullsLast(Comparator.reverseOrder()))
+        .thenComparing(Candidate::acceptanceRate,Comparator.reverseOrder()).thenComparingLong(Candidate::helperId);
     private final JdbcTemplate jdbc;
     private final HelperEligibilityService eligibility;
     private final HelperMobilePresenceStore presence;
@@ -31,45 +35,63 @@ public class HelperNearbyService {
     }
     @Transactional
     public List<Candidate> search(long category,double latitude,double longitude,double radius,int limit,Set<Long> excluded){
+        return search(category,latitude,longitude,radius,limit,excluded,Set::copyOf);
+    }
+    /** Filters operational availability before retaining the globally ranked dispatch batch. */
+    @Transactional
+    public List<Candidate> search(long category,double latitude,double longitude,double radius,int limit,Set<Long> excluded,
+            Function<List<Long>,Set<Long>> available){
         if(category<=0||!Double.isFinite(latitude)||Math.abs(latitude)>90||!Double.isFinite(longitude)||Math.abs(longitude)>180
                 ||!Double.isFinite(radius)||radius<=0||radius>100_000||limit<1||limit>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_MATCHING_QUERY","Invalid geographic query");
         Instant now=clock.instant();
         // Persisted freshness supplies a shortlist. Final distance/radius use fresh Redis coordinates in PostGIS.
-        var ids=jdbc.query("""
-            SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id
-            JOIN helper_categories hc ON hc.helper_id=h.user_id JOIN categories c ON c.id=hc.category_id
-            JOIN helper_locations l ON l.helper_id=h.user_id
-            WHERE hc.category_id=? AND c.active AND u.status='ACTIVE' AND u.role='HELPER' AND h.approval_status='APPROVED'
-            AND l.updated_at>=? ORDER BY h.user_id
-            """,(r,n)->r.getLong(1),category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC));
-        List<Position> positions=new ArrayList<>();
-        for(long id:ids){
-            if(excluded.contains(id)||!eligibility.check(id).eligible())continue;
-            var state=presence.read(id,now);var location=state.location();
-            if(!state.online()||location==null||!location.freshUntil().isAfter(now))continue;
-            positions.add(new Position(id,location.latitude(),location.longitude()));
-        }
-        List<Candidate> found=new ArrayList<>();
-        // Bound statement size, not the candidate population. Every eligible fresh Redis position is evaluated.
-        for(int offset=0;offset<positions.size();offset+=SPATIAL_BATCH_SIZE){
-            var batch=positions.subList(offset,Math.min(positions.size(),offset+SPATIAL_BATCH_SIZE));
-            String values=String.join(",",Collections.nCopies(batch.size(),"(?::bigint,?::double precision,?::double precision)"));
-            List<Object> parameters=new ArrayList<>(batch.size()*3+3);
-            for(var position:batch){parameters.add(position.helperId());parameters.add(position.longitude());parameters.add(position.latitude());}
-            parameters.add(longitude);parameters.add(latitude);parameters.add(radius);
-            found.addAll(jdbc.query("""
-                WITH coordinates(helper_id,longitude,latitude) AS (VALUES %s),
-                positions AS (SELECT helper_id,ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography point FROM coordinates),
-                target AS (SELECT ST_SetSRID(ST_MakePoint(?,?),4326)::geography point)
-                SELECT h.user_id,ST_Distance(p.point,t.point),h.rating_average,h.rating_count,h.acceptance_rate
-                FROM positions p JOIN helper_profiles h ON h.user_id=p.helper_id CROSS JOIN target t
-                WHERE ST_DWithin(p.point,t.point,?)
-                """.formatted(values),(r,n)->new Candidate(r.getLong(1),r.getDouble(2),
-                    r.getInt(4)>0?r.getBigDecimal(3):null,r.getInt(4),r.getBigDecimal(5)),parameters.toArray()));
+        // A finite keyset scan bounds each read and excludes Helpers inserted after discovery began.
+        long upper=jdbc.queryForObject("SELECT COALESCE(max(user_id),0) FROM helper_profiles",Long.class);
+        long after=0;
+        var best=new PriorityQueue<Candidate>(limit,RANKING.reversed());
+        while(after<upper){
+            var ids=jdbc.query("""
+                SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id
+                JOIN helper_categories hc ON hc.helper_id=h.user_id JOIN categories c ON c.id=hc.category_id
+                JOIN helper_locations l ON l.helper_id=h.user_id
+                WHERE hc.category_id=? AND c.active AND u.status='ACTIVE' AND u.role='HELPER' AND h.approval_status='APPROVED'
+                AND l.updated_at>=? AND h.user_id>? AND h.user_id<=? ORDER BY h.user_id LIMIT ?
+                """,(r,n)->r.getLong(1),category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC),after,upper,SPATIAL_BATCH_SIZE);
+            if(ids.isEmpty())break;
+            after=ids.getLast();
+            List<Position> positions=new ArrayList<>();
+            for(long id:ids){
+                if(excluded.contains(id)||!eligibility.check(id).eligible())continue;
+                var state=presence.read(id,now);var location=state.location();
+                if(!state.online()||location==null||!location.freshUntil().isAfter(now))continue;
+                positions.add(new Position(id,location.latitude(),location.longitude()));
+            }
+            // Keep PR #21's batched PostGIS/reputation lookup without materializing all positions/results.
+            if(!positions.isEmpty()){
+                var batch=positions;
+                String values=String.join(",",Collections.nCopies(batch.size(),"(?::bigint,?::double precision,?::double precision)"));
+                List<Object> parameters=new ArrayList<>(batch.size()*3+3);
+                for(var position:batch){parameters.add(position.helperId());parameters.add(position.longitude());parameters.add(position.latitude());}
+                parameters.add(longitude);parameters.add(latitude);parameters.add(radius);
+                var found=jdbc.query("""
+                    WITH coordinates(helper_id,longitude,latitude) AS (VALUES %s),
+                    positions AS (SELECT helper_id,ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography point FROM coordinates),
+                    target AS (SELECT ST_SetSRID(ST_MakePoint(?,?),4326)::geography point)
+                    SELECT h.user_id,ST_Distance(p.point,t.point),h.rating_average,h.rating_count,h.acceptance_rate
+                    FROM positions p JOIN helper_profiles h ON h.user_id=p.helper_id CROSS JOIN target t
+                    WHERE ST_DWithin(p.point,t.point,?)
+                    """.formatted(values),(r,n)->new Candidate(r.getLong(1),r.getDouble(2),
+                        r.getInt(4)>0?r.getBigDecimal(3):null,r.getInt(4),r.getBigDecimal(5)),parameters.toArray());
+                var competitive=found.stream().filter(c->best.size()<limit||RANKING.compare(c,best.peek())<0).toList();
+                var availableIds=competitive.isEmpty()?Set.<Long>of():available.apply(competitive.stream().map(Candidate::helperId).toList());
+                for(var candidate:competitive){
+                    if(!availableIds.contains(candidate.helperId()))continue;
+                    if(best.size()<limit)best.add(candidate);
+                    else if(RANKING.compare(candidate,best.peek())<0){best.poll();best.add(candidate);}
+                }
+            }
         }
         // Explicit lexicographic policy: actual geographic distance, then stored reputation, then stable identity. No invented ETA.
-        return found.stream().sorted(Comparator.comparingDouble(Candidate::distanceMeters)
-                .thenComparing(Candidate::rating,Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(Candidate::acceptanceRate,Comparator.reverseOrder()).thenComparingLong(Candidate::helperId)).limit(limit).toList();
+        return best.stream().sorted(RANKING).toList();
     }
 }
