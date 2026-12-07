@@ -57,7 +57,16 @@ class KycApiIntegrationTest {
             .andExpect(header().string("X-Content-Type-Options","nosniff")).andExpect(content().contentType("image/png"));
         var submitted=submit(version);
         String reviewBase="/api/v1/admin/helpers/"+helperId+"/kyc";
-        mvc.perform(get("/api/v1/admin/kyc/applications?status=SUBMITTED").header("Authorization",admin)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isArray());
+        var queue=body(mvc.perform(get("/api/v1/admin/kyc/applications?status=SUBMITTED").header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content").isArray()));
+        java.util.List<String> envelopeFields=new java.util.ArrayList<>();queue.fieldNames().forEachRemaining(envelopeFields::add);
+        assertThat(envelopeFields).containsExactlyInAnyOrder("content","page","size","totalElements");
+        JsonNode ownQueueItem=null;
+        for(var item:queue.path("content"))if(item.path("helper_id").asLong()==helperId)ownQueueItem=item;
+        assertThat(ownQueueItem).isNotNull();
+        java.util.List<String> itemFields=new java.util.ArrayList<>();ownQueueItem.fieldNames().forEachRemaining(itemFields::add);
+        assertThat(itemFields).containsExactlyInAnyOrder("helper_id","full_legal_name","status","version",
+            "submission_number","submitted_at","reviewer_user_id");
         mvc.perform(get(reviewBase).header("Authorization",admin)).andExpect(status().isOk());
         mvc.perform(get(reviewBase+"/documents/"+documentId+"/content").header("Authorization",admin)).andExpect(status().isOk());
         var reviewing=start(submitted);

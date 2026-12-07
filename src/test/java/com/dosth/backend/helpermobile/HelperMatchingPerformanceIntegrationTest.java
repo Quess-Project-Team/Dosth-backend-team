@@ -8,6 +8,9 @@ import com.dosth.backend.dto.HelperMobileDtos.LocationRequest;
 import com.dosth.backend.entity.KycDocumentType;
 import com.dosth.backend.service.HelperMobilePresenceStore;
 import com.dosth.backend.service.HelperNearbyService;
+import com.dosth.backend.service.HelperDispatchService;
+import com.dosth.backend.service.HelperSchedulingService;
+import com.dosth.backend.repository.HelperBookingRepository;
 import com.dosth.backend.storage.LocalKycDocumentStorage;
 import com.dosth.backend.validation.KycUploadValidator;
 import java.awt.image.BufferedImage;
@@ -56,6 +59,9 @@ class HelperMatchingPerformanceIntegrationTest {
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private HelperNearbyService nearby;
+    @Autowired private HelperDispatchService dispatch;
+    @Autowired private HelperSchedulingService schedules;
+    @Autowired private HelperBookingRepository bookings;
     @MockitoSpyBean private HelperMobilePresenceStore presence;
     @MockitoSpyBean private LocalKycDocumentStorage storage;
     private final List<Long> helpers = new ArrayList<>();
@@ -142,6 +148,109 @@ class HelperMatchingPerformanceIntegrationTest {
         assertThat(nearby.search(category, 20, 85, 5000, 100, Set.of(movedNear))).isEmpty();
     }
 
+    @Test
+    void dispatchFindsCandidate101WhenFirstHundredHaveImmediateWork() throws Exception {
+        var ranked=ranked(seed(101));
+        long customer=customer(),target=booking(customer,null,null);
+        String placeholders=String.join(",",java.util.Collections.nCopies(100,"?"));
+        List<Object> arguments=new ArrayList<>(List.of(customer,category));
+        arguments.addAll(ranked.subList(0,100));
+        jdbc.update("""
+            INSERT INTO bookings(customer_id,helper_id,category_id,booking_type,status,address_text,service_location,
+                estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot,estimate_amount,assigned_at)
+            SELECT ?,h.user_id,?,'INSTANT','ASSIGNED','Synthetic busy work',ST_SetSRID(ST_MakePoint(85,20),4326)::geography,
+                2,300,1,10,600,now() FROM helper_profiles h WHERE h.user_id IN (%s)
+            """.formatted(placeholders),arguments.toArray());
+        dispatch.dispatch(target);
+        assertThat(pending(target)).containsExactly(ranked.get(100));
+        dispatch.dispatch(target);
+        assertThat(pending(target)).containsExactly(ranked.get(100));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,target)).isEqualTo(1);
+    }
+
+    @Test
+    void dispatchFindsCandidate101WhenFirstHundredWerePreviouslyOffered() throws Exception {
+        var ranked=ranked(seed(101));
+        long target=booking(customer(),null,null);
+        long attempt=jdbc.queryForObject("""
+            INSERT INTO helper_dispatch_attempts(booking_id,attempt_number,radius_meters,status,expires_at)
+            VALUES (?,1,5000,'EXPIRED',now()-interval '1 minute') RETURNING id
+            """,Long.class,target);
+        for(long id:ranked.subList(0,100))jdbc.update("""
+            INSERT INTO helper_job_offers(attempt_id,booking_id,helper_id,status,created_at,expires_at)
+            VALUES (?,?,?,'EXPIRED',now()-interval '2 minutes',now()-interval '1 minute')
+            """,attempt,target,id);
+        dispatch.dispatch(target);
+        assertThat(pending(target)).containsExactly(ranked.get(100));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=?",Integer.class,target)).isEqualTo(101);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,target)).isEqualTo(2);
+    }
+
+    @Test
+    void globalRankingAcross601CandidatesUsesBatchedRealSpatialQueries() throws Exception {
+        var expected=ranked(seed(601)).subList(0,100);
+        clearInvocations(presence,storage);
+        Instrumentation.statements.set(0);Instrumentation.collecting.set(true);
+        long started=System.nanoTime();
+        try{assertThat(ids()).isEqualTo(expected);}
+        finally{Instrumentation.collecting.set(false);}
+        long queries=Instrumentation.statements.get();
+        assertThat(calls(presence,"read")).isEqualTo(601);
+        assertThat(calls(storage,"open")).isEqualTo(4L*601);
+        // Three eligibility reads per candidate, three ID pages and three spatial batches, plus the upper bound.
+        assertThat(queries).isEqualTo(3L*601+7);
+        System.out.printf(java.util.Locale.ROOT,"MATCHING_PAGED candidates=601 sql=%d redis=%d documents=%d wall_ms=%.3f%n",
+            queries,calls(presence,"read"),calls(storage,"open"),(System.nanoTime()-started)/1_000_000d);
+    }
+
+    @Test
+    void batchSchedulingMatchesScalarReservationLegacyAndWindowChecks() throws Exception {
+        seed(4);long owner=customer();Instant now=Instant.now(),start=now.plusSeconds(3600);
+        long reserved=booking(owner,helpers.get(0),null),legacy=booking(owner,helpers.get(1),null);
+        jdbc.update("INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end) VALUES (?,?,?,?)",
+            reserved,helpers.get(0),at(now.minusSeconds(30)),at(now.plusSeconds(14400)));
+        for(long helper:List.of(helpers.get(0),helpers.get(1),helpers.get(3)))jdbc.update(
+            "INSERT INTO helper_availability_windows(helper_id,starts_at,ends_at,zone_id) VALUES (?,?,?,'UTC')",
+            helper,at(now),at(now.plusSeconds(18000)));
+        var immediate=bookings.find(booking(owner,null,null),false);
+        var scheduled=bookings.find(booking(owner,null,start),false);
+        for(var context:List.of(immediate,scheduled)){
+            Set<Long> scalar=helpers.stream().filter(id->schedules.available(id,context,now)).collect(java.util.stream.Collectors.toSet());
+            assertThat(schedules.available(helpers,context,now)).isEqualTo(scalar);
+        }
+        assertThat(schedules.available(helpers,immediate,now)).containsExactlyInAnyOrder(helpers.get(2),helpers.get(3));
+        assertThat(schedules.available(helpers,scheduled,now)).containsExactly(helpers.get(3));
+        assertThat(legacy).isPositive();
+    }
+
+    @Test
+    void postgisDistanceAndRadiusUseFreshRedisCoordinates() throws Exception {
+        seed(2);long close=helpers.get(0),far=helpers.get(1);
+        presence.location(close,new LocationRequest(20d,85.01d,5d,Instant.now().plusMillis(1)),Instant.now());
+        presence.location(far,new LocationRequest(0d,0d,5d,Instant.now().plusMillis(1)),Instant.now());
+        double distance=jdbc.queryForObject("SELECT ST_Distance(ST_SetSRID(ST_MakePoint(85.01,20),4326)::geography,ST_SetSRID(ST_MakePoint(85,20),4326)::geography)",Double.class);
+        assertThat(nearby.search(category,20,85,distance+.01,10,Set.of())).singleElement()
+            .satisfies(candidate->{assertThat(candidate.helperId()).isEqualTo(close);assertThat(candidate.distanceMeters()).isCloseTo(distance,org.assertj.core.data.Offset.offset(.001));});
+        assertThat(nearby.search(category,20,85,distance-.01,10,Set.of())).isEmpty();
+    }
+
+    private List<Long> ranked(List<Fixture> fixtures){
+        return fixtures.stream().sorted(Comparator.comparingInt(Fixture::rating).reversed()
+            .thenComparing(Comparator.comparingInt(Fixture::acceptance).reversed()).thenComparingLong(Fixture::id))
+            .map(Fixture::id).toList();
+    }
+    private long customer(){return jdbc.queryForObject("INSERT INTO users(phone,role,status) VALUES (?,'CUSTOMER','ACTIVE') RETURNING id",Long.class,"match-"+UUID.randomUUID().toString().substring(0,12));}
+    private long booking(long customer,Long helper,Instant scheduled){
+        return jdbc.queryForObject("""
+            INSERT INTO bookings(customer_id,helper_id,category_id,booking_type,status,address_text,service_location,scheduled_at,
+                estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot,estimate_amount,assigned_at)
+            VALUES (?,?,?,?::booking_type,?::booking_status,'Synthetic matching',ST_SetSRID(ST_MakePoint(85,20),4326)::geography,?,2,300,1,10,600,?) RETURNING id
+            """,Long.class,customer,helper,category,scheduled==null?"INSTANT":"SCHEDULED",helper==null?"SEARCHING":"ASSIGNED",
+            scheduled==null?null:at(scheduled),helper==null?null:at(Instant.now().minusSeconds(1)));
+    }
+    private List<Long> pending(long booking){return jdbc.queryForList("SELECT helper_id FROM helper_job_offers WHERE booking_id=? AND status='PENDING' ORDER BY id",Long.class,booking);}
+    private java.time.OffsetDateTime at(Instant time){return time.atOffset(java.time.ZoneOffset.UTC);}
+
     private List<Long> ids() {
         return nearby.search(category, 20, 85, 5000, 100, Set.of()).stream()
                 .map(HelperNearbyService.Candidate::helperId).toList();
@@ -191,7 +300,7 @@ class HelperMatchingPerformanceIntegrationTest {
         static final AtomicLong statements = new AtomicLong();
 
         @Bean
-        static BeanPostProcessor countPreparedStatements() {
+        static BeanPostProcessor countSqlStatements() {
             return new BeanPostProcessor() {
                 @Override
                 public Object postProcessAfterInitialization(Object bean, String name) {
@@ -203,7 +312,8 @@ class HelperMatchingPerformanceIntegrationTest {
                                     if (!(value instanceof Connection connection)) return value;
                                     return Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
                                             (connectionProxy, operation, parameters) -> {
-                                                if (collecting.get() && operation.getName().equals("prepareStatement")) statements.incrementAndGet();
+                                                if (collecting.get() && (operation.getName().equals("prepareStatement")
+                                                        || operation.getName().equals("createStatement"))) statements.incrementAndGet();
                                                 try { return operation.invoke(connection, parameters); }
                                                 catch (InvocationTargetException failure) { throw failure.getCause(); }
                                             });

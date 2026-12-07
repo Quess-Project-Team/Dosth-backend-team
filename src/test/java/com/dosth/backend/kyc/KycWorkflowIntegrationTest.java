@@ -87,7 +87,7 @@ class KycWorkflowIntegrationTest {
         assertThat(unchanged.submissionNumber()).isZero();
         assertThat(unchanged.personalInformation().get("full_legal_name")).isEqualTo("Ravi@1234");
         assertThat(history.snapshots(f.id)).isEmpty();
-        assertThat(reviews.history(f.admin,f.id).events()).isEmpty();
+        assertThat(history.history(f.id)).isEmpty();
     }
     @Test void rejectsCrossHelperContentAndInactiveReviewers(){
         var f=prepared();long doc=apps.own(f.helper).documents().getFirst().documentId();
