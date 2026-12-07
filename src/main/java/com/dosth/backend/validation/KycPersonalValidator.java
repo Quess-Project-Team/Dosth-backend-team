@@ -30,8 +30,13 @@ public class KycPersonalValidator {
                 return;
             }
             if(field.equals("date_of_birth")){
-                try{LocalDate date=LocalDate.parse(value);if(!date.isBefore(LocalDate.now(ZoneOffset.UTC)))throw new IllegalArgumentException();p.put(field,date);}
-                catch(Exception e){errors.put(field,"A past ISO date is required");}
+                try{
+                    LocalDate date=LocalDate.parse(value);
+                    LocalDate today=LocalDate.now(ZoneOffset.UTC);
+                    if(!date.isBefore(today)){errors.put(field,"A past ISO date is required");return;}
+                    if(date.isAfter(today.minusYears(18))){errors.put(field,"Helper must be at least 18 years old");return;}
+                    p.put(field,date);
+                }catch(Exception e){errors.put(field,"A past ISO date is required");}
             }else p.put(field,value);
         });
         if(!errors.isEmpty())throw KycException.invalid(errors);return p;
