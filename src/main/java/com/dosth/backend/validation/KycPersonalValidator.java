@@ -25,7 +25,7 @@ public class KycPersonalValidator {
             if(field.equals("pin_code")&&!value.matches("[1-9][0-9]{5}")){errors.put(field,"A six-digit Indian PIN is required");return;}
             if(field.equals("full_legal_name")){
                 String collapsed=value.trim().replaceAll("\\s+"," ");
-                if(!collapsed.matches("^[\\p{L}][\\p{L} .'-]{1,149}$")){errors.put(field,"Full legal name must be 2-150 characters, start with a letter, and contain only letters, spaces, dots, hyphens, or apostrophes");return;}
+                if(!collapsed.matches("^[A-Za-z]+(?: [A-Za-z]+)*$")){errors.put(field,"Full name must contain alphabets only.");return;}
                 p.put(field,collapsed);
                 return;
             }
