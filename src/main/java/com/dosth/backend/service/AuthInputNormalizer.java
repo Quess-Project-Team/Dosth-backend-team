@@ -94,6 +94,13 @@ public final class AuthInputNormalizer {
         return cleaned;
     }
 
+    public static String normalizeOptionalEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+
     public static String normalizeEmail(String email) {
         if (email == null || email.isBlank()) {
             throw new ApiException(

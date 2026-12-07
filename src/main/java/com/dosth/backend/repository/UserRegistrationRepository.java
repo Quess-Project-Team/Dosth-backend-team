@@ -1,5 +1,6 @@
 package com.dosth.backend.repository;
 
+import com.dosth.backend.service.AuthInputNormalizer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -32,6 +33,22 @@ public class UserRegistrationRepository {
         );
     }
 
+    public boolean existsEmail(String normalizedEmail) {
+        String normalized = AuthInputNormalizer.normalizeOptionalEmail(normalizedEmail);
+        if (normalized == null) {
+            return false;
+        }
+        String sql = """
+            SELECT EXISTS(
+                SELECT 1 FROM customer_profiles
+                WHERE email IS NOT NULL AND email <> '' AND lower(email) = ?
+            )
+            """;
+        return Boolean.TRUE.equals(
+            jdbcTemplate.queryForObject(sql, Boolean.class, normalized)
+        );
+    }
+
     public Long insertUser(String phone, String role) {
         String sql = """
             INSERT INTO users (phone, role, status, created_at, updated_at)
@@ -42,11 +59,12 @@ public class UserRegistrationRepository {
     }
 
     public void insertCustomerProfile(Long userId, String fullName, String email) {
+        String normalizedEmail = AuthInputNormalizer.normalizeOptionalEmail(email);
         String sql = """
             INSERT INTO customer_profiles (user_id, full_name, email, created_at, updated_at)
             VALUES (?, ?, ?, NOW(), NOW())
             """;
-        jdbcTemplate.update(sql, userId, fullName, email);
+        jdbcTemplate.update(sql, userId, fullName, normalizedEmail);
     }
 
     public void insertHelperProfile(Long userId, String fullName) {

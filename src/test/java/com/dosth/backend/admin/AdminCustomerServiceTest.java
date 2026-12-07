@@ -1,5 +1,6 @@
 package com.dosth.backend.admin;
 
+import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
 import com.dosth.backend.dto.AdminCustomerStatus;
@@ -12,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -27,6 +29,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -235,6 +239,58 @@ class AdminCustomerServiceTest {
         verify(auditRepository).recordStatusChange(
                 1L, 42L, UserStatus.ACTIVE, UserStatus.SUSPENDED
         );
+    }
+
+    @Test
+    void updateCustomerDuplicateEmailPreCheckThrows409EmailAlreadyRegistered() {
+        User customer = org.mockito.Mockito.mock(User.class);
+        when(customer.getRole()).thenReturn(UserRole.CUSTOMER);
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        CustomerProfile profile = new CustomerProfile(42L, "Old Name");
+        profile.changeEmail("old@example.com");
+        when(customerProfileRepository.findById(42L)).thenReturn(Optional.of(profile));
+        when(customerProfileRepository.existsByEmailIgnoreCaseAndUserIdNot("taken@example.com", 42L))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.updateCustomer(
+                1L,
+                42L,
+                new AdminCustomerUpdateRequest(null, "  TAKEN@Example.com ", null)
+        ))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getCode()).isEqualTo("EMAIL_ALREADY_REGISTERED");
+                });
+        verify(customerProfileRepository, never()).save(any());
+    }
+
+    @Test
+    void updateCustomerDbConstraintViolationOnEmailMapsTo409EmailAlreadyRegistered() {
+        User customer = org.mockito.Mockito.mock(User.class);
+        when(customer.getRole()).thenReturn(UserRole.CUSTOMER);
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        CustomerProfile profile = new CustomerProfile(42L, "Old Name");
+        when(customerProfileRepository.findById(42L)).thenReturn(Optional.of(profile));
+        when(customerProfileRepository.existsByEmailIgnoreCaseAndUserIdNot("race@example.com", 42L))
+                .thenReturn(false);
+        doThrow(new DataIntegrityViolationException(
+                "could not execute statement",
+                new DuplicateKeyException("duplicate key value violates unique constraint \"uq_customer_profiles_email_lower\"")
+        )).when(customerProfileRepository).flush();
+
+        assertThatThrownBy(() -> service.updateCustomer(
+                1L,
+                42L,
+                new AdminCustomerUpdateRequest(null, "race@example.com", null)
+        ))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getCode()).isEqualTo("EMAIL_ALREADY_REGISTERED");
+                });
     }
 
     @Test

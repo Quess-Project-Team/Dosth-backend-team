@@ -195,6 +195,60 @@ class CustomerAuthServiceTest {
     }
 
     @Test
+    @DisplayName("3b. Register with email taken throws 409 EMAIL_ALREADY_REGISTERED")
+    void testRegisterEmailTaken() {
+        CustomerRegisterRequest request = new CustomerRegisterRequest(
+                "new_user",
+                "Alice Smith",
+                "+919876543210",
+                "Alice@Example.com",
+                "Secure@Pass123"
+        );
+
+        when(userRegistrationRepository.existsUsername("new_user")).thenReturn(false);
+        when(userRegistrationRepository.existsPhone("+919876543210")).thenReturn(false);
+        when(userRegistrationRepository.existsEmail("alice@example.com")).thenReturn(true);
+
+        assertThatThrownBy(() -> customerAuthService.register(request))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getCode()).isEqualTo("EMAIL_ALREADY_REGISTERED");
+                });
+
+        verify(userRegistrationRepository, never()).insertUser(any(), any());
+    }
+
+    @Test
+    @DisplayName("4d. Register DuplicateKeyException on email race maps to 409 EMAIL_ALREADY_REGISTERED")
+    void testRegisterDuplicateEmailRace() {
+        CustomerRegisterRequest request = new CustomerRegisterRequest(
+                "new_user",
+                "Alice Smith",
+                "+919876543210",
+                "alice@example.com",
+                "Secure@Pass123"
+        );
+
+        when(userRegistrationRepository.existsUsername("new_user")).thenReturn(false);
+        when(userRegistrationRepository.existsPhone("+919876543210")).thenReturn(false);
+        when(userRegistrationRepository.existsEmail("alice@example.com")).thenReturn(false);
+        when(passwordEncoder.encode(anyString())).thenReturn(REAL_HASH);
+        when(userRegistrationRepository.insertUser(any(), any())).thenThrow(
+                new DuplicateKeyException("duplicate key value violates unique constraint \"uq_customer_profiles_email_lower\"")
+        );
+
+        assertThatThrownBy(() -> customerAuthService.register(request))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.getCode()).isEqualTo("EMAIL_ALREADY_REGISTERED");
+                });
+    }
+
+    @Test
     @DisplayName("4c. Register DuplicateKeyException on unknown constraint throws IllegalStateException without exposing details")
     void testRegisterUnknownConstraintThrowsIllegalStateException() {
         CustomerRegisterRequest request = new CustomerRegisterRequest(

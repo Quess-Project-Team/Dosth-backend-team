@@ -1,5 +1,6 @@
 package com.dosth.backend.service;
 
+import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
 import com.dosth.backend.dto.AdminCustomerStatus;
@@ -13,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.Locale;
 import java.util.Objects;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -165,7 +167,7 @@ public class AdminCustomerService {
 
         if (normalizedEmail != null && !Objects.equals(profile.getEmail(), normalizedEmail)) {
             if (customerProfileRepository.existsByEmailIgnoreCaseAndUserIdNot(normalizedEmail, customerId)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Email address already exists");
+                throw new ApiException(HttpStatus.CONFLICT, "EMAIL_ALREADY_REGISTERED", "Email address is already registered");
             }
             profile.changeEmail(normalizedEmail);
             changed = true;
@@ -182,11 +184,21 @@ public class AdminCustomerService {
         }
 
         if (changed) {
-            customerProfileRepository.save(profile);
-            if (phoneChanged) {
-                userRepository.save(customer);
-            } else {
-                customer.markUpdated();
+            try {
+                customerProfileRepository.save(profile);
+                customerProfileRepository.flush();
+                if (phoneChanged) {
+                    userRepository.save(customer);
+                    userRepository.flush();
+                } else {
+                    customer.markUpdated();
+                }
+            } catch (DataIntegrityViolationException ex) {
+                ApiException apiException = RegistrationConflictMapper.toApiException(ex);
+                if (apiException != null) {
+                    throw apiException;
+                }
+                throw ex;
             }
             auditRepository.recordProfileUpdate(adminId, customerId);
         }

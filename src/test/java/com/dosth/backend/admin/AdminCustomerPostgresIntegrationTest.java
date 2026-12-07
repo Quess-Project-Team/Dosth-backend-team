@@ -248,12 +248,21 @@ class AdminCustomerPostgresIntegrationTest {
                         .content("{}"))
                 .andExpect(status().isBadRequest());
 
-        // Duplicate email -> 409
+        // Duplicate email -> 409 EMAIL_ALREADY_REGISTERED (case-insensitive)
         mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"two@example.com\"}"))
-                .andExpect(status().isConflict());
+                        .content("{\"email\":\"TWO@Example.com\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_REGISTERED"));
+
+        // Edit to customer's own email (exact or different case) -> 200 OK
+        mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"ONE@Example.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("one@example.com"));
 
         // Duplicate phone -> 409
         mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
