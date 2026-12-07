@@ -12,6 +12,6 @@ public class HelperLedgerReportingService {
     public HelperLedgerReportingService(HelperMobileActor actors,EarningsService ledger){this.actors=actors;this.ledger=ledger;}
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public HelperEarningsResponse read(Authentication auth,int page,int size,LocalDate from,LocalDate to,String period,String zone){
-        return ledger.getHelperEarnings(actors.requireHelper(auth,false),page,size,from,to,period,zone);
+        return ledger.getHelperEarnings(actors.requireOperationalHelper(auth,false),page,size,from,to,period,zone);
     }
 }

@@ -21,9 +21,9 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 public class HelperSchedulingService {
     private final JdbcTemplate jdbc;private final HelperMobileActor actors;private final HelperWorkflowProperties policy;private final Clock clock;
     public HelperSchedulingService(JdbcTemplate jdbc,HelperMobileActor actors,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.policy=policy;this.clock=clock;}
-    @Transactional public List<Window> read(Authentication auth){return windows(actors.requireHelper(auth,false));}
+    @Transactional public List<Window> read(Authentication auth){return windows(actors.requireOperationalHelper(auth,false));}
     @Transactional public List<Window> save(Authentication auth,List<Window> requested){
-        long id=actors.requireHelper(auth,true);Instant now=clock.instant();
+        long id=actors.requireOperationalHelper(auth,true);Instant now=clock.instant();
         if(requested==null||requested.size()>100||requested.stream().anyMatch(Objects::isNull))throw invalid();
         List<Window> sorted=requested.stream().sorted(Comparator.comparing(Window::startsAt,Comparator.nullsFirst(Comparator.naturalOrder()))).toList();
         Instant previous=null;

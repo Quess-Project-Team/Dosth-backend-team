@@ -41,6 +41,7 @@ abstract class HelperReadModelTestSupport {
     @BeforeEach void guard(){assertThat(jdbc.queryForObject("SELECT current_database()",String.class)).startsWith("dosth_helper_mobile_test_");}
     protected long user(String role){return jdbc.queryForObject("INSERT INTO users(phone,role) VALUES (?,?::user_role) RETURNING id",Long.class,"rm-"+UUID.randomUUID().toString().substring(0,16),role);}
     protected long helper(){long id=user("HELPER");jdbc.update("INSERT INTO helper_profiles(user_id,full_name) VALUES (?,'Synthetic Read Model Helper')",id);return id;}
+    protected long approvedHelper(){long id=helper();jdbc.update("UPDATE helper_profiles SET approval_status='APPROVED' WHERE user_id=?",id);return id;}
     protected long booking(long helper,String status){
         long customer=user("CUSTOMER"),category=jdbc.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"rm-"+UUID.randomUUID());
         return jdbc.queryForObject("""

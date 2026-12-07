@@ -22,7 +22,7 @@ public class HelperOvertimeService {
     public HelperOvertimeService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingRepository bookings,
             HelperWorkflowEvents events,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.bookings=bookings;this.events=events;this.policy=policy;this.clock=clock;}
     @Transactional public OvertimeResult request(Authentication auth,long booking,int minutes){
-        var a=actors.participant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();
+        var a=actors.operationalParticipant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(a,booking,true);Instant now=clock.instant();
         if(!b.status().equals("STARTED"))throw new ApiException(HttpStatus.CONFLICT,"OVERTIME_INVALID_STATE","Overtime requires a started job");
         if(minutes<30||minutes%30!=0||minutes>policy.maxOvertimeMinutes())throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_OVERTIME_MINUTES","Use a permitted multiple of 30 minutes");
@@ -37,7 +37,7 @@ public class HelperOvertimeService {
     }
     /** Customer module integration hook; no unapproved Customer decision HTTP route is published. */
     @Transactional(noRollbackFor=OvertimeExpired.class) public OvertimeResult decide(Authentication auth,long booking,long request,boolean approved){
-        var a=actors.participant(auth,false);if(!a.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        var a=actors.operationalParticipant(auth,false);if(!a.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         // Lock the Helper first, consistently with acceptance/window edits, before locking the booking.
         var snapshot=bookings.owned(a,booking,false);
         jdbc.queryForList("SELECT user_id FROM helper_profiles WHERE user_id=? FOR UPDATE",snapshot.helperId());

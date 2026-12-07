@@ -26,7 +26,7 @@ public class HelperDispatchService {
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
     @Transactional public Page<Offer> offers(Authentication auth,int page,int size){
-        long helper=actors.requireHelper(auth,false);if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Invalid pagination");
+        long helper=actors.requireOperationalHelper(auth,false);if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Invalid pagination");
         String from=" FROM helper_job_offers o JOIN bookings b ON b.id=o.booking_id JOIN categories c ON c.id=b.category_id WHERE o.helper_id=?";
         long total=jdbc.queryForObject("SELECT count(*)"+from,Long.class,helper);
         Instant now=clock.instant();
@@ -73,7 +73,7 @@ public class HelperDispatchService {
         events.emit(b.id(),null,"dispatch.work",now);
     }
     @Transactional public Booking accept(Authentication auth,long bookingId){
-        long helper=actors.requireHelper(auth,true);
+        long helper=actors.requireOperationalHelper(auth,true);
         requireOffered(helper,bookingId);
         Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
         if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
@@ -96,7 +96,7 @@ public class HelperDispatchService {
         return bookings.find(b.id(),false);
     }
     @Transactional public OfferDecision reject(Authentication auth,long bookingId){
-        long helper=actors.requireHelper(auth,true);requireOffered(helper,bookingId);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+        long helper=actors.requireOperationalHelper(auth,true);requireOffered(helper,bookingId);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
         var offered=ownOffer(helper,b.id());
         if(offered.status().equals("REJECTED"))return new OfferDecision(b.id(),"REJECTED",offered.respondedAt(),now);
         if(!b.status().equals("SEARCHING")||!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);

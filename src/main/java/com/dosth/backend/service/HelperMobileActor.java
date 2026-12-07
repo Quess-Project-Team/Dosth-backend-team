@@ -17,6 +17,15 @@ public class HelperMobileActor {
 
     /** Caller owns a transaction. Locks coordinate with existing Admin/KYC account changes. */
     public long requireHelper(Authentication auth, boolean write) {
+        return requireHelper(auth, write, false);
+    }
+
+    /** Operational access is distinct from profile, onboarding and explicit booking cleanup access. */
+    public long requireOperationalHelper(Authentication auth, boolean write) {
+        return requireHelper(auth, write, true);
+    }
+
+    private long requireHelper(Authentication auth, boolean write, boolean operational) {
         if (!(auth instanceof JwtAuthenticationToken token) || !auth.isAuthenticated()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "An access token is required");
         }
@@ -42,6 +51,11 @@ public class HelperMobileActor {
                     "SUSPENDED".equals(state[0])||"SUSPENDED".equals(state[1])?"HELPER_ACCOUNT_SUSPENDED":"HELPER_ACCOUNT_RESTRICTED";
             throw new ApiException(HttpStatus.FORBIDDEN,code,"Your Helper account is restricted",
                     List.of(new ApiFieldError("account_status",state[0]),new ApiFieldError("approval_status",state[1])));
+        }
+        if (operational && !"APPROVED".equals(state[1])) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "HELPER_NOT_ELIGIBLE",
+                    "An approved Helper account is required for operational access",
+                    List.of(new ApiFieldError("approval_status", state[1])));
         }
         return id;
     }

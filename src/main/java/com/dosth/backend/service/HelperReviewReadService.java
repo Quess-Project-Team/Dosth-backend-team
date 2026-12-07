@@ -27,7 +27,7 @@ public class HelperReviewReadService {
     public record Review(long id,long bookingId,int score,String comment,OffsetDateTime createdAt){}
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public Page<Review> read(Authentication auth,int page,int size){
-        long helper=actors.requireHelper(auth,false);
+        long helper=actors.requireOperationalHelper(auth,false);
         if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Use page >= 0 and size 1-100");
         long total=jdbc.queryForObject("SELECT count(*) "+FROM,Long.class,helper);
         var rows=jdbc.query("SELECT r.id,r.booking_id,r.score,r.comment,r.created_at "+FROM+" ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?",

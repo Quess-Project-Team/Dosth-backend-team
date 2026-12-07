@@ -20,7 +20,7 @@ public class HelperRealtimeHandler extends TextWebSocketHandler {
     @Override public void afterConnectionEstablished(WebSocketSession session)throws Exception{
         try{
             if(!(session.getPrincipal() instanceof JwtAuthenticationToken token)||!fresh(token))throw new IllegalArgumentException();
-            long helper=actors.requireHelper(token,false);
+            long helper=actors.requireOperationalHelper(token,false);
             if(clients.values().stream().filter(c->c.helper()==helper).count()>=10){session.close(CloseStatus.POLICY_VIOLATION);return;}
             clients.put(session.getId(),new Client(helper,token,new ConcurrentWebSocketSessionDecorator(session,5000,65536)));
         }catch(RuntimeException e){session.close(CloseStatus.POLICY_VIOLATION);}
@@ -34,7 +34,7 @@ public class HelperRealtimeHandler extends TextWebSocketHandler {
         for(var entry:clients.entrySet()){
             var c=entry.getValue();if(c.helper()!=event.recipientUserId())continue;
             try{
-                if(!fresh(c.auth())||actors.requireHelper(c.auth(),false)!=c.helper()||!audience.allowed(c.helper(),event.bookingId(),event.type())){
+                if(!fresh(c.auth())||actors.requireOperationalHelper(c.auth(),false)!=c.helper()||!audience.allowed(c.helper(),event.bookingId(),event.type())){
                     clients.remove(entry.getKey());c.socket().close(CloseStatus.POLICY_VIOLATION);continue;
                 }
                 if(c.socket().isOpen())c.socket().sendMessage(new TextMessage(json.writeValueAsString(event)));

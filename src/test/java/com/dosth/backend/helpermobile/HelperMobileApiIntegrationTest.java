@@ -219,7 +219,7 @@ class HelperMobileApiIntegrationTest {
     }
 
     @Test void dashboardShowsOnlyOwnedActiveJobsAndStoredEarnings() throws Exception {
-        long helper = helper(false), other = helper(false);
+        long helper = helper(true), other = helper(true);
         long completed = booking(helper, "COMPLETED");
         bill(completed, "2026-11-18T09:00:00Z", 600, 60);
         long active = booking(helper, "STARTED");
@@ -233,7 +233,7 @@ class HelperMobileApiIntegrationTest {
     }
 
     @Test void earningsAreOwnedPaginatedFilteredAndNeverInventSettlement() throws Exception {
-        long helper = helper(false), other = helper(false);
+        long helper = helper(true), other = helper(true);
         long first = booking(helper, "COMPLETED"); bill(first, "2026-11-18T09:00:00Z", 600, 60);
         long second = booking(helper, "PAID"); bill(second, "2026-11-18T10:00:00Z", 300, 30);
         long outside = booking(helper, "COMPLETED"); bill(outside, "2026-11-17T10:00:00Z", 900, 90);
@@ -255,7 +255,7 @@ class HelperMobileApiIntegrationTest {
     }
 
     @Test void earningsPreserveStoredCentsAndUseAnExclusiveNextDayBoundary() throws Exception {
-        long helper = helper(false);
+        long helper = helper(true);
         long inside = booking(helper, "COMPLETED"); bill(inside, "2026-11-18T23:59:59Z", 120, 12);
         jdbc.update("UPDATE billing_records SET subtotal_amount=123.45,commission_amount=12.35,total_amount=123.45 WHERE booking_id=?", inside);
         bill(booking(helper, "COMPLETED"), "2026-11-19T00:00:00Z", 900, 90);
@@ -277,7 +277,7 @@ class HelperMobileApiIntegrationTest {
     }
 
     @Test void unfinalizedAndCancelledBillsAreNotEarnings() throws Exception {
-        long helper = helper(false);
+        long helper = helper(true);
         for (String status : List.of("STARTED", "CANCELLED", "SEARCHING", "DISPUTED")) {
             bill(booking(helper, status), "2026-11-18T10:00:00Z", 600, 60);
         }
@@ -287,7 +287,7 @@ class HelperMobileApiIntegrationTest {
     }
 
     @Test void inconsistentCommissionDoesNotBecomeFabricatedZeroEarnings() throws Exception {
-        long helper = helper(false);
+        long helper = helper(true);
         bill(booking(helper, "COMPLETED"), "2026-11-18T10:00:00Z", 10, 20);
         assertThatThrownBy(()->service.earnings(auth(helper),null,null,0,20))
                 .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("EARNINGS_DATA_INCONSISTENT"));
@@ -296,7 +296,7 @@ class HelperMobileApiIntegrationTest {
     }
 
     @Test void invalidPaginationAndDatesAreRejected() throws Exception {
-        long helper = helper(false);
+        long helper = helper(true);
         mvc.perform(as(get("/api/v1/helpers/me/earnings").param("page", "-1").param("size", "101"),helper,"HELPER"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.page").value(0)).andExpect(jsonPath("$.size").value(100));
         mvc.perform(as(get("/api/v1/helpers/me/earnings").param("page", "invalid"),helper,"HELPER")).andExpect(status().isBadRequest());
