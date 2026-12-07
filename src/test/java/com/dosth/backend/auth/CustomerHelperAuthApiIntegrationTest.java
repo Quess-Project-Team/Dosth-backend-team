@@ -1,12 +1,14 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.admin.AdminTestSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -64,13 +66,14 @@ class CustomerHelperAuthApiIntegrationTest {
 
     private final Set<Long> createdUserIds = new HashSet<>();
 
+    private static final AtomicLong SEQ = new AtomicLong(1);
+
     private String randomSuffix() {
-        return UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        return Long.toString(SEQ.getAndIncrement()) + "_" + System.nanoTime() % 100000;
     }
 
     private String randomPhone() {
-        long num = 9000000000L + (long) (Math.random() * 999999999L);
-        return "+91" + num;
+        return AdminTestSupport.nextPhoneNumber();
     }
 
     private void clearUserLoginRateLimitKeys() {
@@ -333,21 +336,21 @@ class CustomerHelperAuthApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("5. Two different customers may share the same email (email is not unique)")
-    void testSharedEmailAllowed() throws Exception {
-        String sharedEmail = "shared_family_" + randomSuffix() + "@example.com";
+    @DisplayName("5. Duplicate email (same or different case) -> 409 EMAIL_ALREADY_REGISTERED; two accounts without email (helpers) allowed")
+    void testDuplicateEmailRejectedAndHelpersWithoutEmailAllowed() throws Exception {
+        String sharedEmail = "dup_email_" + randomSuffix() + "@example.com";
 
         String json1 = """
             {
                 "username": "t_cust_a_%s",
                 "name": "Member A",
                 "phone": "%s",
-                "email": "%s",
+                "email": "  %s  ",
                 "password": "Secure#Pass123"
             }
             """.formatted(randomSuffix(), randomPhone(), sharedEmail);
 
-        String json2 = """
+        String jsonSameCase = """
             {
                 "username": "t_cust_b_%s",
                 "name": "Member B",
@@ -357,19 +360,58 @@ class CustomerHelperAuthApiIntegrationTest {
             }
             """.formatted(randomSuffix(), randomPhone(), sharedEmail);
 
+        String jsonUpperCase = """
+            {
+                "username": "t_cust_c_%s",
+                "name": "Member C",
+                "phone": "%s",
+                "email": "%s",
+                "password": "Secure#Pass123"
+            }
+            """.formatted(randomSuffix(), randomPhone(), sharedEmail.toUpperCase(Locale.ROOT));
+
         MvcResult res1 = mockMvc.perform(post("/api/v1/auth/customer/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json1))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(sharedEmail.toLowerCase(Locale.ROOT)))
                 .andReturn();
         createdUserIds.add(objectMapper.readTree(res1.getResponse().getContentAsString()).get("userId").asLong());
 
-        MvcResult res2 = mockMvc.perform(post("/api/v1/auth/customer/register")
+        mockMvc.perform(post("/api/v1/auth/customer/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json2))
+                        .content(jsonSameCase))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_REGISTERED"))
+                .andExpect(jsonPath("$.message").value("Email address is already registered"));
+
+        mockMvc.perform(post("/api/v1/auth/customer/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonUpperCase))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_REGISTERED"))
+                .andExpect(jsonPath("$.message").value("Email address is already registered"));
+
+        // Two helper accounts (which carry no email) remain allowed
+        MvcResult h1 = mockMvc.perform(post("/api/v1/auth/helper/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"username":"t_help_a_%s","name":"Helper A","phone":"%s","password":"Secure#Pass123"}
+                            """.formatted(randomSuffix(), randomPhone())))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").doesNotExist())
                 .andReturn();
-        createdUserIds.add(objectMapper.readTree(res2.getResponse().getContentAsString()).get("userId").asLong());
+        createdUserIds.add(objectMapper.readTree(h1.getResponse().getContentAsString()).get("userId").asLong());
+
+        MvcResult h2 = mockMvc.perform(post("/api/v1/auth/helper/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"username":"t_help_b_%s","name":"Helper B","phone":"%s","password":"Secure#Pass123"}
+                            """.formatted(randomSuffix(), randomPhone())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").doesNotExist())
+                .andReturn();
+        createdUserIds.add(objectMapper.readTree(h2.getResponse().getContentAsString()).get("userId").asLong());
     }
 
     @Test

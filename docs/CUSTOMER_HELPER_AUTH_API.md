@@ -243,8 +243,8 @@ The mobile Helper application should redirect the Helper to the KYC submission s
 ### Email (Customer only)
 - **Length**: Maximum 254 characters.
 - **Pattern**: Valid email syntax. Regex: `^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`.
-- **Normalization**: Trimmed and converted to lowercase.
-- **Uniqueness**: Email is **not** required to be unique across customer accounts (e.g. family members sharing an email).
+- **Normalization**: Trimmed and converted to lowercase (blank values normalize to `NULL`).
+- **Uniqueness**: Customer emails are unique case-insensitively across non-empty `customer_profiles.email` values (`uq_customer_profiles_email_lower`). Duplicate emails on `POST /api/v1/auth/customer/register` or `PATCH /api/v1/admin/customers/{id}` return `409 EMAIL_ALREADY_REGISTERED`. Accounts without an email (`NULL` or blank) remain allowed.
 
 ### Password Policy
 - **Length**: 8 to 72 bytes (UTF-8).
@@ -284,6 +284,7 @@ All errors adhere to the standard `ApiError` format:
 | `403` | `HELPER_ACCOUNT_BLOCKED` | Helper profile `approval_status` is `SUSPENDED`. |
 | `409` | `USERNAME_TAKEN` | The chosen username is already taken by another customer, helper, or admin. |
 | `409` | `PHONE_ALREADY_REGISTERED` | The normalized phone number already exists in the `users` table. |
+| `409` | `EMAIL_ALREADY_REGISTERED` | The normalized email address is already registered to another customer account (on `POST /api/v1/auth/customer/register` or `PATCH /api/v1/admin/customers/{id}`). |
 | `429` | `TOO_MANY_REQUESTS` | Rate limit exceeded. Contains `Retry-After` header indicating seconds to wait. |
 | `503` | `REQUEST_FAILED` | Redis service is unavailable for rate limiting checks (fail-closed protection). |
 
