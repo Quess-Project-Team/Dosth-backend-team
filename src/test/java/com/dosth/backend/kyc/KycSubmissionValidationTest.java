@@ -78,7 +78,8 @@ class KycSubmissionValidationTest {
     }
 
     @Test void validUnicodeAndGeographicalDigitsReachSubmissionWithoutRewritingPersonalInformation(){
-        var app=application(Map.of("full_legal_name","Jose\u0301 D’Arcy","city","Sector 62","state","ओडिशा"));
+        var app=application(Map.of("full_legal_name","Jose\u0301 D’Arcy","city","Sector 62","state","ओडिशा",
+            "date_of_birth",LocalDate.now(java.time.ZoneOffset.UTC).minusYears(18).toString()));
         when(applications.lockOrCreate(HELPER)).thenReturn(app);
         when(applications.find(HELPER)).thenReturn(Optional.of(app));
         var expected=new KycApplicationResponse(HELPER,"synthetic",false,validator.personal(app),KycApplicationStatus.SUBMITTED,
@@ -98,6 +99,18 @@ class KycSubmissionValidationTest {
         assertThat(app.state()).isEqualTo("ओडिशा");
     }
 
+    @Test void previouslyStoredUnderageDraftCannotBypassSubmissionValidation(){
+        String dob=LocalDate.now(java.time.ZoneOffset.UTC).minusYears(17).toString();
+        var app=application(Map.of("date_of_birth",dob));
+        when(applications.lockOrCreate(HELPER)).thenReturn(app);
+        assertThatThrownBy(()->service.submit(authentication,3)).isInstanceOfSatisfying(KycException.class,e->{
+            assertThat(e.errors()).containsOnlyKeys("date_of_birth");
+            assertThat(e.errors().get("date_of_birth")).isEqualTo("Helper must be at least 18 years old");
+        });
+        verifyNoSubmissionSideEffects();
+        assertThat(app.dateOfBirth()).isEqualTo(LocalDate.parse(dob));
+    }
+
     private void verifyNoSubmissionSideEffects(){
         verify(applications,never()).submit(anyLong());
         verify(applications,never()).touch(anyLong());
@@ -107,7 +120,7 @@ class KycSubmissionValidationTest {
     }
 
     private KycApplication application(Map<String,String> overrides){
-        return new KycApplication(HELPER,overrides.getOrDefault("full_legal_name","Synthetic Legal Name"),LocalDate.of(1995,1,1),
+        return new KycApplication(HELPER,overrides.getOrDefault("full_legal_name","Synthetic Legal Name"),LocalDate.parse(overrides.getOrDefault("date_of_birth","1995-01-01")),
             "Synthetic Street",null,overrides.getOrDefault("city","Synthetic City"),overrides.getOrDefault("state","Synthetic State"),
             "560001",KycApplicationStatus.DRAFT,3,0,null,null,null,null,null,null,null);
     }

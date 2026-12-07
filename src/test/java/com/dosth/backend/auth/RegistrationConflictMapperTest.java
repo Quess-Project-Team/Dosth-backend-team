@@ -165,4 +165,41 @@ class RegistrationConflictMapperTest {
         assertThat(apiEx.getMessage()).doesNotContain(sensitiveDetail);
         assertThat(apiEx.getMessage()).doesNotContain("users_phone_key");
     }
+
+    @Test
+    @DisplayName("12. Email constraint uq_customer_profiles_email_lower maps to 409 EMAIL_ALREADY_REGISTERED without leaking email")
+    void testEmailConstraintMapsToEmailAlreadyRegistered() {
+        String sensitiveDetail = "Key (lower(email))=(alice@example.com) already exists.";
+        String msg = "ERROR: duplicate key value violates unique constraint \"uq_customer_profiles_email_lower\" Detail: "
+                + sensitiveDetail;
+        DuplicateKeyException ex = new DuplicateKeyException(msg);
+
+        ApiException apiEx = RegistrationConflictMapper.toApiException(ex);
+
+        assertThat(apiEx).isNotNull();
+        assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(apiEx.getCode()).isEqualTo("EMAIL_ALREADY_REGISTERED");
+        assertThat(apiEx.getMessage()).isEqualTo("Email address is already registered");
+        assertThat(apiEx.getMessage()).doesNotContain("alice@example.com");
+        assertThat(apiEx.getMessage()).doesNotContain("uq_customer_profiles_email_lower");
+    }
+
+    @Test
+    @DisplayName("13. PSQLException cause with mock ServerErrorMessage maps email constraint")
+    void testPsqlExceptionCauseWithMockServerErrorMessageEmail() {
+        ServerErrorMessage serverErrorMessage = mock(ServerErrorMessage.class);
+        when(serverErrorMessage.getConstraint()).thenReturn("uq_customer_profiles_email_lower");
+
+        PSQLException psqlException = mock(PSQLException.class);
+        when(psqlException.getServerErrorMessage()).thenReturn(serverErrorMessage);
+
+        DuplicateKeyException ex = new DuplicateKeyException("Wrapped execution failure", psqlException);
+
+        ApiException apiEx = RegistrationConflictMapper.toApiException(ex);
+
+        assertThat(apiEx).isNotNull();
+        assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(apiEx.getCode()).isEqualTo("EMAIL_ALREADY_REGISTERED");
+        assertThat(RegistrationConflictMapper.extractConstraint(ex)).isEqualTo("uq_customer_profiles_email_lower");
+    }
 }

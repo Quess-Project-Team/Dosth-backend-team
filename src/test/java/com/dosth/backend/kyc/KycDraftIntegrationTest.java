@@ -30,6 +30,11 @@ class KycDraftIntegrationTest {
         long id=KycFixtures.user(jdbc,"HELPER","ACTIVE");
         assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("pin_code","123","date_of_birth","2099-01-01"))))
             .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKeys("pin_code","date_of_birth"));
+        assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("full_legal_name","123456"))))
+            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKey("full_legal_name"));
+        String underageDob=java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusYears(17).toString();
+        assertThatThrownBy(()->service.save(KycFixtures.auth(id,"HELPER"),new KycDraftPatchRequest(0,Map.of("date_of_birth",underageDob))))
+            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKey("date_of_birth"));
     }
     @Test void allowsExplicitNullButRejectsPhoneAndUnknownProperties()throws Exception{
         var request=json.readValue("{\"expected_version\":0,\"city\":null}",KycDraftPatchRequest.class);

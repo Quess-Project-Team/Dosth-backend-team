@@ -220,6 +220,16 @@ class AuthInputNormalizerTest {
         }
 
         @Test
+        @DisplayName("Optional email trims, lowercases, and converts blank or null to null")
+        void testOptionalEmailNormalizesAndBlankToNull() {
+            assertThat(AuthInputNormalizer.normalizeOptionalEmail("  User.Test@Example.COM  "))
+                    .isEqualTo("user.test@example.com");
+            assertThat(AuthInputNormalizer.normalizeOptionalEmail(null)).isNull();
+            assertThat(AuthInputNormalizer.normalizeOptionalEmail("")).isNull();
+            assertThat(AuthInputNormalizer.normalizeOptionalEmail("   ")).isNull();
+        }
+
+        @Test
         @DisplayName("Reject null, blank or empty email")
         void testRejectNullOrBlankEmail() {
             assertThatThrownBy(() -> AuthInputNormalizer.normalizeEmail(null))

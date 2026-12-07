@@ -13,7 +13,7 @@ import java.util.Locale;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -57,6 +57,9 @@ public class CustomerAuthService {
         if (userRegistrationRepository.existsPhone(normalizedPhone)) {
             throw new ApiException(HttpStatus.CONFLICT, "PHONE_ALREADY_REGISTERED", "Phone number is already registered");
         }
+        if (userRegistrationRepository.existsEmail(normalizedEmail)) {
+            throw new ApiException(HttpStatus.CONFLICT, "EMAIL_ALREADY_REGISTERED", "Email address is already registered");
+        }
 
         String passwordHash = passwordEncoder.encode(request.password());
 
@@ -74,7 +77,7 @@ public class CustomerAuthService {
                     normalizedEmail,
                     null
             );
-        } catch (DuplicateKeyException ex) {
+        } catch (DataIntegrityViolationException ex) {
             ApiException apiException = RegistrationConflictMapper.toApiException(ex);
             if (apiException != null) {
                 throw apiException;

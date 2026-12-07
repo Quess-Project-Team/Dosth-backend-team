@@ -138,6 +138,18 @@ class KycApiIntegrationTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.city").isEmpty())
             .andExpect(jsonPath("$.personal_information.full_legal_name").value("Jose\u0301 D’Arcy"));
     }
+    @Test void enforcesEighteenthBirthdayThroughHttpWithoutPersistingUnderagePatch()throws Exception{
+        var cutoff=java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusYears(18);
+        var draft=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"date_of_birth",cutoff.toString()))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.date_of_birth").value(cutoff.toString())));
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",draft.path("version").asLong(),"date_of_birth",cutoff.plusDays(1).toString()))))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.date_of_birth").value("Helper must be at least 18 years old"));
+        mvc.perform(get(BASE).header("Authorization",helper)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.personal_information.date_of_birth").value(cutoff.toString()))
+            .andExpect(jsonPath("$.version").value(draft.path("version").asLong()));
+    }
     @Test void rejectsInvalidAndOversizedUploadsWithoutSuccess()throws Exception{
         mvc.perform(put(BASE+"/documents/ADDRESS_PROOF").header("Authorization",helper)
             .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnsupportedMediaType());

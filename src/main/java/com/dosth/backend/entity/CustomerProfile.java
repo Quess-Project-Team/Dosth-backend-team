@@ -1,5 +1,6 @@
 package com.dosth.backend.entity;
 
+import com.dosth.backend.service.AuthInputNormalizer;
 import java.time.OffsetDateTime;
 
 import jakarta.persistence.Column;
@@ -63,7 +64,7 @@ public class CustomerProfile {
     }
 
     public void changeEmail(String email) {
-        this.email = email;
+        this.email = AuthInputNormalizer.normalizeOptionalEmail(email);
         this.updatedAt = OffsetDateTime.now();
     }
 }

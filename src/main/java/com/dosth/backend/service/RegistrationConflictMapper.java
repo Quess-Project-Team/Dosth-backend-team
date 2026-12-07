@@ -5,7 +5,7 @@ import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 
 public final class RegistrationConflictMapper {
@@ -16,7 +16,7 @@ public final class RegistrationConflictMapper {
     private RegistrationConflictMapper() {
     }
 
-    public static ApiException toApiException(DuplicateKeyException ex) {
+    public static ApiException toApiException(DataIntegrityViolationException ex) {
         if (ex == null) {
             return null;
         }
@@ -32,6 +32,9 @@ public final class RegistrationConflictMapper {
         }
         if ("users_phone_key".equals(normalized) || "uq_users_phone".equals(normalized)) {
             return new ApiException(HttpStatus.CONFLICT, "PHONE_ALREADY_REGISTERED", "Phone number is already registered");
+        }
+        if ("uq_customer_profiles_email_lower".equals(normalized)) {
+            return new ApiException(HttpStatus.CONFLICT, "EMAIL_ALREADY_REGISTERED", "Email address is already registered");
         }
 
         return null;

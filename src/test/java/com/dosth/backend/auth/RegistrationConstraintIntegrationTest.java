@@ -1,11 +1,12 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.admin.AdminTestSupport;
 import com.dosth.backend.repository.UserRegistrationRepository;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,13 +32,14 @@ class RegistrationConstraintIntegrationTest {
 
     private final Set<Long> createdUserIds = new HashSet<>();
 
-    private String randomSuffix() {
-        return UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final AtomicLong SEQ = new AtomicLong(1);
+
+    private String nextSuffix() {
+        return Long.toString(SEQ.getAndIncrement()) + "_" + System.nanoTime() % 100000;
     }
 
     private String randomPhone() {
-        long num = 8000000000L + (long) (Math.random() * 999999999L);
-        return "+91" + num;
+        return AdminTestSupport.nextPhoneNumber();
     }
 
     @AfterEach
@@ -81,7 +83,7 @@ class RegistrationConstraintIntegrationTest {
     void testDuplicateUsernameConstraintThrowsDuplicateKeyException() {
         String phone1 = randomPhone();
         String phone2 = randomPhone();
-        String username = "t_dup_user_" + randomSuffix();
+        String username = "t_dup_user_" + nextSuffix();
 
         Long user1 = userRegistrationRepository.insertUser(phone1, "CUSTOMER");
         createdUserIds.add(user1);
@@ -121,7 +123,7 @@ class RegistrationConstraintIntegrationTest {
         Long adminUser = userRegistrationRepository.insertUser(phone, "ADMIN");
         createdUserIds.add(adminUser);
 
-        String adminUsername = "t_admin_" + randomSuffix();
+        String adminUsername = "t_admin_" + nextSuffix();
         jdbcTemplate.update("""
                 INSERT INTO admin_credentials (user_id, username, password_hash, totp_enabled, created_at, updated_at)
                 VALUES (?, ?, 'dummy_hash', false, NOW(), NOW())
@@ -131,6 +133,40 @@ class RegistrationConstraintIntegrationTest {
         assertThat(userRegistrationRepository.existsUsername(adminUsername.toLowerCase(Locale.ROOT))).isTrue();
         assertThat(userRegistrationRepository.existsUsername(adminUsername.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT))).isTrue();
 
-        assertThat(userRegistrationRepository.existsUsername("t_non_existent_" + randomSuffix())).isFalse();
+        assertThat(userRegistrationRepository.existsUsername("t_non_existent_" + nextSuffix())).isFalse();
+    }
+
+    @Test
+    @DisplayName("4. Duplicate email insert throws DataIntegrityViolationException (case-insensitive) and null/blank emails are allowed")
+    void testDuplicateEmailConstraintAndNullEmailsAllowed() {
+        String email = "t_dup_email_" + nextSuffix() + "@example.com";
+
+        Long user1 = userRegistrationRepository.insertUser(randomPhone(), "CUSTOMER");
+        createdUserIds.add(user1);
+        userRegistrationRepository.insertCustomerProfile(user1, "User One", email);
+
+        Long user2 = userRegistrationRepository.insertUser(randomPhone(), "CUSTOMER");
+        createdUserIds.add(user2);
+
+        assertThatThrownBy(() -> userRegistrationRepository.insertCustomerProfile(
+                user2, "User Two", email.toUpperCase(Locale.ROOT)))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .satisfies(ex -> {
+                    String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase(Locale.ROOT) : "";
+                    assertThat(msg).contains("uq_customer_profiles_email_lower");
+                });
+
+        // Two customer profiles with no email (null/blank -> NULL) are allowed
+        Long userNoEmail1 = userRegistrationRepository.insertUser(randomPhone(), "CUSTOMER");
+        createdUserIds.add(userNoEmail1);
+        userRegistrationRepository.insertCustomerProfile(userNoEmail1, "No Email One", null);
+
+        Long userNoEmail2 = userRegistrationRepository.insertUser(randomPhone(), "CUSTOMER");
+        createdUserIds.add(userNoEmail2);
+        userRegistrationRepository.insertCustomerProfile(userNoEmail2, "No Email Two", "   ");
+
+        assertThat(userRegistrationRepository.existsEmail(null)).isFalse();
+        assertThat(userRegistrationRepository.existsEmail("   ")).isFalse();
+        assertThat(userRegistrationRepository.existsEmail(email.toUpperCase(Locale.ROOT))).isTrue();
     }
 }
