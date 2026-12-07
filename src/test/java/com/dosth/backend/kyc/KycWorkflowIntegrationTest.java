@@ -73,6 +73,22 @@ class KycWorkflowIntegrationTest {
         assertThatThrownBy(()->submissions.submit(f.helper,version)).isInstanceOf(KycException.class);
         assertThatThrownBy(()->docs.upload(f.helper,KycDocumentType.ADDRESS_PROOF,version,LocalKycDocumentStorageTest.image())).isInstanceOf(KycException.class);
     }
+    @Test void rejectsPreviouslyStoredInvalidPersonalFieldsBeforeSubmissionSideEffects(){
+        var f=prepared();long version=apps.own(f.helper).version();
+        // Reproduce a draft saved before semantic validation existed, only in this rolled-back fixture.
+        jdbc.update("UPDATE helper_kyc_applications SET full_legal_name='Ravi@1234',city='123456',state='123456' WHERE helper_id=?",f.id);
+        assertThatThrownBy(()->submissions.submit(f.helper,version)).isInstanceOfSatisfying(KycException.class,e->{
+            assertThat(e.status().value()).isEqualTo(400);
+            assertThat(e.errors()).containsOnlyKeys("full_legal_name","city","state");
+        });
+        var unchanged=apps.own(f.helper);
+        assertThat(unchanged.status()).isEqualTo(KycApplicationStatus.DRAFT);
+        assertThat(unchanged.version()).isEqualTo(version);
+        assertThat(unchanged.submissionNumber()).isZero();
+        assertThat(unchanged.personalInformation().get("full_legal_name")).isEqualTo("Ravi@1234");
+        assertThat(history.snapshots(f.id)).isEmpty();
+        assertThat(reviews.history(f.admin,f.id).events()).isEmpty();
+    }
     @Test void rejectsCrossHelperContentAndInactiveReviewers(){
         var f=prepared();long doc=apps.own(f.helper).documents().getFirst().documentId();
         long another=KycFixtures.user(jdbc,"HELPER","ACTIVE");

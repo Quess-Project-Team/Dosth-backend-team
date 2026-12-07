@@ -107,6 +107,28 @@ class KycApiIntegrationTest {
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.full_legal_name").exists());
         mvc.perform(put(BASE+"/categories").header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":0,\"category_ids\":[9223372036854775807]}")).andExpect(status().isBadRequest());
     }
+    @Test void rejectsInvalidSemanticFieldsThroughHttpWithoutPersistingThePatch()throws Exception{
+        var initial=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"full_legal_name","Synthetic Legal Name"))))
+            .andExpect(status().isOk()));
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",initial.path("version").asLong(),"full_legal_name","Ravi@1234","city","123456","state","१२३४५६"))))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.full_legal_name").exists())
+            .andExpect(jsonPath("$.errors.city").exists()).andExpect(jsonPath("$.errors.state").exists());
+        assertThat(jdbc.queryForObject("SELECT full_legal_name FROM helper_kyc_applications WHERE helper_id=?",String.class,helperId)).isEqualTo("Synthetic Legal Name");
+        assertThat(jdbc.queryForObject("SELECT version FROM helper_kyc_applications WHERE helper_id=?",Long.class,helperId)).isEqualTo(initial.path("version").asLong());
+        assertThat(jdbc.queryForObject("SELECT full_name FROM helper_profiles WHERE user_id=?",String.class,helperId)).isEqualTo("Synthetic Display Name");
+    }
+    @Test void preservesUnicodeDraftValuesTrimmingAndNullClearingThroughHttp()throws Exception{
+        var draft=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"full_legal_name"," Jose\u0301 D’Arcy ","city"," Sector 62 ","state"," ओडिशा "))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.full_legal_name").value("Jose\u0301 D’Arcy"))
+            .andExpect(jsonPath("$.personal_information.city").value("Sector 62")));
+        var clearing=json.createObjectNode().put("expected_version",draft.path("version").asLong()).putNull("city");
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(clearing)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.city").isEmpty())
+            .andExpect(jsonPath("$.personal_information.full_legal_name").value("Jose\u0301 D’Arcy"));
+    }
     @Test void rejectsInvalidAndOversizedUploadsWithoutSuccess()throws Exception{
         mvc.perform(put(BASE+"/documents/ADDRESS_PROOF").header("Authorization",helper)
             .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnsupportedMediaType());

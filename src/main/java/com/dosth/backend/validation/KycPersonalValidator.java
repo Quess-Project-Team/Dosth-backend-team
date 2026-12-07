@@ -19,20 +19,38 @@ public class KycPersonalValidator {
         request.fields().forEach((field,value)->{
             if(!KycDraftPatchRequest.PERSONAL.contains(field)){errors.put("body","Unknown personal field");return;}
             if(value==null){p.put(field,null);return;}
-            if(value.isBlank()){errors.put(field,"Use null to clear a field");return;}
-            int max=switch(field){case "full_legal_name"->150;case "address_line1","address_line2"->250;case "pin_code"->6;case "date_of_birth"->10;default->100;};
-            if(value.length()>max||value.chars().anyMatch(Character::isISOControl)){errors.put(field,"Invalid text or length");return;}
-            if(field.equals("pin_code")&&!value.matches("[1-9][0-9]{5}")){errors.put(field,"A six-digit Indian PIN is required");return;}
-            if(field.equals("date_of_birth")){
-                try{LocalDate date=LocalDate.parse(value);if(!date.isBefore(LocalDate.now(ZoneOffset.UTC)))throw new IllegalArgumentException();p.put(field,date);}
-                catch(Exception e){errors.put(field,"A past ISO date is required");}
-            }else p.put(field,value);
+            String error=invalid(field,value);
+            if(error!=null){errors.put(field,error);return;}
+            p.put(field,field.equals("date_of_birth")?LocalDate.parse(value):value);
         });
         if(!errors.isEmpty())throw KycException.invalid(errors);return p;
     }
-    public Map<String,String> missing(KycApplication app){
+    public Map<String,String> submissionErrors(KycApplication app){
         Map<String,String> errors=new LinkedHashMap<>();
-        personal(app).forEach((field,value)->{if(!field.equals("address_line2")&&(value==null||value.toString().isBlank()))errors.put(field,"Required for submission");});
+        personal(app).forEach((field,value)->{
+            if(!field.equals("address_line2")&&(value==null||value.toString().isBlank()))errors.put(field,"Required for submission");
+            else if(value!=null){String error=invalid(field,value.toString());if(error!=null)errors.put(field,error);}
+        });
         return errors;
+    }
+    private String invalid(String field,String value){
+        if(value.isBlank())return "Use null to clear a field";
+        int max=switch(field){case "full_legal_name"->150;case "address_line1","address_line2"->250;case "pin_code"->6;case "date_of_birth"->10;default->100;};
+        if(value.length()>max||value.codePoints().anyMatch(Character::isISOControl))return "Invalid text or length";
+        // Apply only confirmed semantics; punctuation and regional spelling remain free text.
+        if(field.equals("full_legal_name")&&(!value.codePoints().anyMatch(Character::isLetter)
+                ||value.codePoints().anyMatch(KycPersonalValidator::isNumber)))return "A legal name must contain letters and no numbers";
+        if((field.equals("city")||field.equals("state"))&&value.codePoints().allMatch(c->isNumber(c)||Character.isSpaceChar(c)))
+            return "A geographical name cannot contain only numbers";
+        if(field.equals("pin_code")&&!value.matches("[1-9][0-9]{5}"))return "A six-digit Indian PIN is required";
+        if(field.equals("date_of_birth")){
+            try{if(!LocalDate.parse(value).isBefore(LocalDate.now(ZoneOffset.UTC)))return "A past ISO date is required";}
+            catch(java.time.format.DateTimeParseException e){return "A past ISO date is required";}
+        }
+        return null;
+    }
+    private static boolean isNumber(int codePoint){
+        int type=Character.getType(codePoint);
+        return type==Character.DECIMAL_DIGIT_NUMBER||type==Character.LETTER_NUMBER||type==Character.OTHER_NUMBER;
     }
 }
