@@ -23,6 +23,12 @@ public class KycPersonalValidator {
             int max=switch(field){case "full_legal_name"->150;case "address_line1","address_line2"->250;case "pin_code"->6;case "date_of_birth"->10;default->100;};
             if(value.length()>max||value.chars().anyMatch(Character::isISOControl)){errors.put(field,"Invalid text or length");return;}
             if(field.equals("pin_code")&&!value.matches("[1-9][0-9]{5}")){errors.put(field,"A six-digit Indian PIN is required");return;}
+            if(field.equals("full_legal_name")){
+                String collapsed=value.trim().replaceAll("\\s+"," ");
+                if(!collapsed.matches("^[\\p{L}][\\p{L} .'-]{1,149}$")){errors.put(field,"Full legal name must be 2-150 characters, start with a letter, and contain only letters, spaces, dots, hyphens, or apostrophes");return;}
+                p.put(field,collapsed);
+                return;
+            }
             if(field.equals("date_of_birth")){
                 try{LocalDate date=LocalDate.parse(value);if(!date.isBefore(LocalDate.now(ZoneOffset.UTC)))throw new IllegalArgumentException();p.put(field,date);}
                 catch(Exception e){errors.put(field,"A past ISO date is required");}
