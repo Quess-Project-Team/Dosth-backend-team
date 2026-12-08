@@ -145,10 +145,10 @@ public class AdminCustomerService {
 
         String normalizedPhone = null;
         if (request.phone() != null) {
-            normalizedPhone = request.phone().trim();
-            if (normalizedPhone.isEmpty()) {
+            if (request.phone().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phone number must not be blank");
             }
+            normalizedPhone = AuthInputNormalizer.normalizePhone(request.phone());
         }
 
         User customer = findCustomer(customerId);
