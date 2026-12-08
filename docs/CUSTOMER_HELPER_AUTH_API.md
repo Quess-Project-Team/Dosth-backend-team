@@ -237,8 +237,9 @@ The mobile Helper application should redirect the Helper to the KYC submission s
 - **Normalization**: Multiple consecutive spaces are collapsed to a single space.
 
 ### Phone Number
-- **Format**: E.164 international format (`+` followed by 8 to 15 digits).
-- **Indian Numbers**: 10-digit numbers starting with 6, 7, 8, or 9 (with spaces or hyphens stripped) are automatically normalized with prefix `+91`.
+- **Format**: E.164 international format (`+` followed by 8 to 15 digits, first digit `1`-`9`: `^\+[1-9][0-9]{7,14}$`).
+- **Indian Numbers**: 10-digit numbers starting with `6`, `7`, `8`, or `9` (with spaces or hyphens stripped) are automatically normalized with prefix `+91` (stored as `+91XXXXXXXXXX`).
+- **Admin Customer Edit (`PATCH /api/v1/admin/customers/{id}`)**: Applies the same normalization and validation rule via `AuthInputNormalizer.normalizePhone` whenever `phone` is provided. Invalid formats (such as 9 digits, 11 bare digits, leading digits `0`-`5`, letters, or symbols) return HTTP `400` (`VALIDATION_ERROR`, `"Request validation failed"`) with `fieldErrors: [{ "field": "phone", "message": "Invalid phone number format" }]`. Duplicate normalized phones return `409 Conflict`.
 
 ### Email (Customer only)
 - **Length**: Maximum 254 characters.

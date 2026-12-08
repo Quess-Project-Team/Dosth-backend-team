@@ -278,4 +278,63 @@ class AdminCustomerPostgresIntegrationTest {
                         .content("{\"fullName\":\"Ghost\"}"))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void patchCustomerEnforcesRegistrationPhoneValidationAndNormalization() throws Exception {
+        String existingNormalizedPhone = AdminTestSupport.nextPhoneNumber();
+        String existingBareIndianPhone = existingNormalizedPhone.substring(3);
+        String targetNormalizedPhone = AdminTestSupport.nextPhoneNumber();
+        String targetBareIndianPhone = targetNormalizedPhone.substring(3);
+
+        long customer1 = KycFixtures.user(jdbc, "CUSTOMER", "ACTIVE");
+        long customer2 = KycFixtures.user(jdbc, "CUSTOMER", "ACTIVE");
+        long admin = KycFixtures.user(jdbc, "ADMIN", "ACTIVE");
+        jdbc.update("UPDATE users SET phone = ? WHERE id = ?", existingNormalizedPhone, customer2);
+        jdbc.update("INSERT INTO customer_profiles(user_id,full_name,email) VALUES (?,?,?)",
+                customer1, "Phone Test One", "phone1_" + customer1 + "@example.com");
+        jdbc.update("INSERT INTO customer_profiles(user_id,full_name,email) VALUES (?,?,?)",
+                customer2, "Phone Test Two", "phone2_" + customer2 + "@example.com");
+        String token = tokenFor(Long.toString(admin), List.of("ADMIN"));
+
+        // Invalid phone formats: 9 digits, 11 digits, invalid first digit, letters, alphanumeric, symbols -> 400 VALIDATION_ERROR
+        for (String invalidPhone : List.of("987654321", "98765432101", "1234567890", "abcdefghij", "98765abcde", "@#$%^&*123")) {
+            mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"phone\":\"" + invalidPhone + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.message").value("Request validation failed"))
+                    .andExpect(jsonPath("$.fieldErrors[0].field").value("phone"))
+                    .andExpect(jsonPath("$.fieldErrors[0].message").value("Invalid phone number format"));
+        }
+
+        // Bare 10-digit Indian phone with spaces -> 200 OK, normalized and stored as +91XXXXXXXXXX
+        mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\" " + targetBareIndianPhone + " \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value(targetNormalizedPhone));
+        entityManager.flush();
+
+        String storedPhone = jdbc.queryForObject(
+                "SELECT phone FROM users WHERE id = ?", String.class, customer1);
+        assertThat(storedPhone).isEqualTo(targetNormalizedPhone);
+
+        // Editing to own current phone (in +91 E.164 or bare 10-digit form) -> 200 OK
+        mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"" + targetNormalizedPhone + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value(targetNormalizedPhone));
+
+        // Bare 10-digit phone matching another user's +91-prefixed stored phone -> 409 CONFLICT
+        mvc.perform(patch("/api/v1/admin/customers/{id}", customer1)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"" + existingBareIndianPhone + "\"}"))
+                .andExpect(status().isConflict());
+    }
 }

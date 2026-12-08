@@ -294,6 +294,69 @@ class AdminCustomerServiceTest {
     }
 
     @Test
+    void updateCustomerNormalizesBareIndianPhoneAndChecksDuplicateNormalizedPhone() {
+        User customer = customer();
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        CustomerProfile profile = new CustomerProfile(42L, "Existing Name");
+        when(customerProfileRepository.findById(42L)).thenReturn(Optional.of(profile));
+        when(userRepository.existsByPhoneAndIdNot("+919876543210", 42L)).thenReturn(false);
+
+        AdminCustomerResponse response = service.updateCustomer(
+                1L,
+                42L,
+                new AdminCustomerUpdateRequest(null, null, " 9876543210 ")
+        );
+
+        verify(customer).changePhone("+919876543210");
+        verify(userRepository).existsByPhoneAndIdNot("+919876543210", 42L);
+        verify(userRepository).save(customer);
+        assertThat(response).isNotNull();
+    }
+
+    @Test
+    void updateCustomerAllowsOwnCurrentPhoneInBareOrNormalizedForm() {
+        User customer = customer();
+        when(customer.getPhone()).thenReturn("+919876543210");
+        when(userRepository.findById(42L)).thenReturn(Optional.of(customer));
+        CustomerProfile profile = new CustomerProfile(42L, "Existing Name");
+        when(customerProfileRepository.findById(42L)).thenReturn(Optional.of(profile));
+
+        AdminCustomerResponse response = service.updateCustomer(
+                1L,
+                42L,
+                new AdminCustomerUpdateRequest(null, null, " 9876543210 ")
+        );
+
+        assertThat(response.phone()).isEqualTo("+919876543210");
+        verify(userRepository, never()).existsByPhoneAndIdNot(any(), any());
+        verify(userRepository, never()).save(any());
+        verify(auditRepository, never()).recordProfileUpdate(any(), any());
+    }
+
+    @Test
+    void updateCustomerRejectsInvalidPhoneFormatsWithValidationErrorFieldError() {
+        for (String invalidPhone : List.of("987654321", "98765432101", "1234567890", "abcdefghij", "98765abcde", "@#$%^&*123")) {
+            assertThatThrownBy(() -> service.updateCustomer(
+                    1L,
+                    42L,
+                    new AdminCustomerUpdateRequest(null, null, invalidPhone)
+            ))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(ex -> {
+                        ApiException apiEx = (ApiException) ex;
+                        assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(apiEx.getCode()).isEqualTo("VALIDATION_ERROR");
+                        assertThat(apiEx.getMessage()).isEqualTo("Request validation failed");
+                        assertThat(apiEx.getFieldErrors()).anySatisfy(fe -> {
+                            assertThat(fe.field()).isEqualTo("phone");
+                            assertThat(fe.message()).isEqualTo("Invalid phone number format");
+                        });
+                    });
+        }
+        verify(userRepository, never()).findById(any());
+    }
+
+    @Test
     void listCustomersRejectsUnsupportedSortFields() {
         assertThatThrownBy(() -> service.listCustomers(
                 0, 20, null, null, null, null, "phone; drop table users", "ASC"
