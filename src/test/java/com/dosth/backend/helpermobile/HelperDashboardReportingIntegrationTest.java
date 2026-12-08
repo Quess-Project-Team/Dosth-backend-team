@@ -6,8 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class HelperDashboardReportingIntegrationTest extends HelperReadModelTestSupport {
-    @Test void emptyPendingAccountHasUsableDashboardAndExplicitTodayLedgerProvenance()throws Exception{
-        mvc.perform(as(get("/api/v1/helpers/me/dashboard"),helper(),"HELPER"))
+    @Test void emptyApprovedAccountHasUsableDashboardAndExplicitTodayLedgerProvenance()throws Exception{
+        mvc.perform(as(get("/api/v1/helpers/me/dashboard"),approvedHelper(),"HELPER"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.availability.eligible").value(false))
             .andExpect(jsonPath("$.today_earnings.totalEarned").value(0))
             .andExpect(jsonPath("$.today_earnings.period").value("TODAY"))
@@ -16,7 +16,7 @@ class HelperDashboardReportingIntegrationTest extends HelperReadModelTestSupport
             .andExpect(jsonPath("$.server_time").isString());
     }
     @Test void todayTotalsExcludePriorDaysAndOtherHelpersAndRetainActiveJobSummary()throws Exception{
-        long id=helper(),other=helper();Instant today=LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC);
+        long id=approvedHelper(),other=approvedHelper();Instant today=LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC);
         earning(id,booking(id,"PAID"),today.plusSeconds(60),"INR","600","60","12","2.16");
         earning(id,booking(id,"PAID"),today.minusSeconds(1),"INR","900","90","0","0");
         earning(other,booking(other,"PAID"),today.plusSeconds(60),"INR","2000","200","0","0");

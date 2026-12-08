@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -340,8 +339,7 @@ class RejectedHelperAuthIntegrationTest {
     }
 
     @Test
-    @Disabled("HAND-OFF to Omm: HelperMobileActor / HelperWorkflowActor / HelperDispatchService / HelperSchedulingService / HelperMobileService / HelperLedgerReportingService / HelperReviewReadService currently permit non-APPROVED helpers to call dashboard, earnings, reviews, job-requests, availability-windows, and booking workflow actions.")
-    @DisplayName("5. HAND-OFF GAP (failing-by-design): REJECTED helper should receive 403 on operational dashboard/earnings/reviews/workflow endpoints")
+    @DisplayName("5. REJECTED helper receives 403 on operational dashboard/earnings/reviews endpoints")
     void rejectedHelperOperationalEndpointsGapHandOff() throws Exception {
         RegisteredHelper helper = registerHelper();
         jdbcTemplate.update(

@@ -20,7 +20,7 @@ public class HelperFeedbackService {
     private final JdbcTemplate jdbc;private final HelperWorkflowActor actors;private final HelperBookingRepository bookings;private final Clock clock;
     public HelperFeedbackService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingRepository bookings,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.bookings=bookings;this.clock=clock;}
     @Transactional public Created rate(Authentication auth,long booking,Rating rating){
-        var actor=actors.participant(auth,true);var snapshot=bookings.owned(actor,booking,false);
+        var actor=actors.operationalParticipant(auth,true);var snapshot=bookings.owned(actor,booking,false);
         // Serialize aggregate recalculation across different bookings rated for the same Helper.
         jdbc.queryForList("SELECT user_id FROM helper_profiles WHERE user_id=? FOR UPDATE",snapshot.helperId());
         var b=finished(actor,booking);long to=actor.role().equals("HELPER")?b.customerId():b.helperId();
@@ -36,7 +36,7 @@ public class HelperFeedbackService {
         bookings.event(booking,actor.id(),"rating.created",clock.instant());return new Created(id);
     }
     @Transactional public Created dispute(Authentication auth,long booking,String description){
-        var actor=actors.participant(auth,true);finished(actor,booking);
+        var actor=actors.operationalParticipant(auth,true);finished(actor,booking);
         if(description==null||description.isBlank()||description.length()>2000)throw invalid();
         var existing=jdbc.query("SELECT id FROM disputes WHERE booking_id=? AND raised_by=? AND status IN ('OPEN','IN_REVIEW')",(r,n)->r.getLong(1),booking,actor.id());
         if(!existing.isEmpty())throw conflict();

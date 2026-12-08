@@ -756,6 +756,24 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT available_at>now() FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='dispatch.work'",Boolean.class,b)).isTrue();
         dispatch.dispatch(b);assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,b)).isZero();
     }
+    @Test void currentApprovalProtectsWorkflowEndpointsWhileAssignedCancellationStillReturnsItsView()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        String token=token(h,"HELPER");
+        for(String approval:List.of("PENDING_APPROVAL","REJECTED")){
+            jdbc.update("UPDATE helper_profiles SET approval_status=?::helper_approval_status WHERE user_id=?",approval,h);
+            for(String path:List.of("/api/v1/helpers/me/job-requests","/api/v1/helpers/me/availability-windows","/api/v1/bookings","/api/v1/bookings/"+b))
+                mvc.perform(get(path).header("Authorization","Bearer "+token)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("HELPER_NOT_ELIGIBLE"));
+            for(String operation:List.of("accept","reject","en-route","arrived","complete"))
+                mvc.perform(post("/api/v1/bookings/"+b+"/"+operation).header("Authorization","Bearer "+token)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("HELPER_NOT_ELIGIBLE"));
+            mvc.perform(put("/api/v1/helpers/me/availability-windows").header("Authorization","Bearer "+token).contentType("application/json").content("{\"windows\":[]}")).andExpect(status().isForbidden());
+            mvc.perform(post("/api/v1/bookings/"+b+"/start").header("Authorization","Bearer "+token).contentType("application/json").content("{\"code\":\"123456\"}")).andExpect(status().isForbidden());
+            mvc.perform(post("/api/v1/bookings/"+b+"/overtime-requests").header("Authorization","Bearer "+token).contentType("application/json").content("{\"minutes\":30}")).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/v1/bookings/"+b+"/cancel").header("Authorization","Bearer "+token).contentType("application/json").content("{\"reason\":\"Unable to attend\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        assertThat(jdbc.queryForObject("SELECT released_at IS NOT NULL FROM helper_booking_reservations WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+    }
     private long assignedAndArrived(long h){long b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);jobs.enRoute(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);return b;}
     private long user(String role){return jdbc.queryForObject("INSERT INTO users(phone,role) VALUES (?,?::user_role) RETURNING id",Long.class,"wf-"+UUID.randomUUID().toString().substring(0,16),role);}
     private long helper(double latitude,double longitude){

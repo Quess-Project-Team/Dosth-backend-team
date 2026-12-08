@@ -57,7 +57,16 @@ class KycApiIntegrationTest {
             .andExpect(header().string("X-Content-Type-Options","nosniff")).andExpect(content().contentType("image/png"));
         var submitted=submit(version);
         String reviewBase="/api/v1/admin/helpers/"+helperId+"/kyc";
-        mvc.perform(get("/api/v1/admin/kyc/applications?status=SUBMITTED").header("Authorization",admin)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isArray());
+        var queue=body(mvc.perform(get("/api/v1/admin/kyc/applications?status=SUBMITTED").header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content").isArray()));
+        java.util.List<String> envelopeFields=new java.util.ArrayList<>();queue.fieldNames().forEachRemaining(envelopeFields::add);
+        assertThat(envelopeFields).containsExactlyInAnyOrder("content","page","size","totalElements");
+        JsonNode ownQueueItem=null;
+        for(var item:queue.path("content"))if(item.path("helper_id").asLong()==helperId)ownQueueItem=item;
+        assertThat(ownQueueItem).isNotNull();
+        java.util.List<String> itemFields=new java.util.ArrayList<>();ownQueueItem.fieldNames().forEachRemaining(itemFields::add);
+        assertThat(itemFields).containsExactlyInAnyOrder("helper_id","full_legal_name","status","version",
+            "submission_number","submitted_at","reviewer_user_id");
         mvc.perform(get(reviewBase).header("Authorization",admin)).andExpect(status().isOk());
         mvc.perform(get(reviewBase+"/documents/"+documentId+"/content").header("Authorization",admin)).andExpect(status().isOk());
         var reviewing=start(submitted);
@@ -106,6 +115,40 @@ class KycApiIntegrationTest {
         mvc.perform(post(BASE+"/submissions").header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":0}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.full_legal_name").exists());
         mvc.perform(put(BASE+"/categories").header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":0,\"category_ids\":[9223372036854775807]}")).andExpect(status().isBadRequest());
+    }
+    @Test void rejectsInvalidSemanticFieldsThroughHttpWithoutPersistingThePatch()throws Exception{
+        var initial=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"full_legal_name","Synthetic Legal Name"))))
+            .andExpect(status().isOk()));
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",initial.path("version").asLong(),"full_legal_name","Ravi@1234","city","123456","state","१२३४५६"))))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.full_legal_name").exists())
+            .andExpect(jsonPath("$.errors.city").exists()).andExpect(jsonPath("$.errors.state").exists());
+        assertThat(jdbc.queryForObject("SELECT full_legal_name FROM helper_kyc_applications WHERE helper_id=?",String.class,helperId)).isEqualTo("Synthetic Legal Name");
+        assertThat(jdbc.queryForObject("SELECT version FROM helper_kyc_applications WHERE helper_id=?",Long.class,helperId)).isEqualTo(initial.path("version").asLong());
+        assertThat(jdbc.queryForObject("SELECT full_name FROM helper_profiles WHERE user_id=?",String.class,helperId)).isEqualTo("Synthetic Display Name");
+    }
+    @Test void preservesUnicodeDraftValuesTrimmingAndNullClearingThroughHttp()throws Exception{
+        var draft=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"full_legal_name"," Jose\u0301 D’Arcy ","city"," Sector 62 ","state"," ओडिशा "))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.full_legal_name").value("Jose\u0301 D’Arcy"))
+            .andExpect(jsonPath("$.personal_information.city").value("Sector 62")));
+        var clearing=json.createObjectNode().put("expected_version",draft.path("version").asLong()).putNull("city");
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(clearing)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.city").isEmpty())
+            .andExpect(jsonPath("$.personal_information.full_legal_name").value("Jose\u0301 D’Arcy"));
+    }
+    @Test void enforcesEighteenthBirthdayThroughHttpWithoutPersistingUnderagePatch()throws Exception{
+        var cutoff=java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusYears(18);
+        var draft=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"date_of_birth",cutoff.toString()))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.personal_information.date_of_birth").value(cutoff.toString())));
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",draft.path("version").asLong(),"date_of_birth",cutoff.plusDays(1).toString()))))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.date_of_birth").value("Helper must be at least 18 years old"));
+        mvc.perform(get(BASE).header("Authorization",helper)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.personal_information.date_of_birth").value(cutoff.toString()))
+            .andExpect(jsonPath("$.version").value(draft.path("version").asLong()));
     }
     @Test void rejectsInvalidAndOversizedUploadsWithoutSuccess()throws Exception{
         mvc.perform(put(BASE+"/documents/ADDRESS_PROOF").header("Authorization",helper)

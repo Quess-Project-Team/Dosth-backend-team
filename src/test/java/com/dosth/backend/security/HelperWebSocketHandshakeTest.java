@@ -67,7 +67,7 @@ class HelperWebSocketHandshakeTest {
             .withBean(CustomerHelperDiscoveryService.class, () -> mock(CustomerHelperDiscoveryService.class))
             .withBean(HelperMobileActor.class, () -> {
                 var actors = mock(HelperMobileActor.class);
-                when(actors.requireHelper(any(), eq(false))).thenReturn(42L);
+                when(actors.requireOperationalHelper(any(), eq(false))).thenReturn(42L);
                 return actors;
             })
             .withBean(HelperNotificationAudience.class, () -> {
@@ -188,7 +188,7 @@ class HelperWebSocketHandshakeTest {
             try (var client = HttpClient.newHttpClient()) {
                 var socket = connect(client, server, token(server, "HELPER", false), null, "", listener);
                 try {
-                    when(server.context().getBean(HelperMobileActor.class).requireHelper(any(), eq(false)))
+                    when(server.context().getBean(HelperMobileActor.class).requireOperationalHelper(any(), eq(false)))
                             .thenThrow(new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Account is restricted"));
                     server.context().getBean(HelperRealtimeHandler.class).deliver(
                             new Event(1, 42, 100, "booking.assigned", Instant.now()));

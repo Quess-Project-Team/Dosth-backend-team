@@ -25,7 +25,7 @@ public class KycSubmissionService {
     }
     @Transactional public KycApplicationResponse submit(Authentication auth,long version){
         var helper=actors.helper(auth,true);var app=applications.lockOrCreate(helper.id());KycApplicationService.editable(app,version);
-        Map<String,String> errors=personal.missing(app);var selected=categories.selected(helper.id());
+        Map<String,String> errors=personal.submissionErrors(app);var selected=categories.selected(helper.id());
         if(selected.isEmpty())errors.put("category_ids","Select at least one active work category");
         for(var c:selected)if(!categories.lockActive(c.id()))errors.put("category_ids","A selected category is inactive");
         var current=documents.current(helper.id());

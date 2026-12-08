@@ -41,11 +41,11 @@ public class HelperJobService {
         this.otpGuard=otpGuard;this.otpDelivery=otpDelivery;
         this.bills=bills;
     }
-    @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.participant(auth,false),id,false);}
-    @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.participant(auth,false),page,size,state);}
+    @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.operationalParticipant(auth,false),id,false);}
+    @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.operationalParticipant(auth,false),page,size,state);}
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Page<Booking> list(Authentication auth,int page,int size,String state,String status,LocalDate from,LocalDate to,String zone){
-        return bookings.list(actors.participant(auth,false),page,size,state,status,HelperReportingRange.resolve(from,to,null,zone,clock));
+        return bookings.list(actors.operationalParticipant(auth,false),page,size,state,status,HelperReportingRange.resolve(from,to,null,zone,clock));
     }
     @Transactional public Booking enRoute(Authentication auth,long id){
         var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
@@ -61,7 +61,7 @@ public class HelperJobService {
     public record OtpDeliveryResult(String status,Instant expiresAt){}
     /** Shared Customer module calls this boundary after authenticating the owner; never expose codes to Helpers. */
     @Transactional public OtpDeliveryResult deliverStartOtp(Authentication customer,long id){
-        var actor=actors.participant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        var actor=actors.operationalParticipant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         bookings.owned(actor,id,true);
         var provider=otpDelivery.getIfAvailable();
         if(provider==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DELIVERY_UNCONFIGURED","Customer job code delivery is not configured");
@@ -72,7 +72,7 @@ public class HelperJobService {
     }
     /** Customer Booking integration hook. The caller must deliver only to the authenticated Customer. */
     @Transactional public IssuedOtp issueStartOtp(Authentication customer,long id){
-        var actor=actors.participant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        var actor=actors.operationalParticipant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(actor,id,true);if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
         // Rotating a code never resets the booking's attempt budget or unlocks a locked session.
         var locked=jdbc.queryForList("SELECT otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
@@ -148,7 +148,7 @@ public class HelperJobService {
     }
     private boolean hasCancellationLedger(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE booking_id=?)",Boolean.class,id));}
     private boolean hasStartedSession(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND (otp_verified_at IS NOT NULL OR started_at IS NOT NULL OR ended_at IS NOT NULL))",Boolean.class,id));}
-    private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.participant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
+    private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.operationalParticipant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
     private boolean hasEvent(long id,String type){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=?)",Boolean.class,id,type));}
     private boolean hasFinancialRecord(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM billing_records WHERE booking_id=?) OR EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id,id));}
     private boolean hasPayments(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id));}

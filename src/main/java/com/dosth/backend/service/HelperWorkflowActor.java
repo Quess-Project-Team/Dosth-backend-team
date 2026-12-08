@@ -13,10 +13,16 @@ public class HelperWorkflowActor {
     private final JdbcTemplate jdbc;private final HelperMobileActor helpers;
     public HelperWorkflowActor(JdbcTemplate jdbc,HelperMobileActor helpers){this.jdbc=jdbc;this.helpers=helpers;}
     public Actor participant(Authentication auth,boolean write){
+        return participant(auth,write,false);
+    }
+    public Actor operationalParticipant(Authentication auth,boolean write){
+        return participant(auth,write,true);
+    }
+    private Actor participant(Authentication auth,boolean write,boolean operational){
         if(!(auth instanceof JwtAuthenticationToken token)||!auth.isAuthenticated())throw new ApiException(HttpStatus.UNAUTHORIZED,"AUTHENTICATION_FAILED","An access token is required");
         var roles=auth.getAuthorities().stream().map(a->a.getAuthority()).filter(a->a.startsWith("ROLE_")).toList();
         if(roles.size()!=1)throw denied();
-        if(roles.contains("ROLE_HELPER"))return new Actor(helpers.requireHelper(auth,write),"HELPER");
+        if(roles.contains("ROLE_HELPER"))return new Actor(operational?helpers.requireOperationalHelper(auth,write):helpers.requireHelper(auth,write),"HELPER");
         if(!roles.contains("ROLE_CUSTOMER"))throw denied();
         final long id;try{id=Long.parseLong(token.getToken().getSubject());if(id<=0)throw new IllegalArgumentException();}catch(Exception e){throw denied();}
         var found=jdbc.query("SELECT id FROM users WHERE id=? AND role='CUSTOMER' AND status='ACTIVE' FOR SHARE",(r,n)->r.getLong(1),id);

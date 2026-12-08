@@ -53,7 +53,7 @@ public class HelperMobileService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Dashboard dashboard(Authentication auth) {
-        long id = actors.requireHelper(auth, false);
+        long id = actors.requireOperationalHelper(auth, false);
         return new Dashboard(repository.profile(id), availability(id, clock.instant(), true),
                 repository.completedJobs(id), repository.activeBookingCount(id), repository.activeBookings(id),
                 repository.earnings(id, null, null, 0, 1).totals(),
@@ -62,7 +62,9 @@ public class HelperMobileService {
 
     @Transactional
     public Availability setAvailability(Authentication auth, AvailabilityRequest request) {
-        long id = actors.requireHelper(auth, true);
+        // An existing lease may always be stopped by an otherwise active Helper account.
+        long id = Boolean.TRUE.equals(request.online())
+                ? actors.requireOperationalHelper(auth, true) : actors.requireHelper(auth, true);
         Instant now = clock.instant();
         if (Boolean.TRUE.equals(request.online())) {
             requireEligible(id);
@@ -76,7 +78,7 @@ public class HelperMobileService {
 
     @Transactional
     public Availability updateLocation(Authentication auth, LocationRequest request) {
-        long id = actors.requireHelper(auth, true);
+        long id = actors.requireOperationalHelper(auth, true);
         requireEligible(id);
         Instant now = clock.instant();
         if (request.capturedAt().isAfter(now) || !request.capturedAt().plus(properties.locationMaxAge()).isAfter(now)) {
@@ -96,7 +98,7 @@ public class HelperMobileService {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public EarningsPage earnings(Authentication auth, LocalDate from, LocalDate to, int page, int size) {
-        long id = actors.requireHelper(auth, false);
+        long id = actors.requireOperationalHelper(auth, false);
         if (page < 0 || size < 1 || size > 100 || (from != null && to != null && from.isAfter(to))
                 || (to != null && to.equals(LocalDate.MAX))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Use page >= 0, size 1-100 and a valid date range");
