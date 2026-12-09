@@ -347,3 +347,45 @@ Login endpoints enforce brute-force protection backed by Redis:
 ## 12. Open Points for Mobile Team Confirmation
 
 1. Confirm the JSON field names with the mobile team before merge: `username`, `name`, `phone`, `email`, `password`.
+
+---
+
+## 13. Customer Saved Addresses (`/api/v1/me/addresses`)
+
+Authenticated Customers (`ACTIVE`) manage saved service addresses via:
+- `GET /api/v1/me/addresses` — List saved addresses (default first, newest first)
+- `POST /api/v1/me/addresses` — Create a saved address (`201 Created`)
+- `PATCH /api/v1/me/addresses/{id}` — Update a saved address (`200 OK`)
+- `DELETE /api/v1/me/addresses/{id}` — Delete a saved address (`204 No Content`)
+
+### Request Fields (`POST` & `PATCH`)
+- `label` (required, max 50): trimmed and uppercased (e.g. `HOME`, `WORK`).
+- `addressLine1` (required, max 250): trimmed.
+- `addressLine2`, `landmark` (optional, max 250 each): trimmed when provided.
+- `city` (required, 2–100 chars): trimmed and internal whitespace collapsed to a single space. Must contain at least one Unicode letter and only letters (`\p{L}`), combining marks (`\p{M}`), spaces, dots (`.`), hyphens (`-`), or apostrophes (`'`): `^(?=.*\p{L})[\p{L}\p{M} .'-]{2,100}$`.
+- `postalCode` (required): trimmed and all whitespace removed; must match a 6-digit Indian PIN starting with `1`–`9`: `^[1-9][0-9]{5}$` (for example `"560 001"` is stored as `"560001"`).
+- `latitude` (required, `-90.0` to `90.0`) & `longitude` (required, `-180.0` to `180.0`).
+- `isDefault` (optional boolean), `bookingInstructions` (optional, max 1000, trimmed).
+
+### Validation Error Example (`400 Bad Request`)
+
+```json
+{
+  "timestamp": "2026-12-09T12:00:00Z",
+  "status": 400,
+  "code": "VALIDATION_ERROR",
+  "message": "Request validation failed",
+  "path": "/api/v1/me/addresses",
+  "fieldErrors": [
+    {
+      "field": "city",
+      "message": "Invalid city name"
+    },
+    {
+      "field": "postalCode",
+      "message": "Invalid 6-digit Indian postal code"
+    }
+  ]
+}
+```
+
