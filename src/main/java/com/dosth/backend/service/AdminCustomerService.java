@@ -129,10 +129,7 @@ public class AdminCustomerService {
 
         String normalizedFullName = null;
         if (request.fullName() != null) {
-            normalizedFullName = request.fullName().trim();
-            if (normalizedFullName.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Full name must not be blank");
-            }
+            normalizedFullName = AuthInputNormalizer.normalizeName(request.fullName(), "fullName");
         }
 
         String normalizedEmail = null;

@@ -47,12 +47,16 @@ public final class AuthInputNormalizer {
     }
 
     public static String normalizeName(String name) {
+        return normalizeName(name, "name");
+    }
+
+    public static String normalizeName(String name, String fieldName) {
         if (name == null || name.isBlank()) {
             throw new ApiException(
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_ERROR",
                 "Request validation failed",
-                List.of(new ApiFieldError("name", "Name is required"))
+                List.of(new ApiFieldError(fieldName, "Name is required"))
             );
         }
         String collapsed = name.trim().replaceAll("\\s+", " ");
@@ -62,7 +66,7 @@ public final class AuthInputNormalizer {
                 "VALIDATION_ERROR",
                 "Request validation failed",
                 List.of(new ApiFieldError(
-                    "name",
+                    fieldName,
                     "Name must be 2-150 characters and contain only letters, spaces, dots, hyphens or apostrophes"
                 ))
             );

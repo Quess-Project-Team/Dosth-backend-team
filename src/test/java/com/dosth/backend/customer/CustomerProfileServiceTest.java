@@ -108,4 +108,33 @@ class CustomerProfileServiceTest {
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
     }
+
+    @Test
+    void updateProfileRejectsSpecialCharactersAndDigitsAndNormalizesValidSpaces() {
+        for (String invalidName : java.util.List.of("@#$%^", "12345", "John@Doe", "   ")) {
+            assertThatThrownBy(() -> profileService.updateProfile(101L, new CustomerProfileUpdateRequest(invalidName)))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(e -> {
+                        ApiException ex = (ApiException) e;
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(ex.getCode()).isEqualTo("VALIDATION_ERROR");
+                        assertThat(ex.getFieldErrors()).anyMatch(fe -> "fullName".equals(fe.field()));
+                    });
+        }
+        verify(profileRepository, never()).save(any());
+
+        when(activeCustomer.getId()).thenReturn(101L);
+        when(activeCustomer.getRole()).thenReturn(UserRole.CUSTOMER);
+        when(activeCustomer.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(activeCustomer.getPhone()).thenReturn("+919876543210");
+        when(activeCustomer.getCreatedAt()).thenReturn(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+        when(profileRepository.findById(101L)).thenReturn(Optional.of(existingProfile));
+
+        CustomerProfileResponse response = profileService.updateProfile(
+                101L,
+                new CustomerProfileUpdateRequest("  Demo   Test   Customer  ")
+        );
+        assertThat(response.fullName()).isEqualTo("Demo Test Customer");
+    }
 }
