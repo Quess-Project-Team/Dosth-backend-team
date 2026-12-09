@@ -105,4 +105,23 @@ abstract class AdminCustomerNamePersistenceTestSupport {
                 .andExpect(jsonPath("$.email").value(before.get("email")))
                 .andExpect(jsonPath("$.phone").value(before.get("phone")));
     }
+
+    protected void assertAcceptedNamePersists(String input, String expected) throws Exception {
+        Map<String, Object> before = storedCustomer();
+        mvc.perform(patch("/api/v1/admin/customers/{id}", customerId)
+                        .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("fullName", input))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fullName").value(expected));
+        entityManager.flush();
+        entityManager.clear();
+        Map<String, Object> after = storedCustomer();
+        assertThat(after.get("full_name")).isEqualTo(expected);
+        assertThat(after.get("email")).isEqualTo(before.get("email"));
+        assertThat(after.get("phone")).isEqualTo(before.get("phone"));
+        assertThat(after.get("status")).isEqualTo(before.get("status"));
+        assertThat(auditCount()).isEqualTo(1);
+        mvc.perform(get("/api/v1/admin/customers/{id}", customerId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fullName").value(expected));
+    }
 }
