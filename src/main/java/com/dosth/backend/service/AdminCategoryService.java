@@ -10,6 +10,7 @@ import com.dosth.backend.dto.AdminUpdateCategoryRequest;
 import com.dosth.backend.dto.CategoryImpactDto;
 import com.dosth.backend.dto.CategoryRateHistoryDto;
 import com.dosth.backend.dto.CategoryRateSummaryDto;
+import com.dosth.backend.validation.CategoryNameValidator;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
@@ -153,10 +154,7 @@ public class AdminCategoryService {
 
     @Transactional
     public AdminCategoryResponse createCategory(Long adminUserId, AdminCreateCategoryRequest request) {
-        String trimmedName = request.name() != null ? request.name().trim() : "";
-        if (trimmedName.length() < 2 || trimmedName.length() > 120) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Category name must be between 2 and 120 characters");
-        }
+        String trimmedName = CategoryNameValidator.normalize(request.name());
 
         Integer existing = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM categories WHERE lower(name) = lower(?)",
@@ -206,10 +204,7 @@ public class AdminCategoryService {
 
         String newName = oldName;
         if (request.name() != null) {
-            String trimmed = request.name().trim();
-            if (trimmed.length() < 2 || trimmed.length() > 120) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Category name must be between 2 and 120 characters");
-            }
+            String trimmed = CategoryNameValidator.normalize(request.name());
             if (!trimmed.equalsIgnoreCase(oldName)) {
                 Integer existing = jdbcTemplate.queryForObject(
                         "SELECT count(*) FROM categories WHERE lower(name) = lower(?) AND id <> ?",
