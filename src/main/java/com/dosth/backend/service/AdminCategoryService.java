@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AdminCategoryService {
+
+    private static final List<String> BLOCKING_REFERENCING_TABLES = List.of(
+            "bookings",
+            "tasks",
+            "helper_categories"
+    );
+    private static final String CATEGORY_IN_USE_MESSAGE =
+            "Category is in use and cannot be deleted. Deactivate it instead.";
 
     private final JdbcTemplate jdbcTemplate;
     private final AdminAuditLogService auditLogService;
@@ -260,6 +269,64 @@ public class AdminCategoryService {
         }
 
         return getCategoryById(categoryId, impact);
+    }
+
+    /**
+     * Hard-deletes an unused category along with any category_rates rows; rejects categories
+     * referenced by bookings, tasks, or helper_categories with 409 CATEGORY_IN_USE.
+     */
+    @Transactional
+    public void deleteCategory(Long adminUserId, Long categoryId) {
+        String categorySql = "SELECT id, name, active FROM categories WHERE id = ? FOR UPDATE";
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(categorySql, categoryId);
+        if (rows.isEmpty()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found");
+        }
+
+        Map<String, Object> category = rows.get(0);
+        String name = (String) category.get("name");
+        boolean active = Boolean.TRUE.equals(category.get("active"));
+
+        if (hasBlockingCategoryReferences(categoryId)) {
+            throw categoryInUseException();
+        }
+
+        int ratesDeleted;
+        try {
+            ratesDeleted = jdbcTemplate.update("DELETE FROM category_rates WHERE category_id = ?", categoryId);
+            int deleted = jdbcTemplate.update("DELETE FROM categories WHERE id = ?", categoryId);
+            if (deleted == 0) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found");
+            }
+        } catch (DataIntegrityViolationException ex) {
+            throw categoryInUseException();
+        }
+
+        auditLogService.logAction(
+                adminUserId,
+                "CATEGORY_DELETED",
+                "categories",
+                categoryId,
+                Map.of("name", name, "active", active, "ratesDeleted", ratesDeleted)
+        );
+    }
+
+    private boolean hasBlockingCategoryReferences(Long categoryId) {
+        for (String table : BLOCKING_REFERENCING_TABLES) {
+            Boolean exists = jdbcTemplate.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM " + table + " WHERE category_id = ?)",
+                    Boolean.class,
+                    categoryId
+            );
+            if (Boolean.TRUE.equals(exists)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ApiException categoryInUseException() {
+        return new ApiException(HttpStatus.CONFLICT, "CATEGORY_IN_USE", CATEGORY_IN_USE_MESSAGE);
     }
 
     @Transactional(readOnly = true)
