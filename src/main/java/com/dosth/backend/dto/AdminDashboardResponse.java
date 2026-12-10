@@ -27,7 +27,11 @@ public record AdminDashboardResponse(
             long total,
             Map<String, Long> byApprovalStatus,
             long activeAccounts,
-            long newInRange
+            long newInRange,
+            long activeApprovedHelpers,
+            long activePendingHelpers,
+            long suspendedHelpers,
+            long deactivatedHelpers
     ) {}
 
     public record KycMetrics(
