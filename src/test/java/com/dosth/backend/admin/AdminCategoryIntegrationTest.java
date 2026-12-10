@@ -414,4 +414,100 @@ class AdminCategoryIntegrationTest {
         );
         assertThat(openRateCount).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("C6 - Rejects numeric-only and special-character-only category names on create and update (Bug_054, Bug_055)")
+    void rejectsInvalidCategoryNamesOnCreateAndUpdate() throws Exception {
+        String validName = AdminTestSupport.nextCategoryName();
+        MvcResult createRes = mockMvc.perform(post("/api/v1/admin/categories")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", validName,
+                                "description", "Valid baseline",
+                                "active", true
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        Long categoryId = objectMapper.readTree(createRes.getResponse().getContentAsString()).get("id").asLong();
+        createdCategoryIds.add(categoryId);
+
+        List<String> invalidNames = List.of("12345", "00000", "@#$%", "!!!", "---", "123@#$", "", "   ");
+        for (String invalidName : invalidNames) {
+            mockMvc.perform(post("/api/v1/admin/categories")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", invalidName,
+                                    "description", "Invalid create attempt"
+                            ))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+            Integer createdInvalidCount = jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM categories WHERE name = ?",
+                    Integer.class,
+                    invalidName.trim()
+            );
+            assertThat(createdInvalidCount).isZero();
+
+            mockMvc.perform(patch("/api/v1/admin/categories/{id}", categoryId)
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", invalidName
+                            ))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+            String persistedName = jdbcTemplate.queryForObject(
+                    "SELECT name FROM categories WHERE id = ?",
+                    String.class,
+                    categoryId
+            );
+            assertThat(persistedName).isEqualTo(validName);
+        }
+    }
+
+    @Test
+    @DisplayName("C7 - Accepts valid alphanumeric, punctuation, whitespace-normalized names and omitted PATCH name")
+    void acceptsValidAlphanumericPunctuationNormalizedAndOmittedPatchNames() throws Exception {
+        String suffix = AdminTestSupport.nextCategoryName();
+        List<Map.Entry<String, String>> validCases = List.of(
+                Map.entry("AC Repair 24 " + suffix, "AC Repair 24 " + suffix),
+                Map.entry("AC & Refrigerator Repair " + suffix, "AC & Refrigerator Repair " + suffix),
+                Map.entry("Deep-Cleaning " + suffix, "Deep-Cleaning " + suffix),
+                Map.entry("  Home   Cleaning " + suffix + "  ", "Home Cleaning " + suffix)
+        );
+
+        Long lastId = null;
+        for (Map.Entry<String, String> testCase : validCases) {
+            MvcResult res = mockMvc.perform(post("/api/v1/admin/categories")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", testCase.getKey(),
+                                    "description", "Valid category",
+                                    "active", true
+                            ))))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.name").value(testCase.getValue()))
+                    .andReturn();
+
+            lastId = objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asLong();
+            createdCategoryIds.add(lastId);
+        }
+
+        String expectedPreservedName = "Home Cleaning " + suffix;
+        mockMvc.perform(patch("/api/v1/admin/categories/{id}", lastId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "description", "Updated description only"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value(expectedPreservedName))
+                .andExpect(jsonPath("$.description").value("Updated description only"));
+    }
 }
