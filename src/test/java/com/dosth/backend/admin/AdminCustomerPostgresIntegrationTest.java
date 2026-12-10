@@ -280,6 +280,38 @@ class AdminCustomerPostgresIntegrationTest {
     }
 
     @Test
+    void patchCustomerEnforcesFullNameValidationAndPersistsValidSpaces() throws Exception {
+        long customer = KycFixtures.user(jdbc, "CUSTOMER", "ACTIVE");
+        long admin = KycFixtures.user(jdbc, "ADMIN", "ACTIVE");
+        jdbc.update("INSERT INTO customer_profiles(user_id,full_name,email) VALUES (?,?,?)",
+                customer, "Initial Name", "name_test_" + customer + "@example.com");
+        String token = tokenFor(Long.toString(admin), List.of("ADMIN"));
+
+        for (String invalidName : List.of("@#$%^", "12345", "John@Doe")) {
+            mvc.perform(patch("/api/v1/admin/customers/{id}", customer)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"fullName\":\"" + invalidName + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.fieldErrors[0].field").value("fullName"));
+        }
+
+        mvc.perform(patch("/api/v1/admin/customers/{id}", customer)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"  Demo   Test   Customer  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fullName").value("Demo Test Customer"));
+        entityManager.flush();
+        entityManager.clear();
+
+        String storedName = jdbc.queryForObject(
+                "SELECT full_name FROM customer_profiles WHERE user_id = ?", String.class, customer);
+        assertThat(storedName).isEqualTo("Demo Test Customer");
+    }
+
+    @Test
     void patchCustomerEnforcesRegistrationPhoneValidationAndNormalization() throws Exception {
         String existingNormalizedPhone = AdminTestSupport.nextPhoneNumber();
         String existingBareIndianPhone = existingNormalizedPhone.substring(3);

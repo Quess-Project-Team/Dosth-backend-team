@@ -47,13 +47,14 @@ public class CustomerProfileService {
 
     @Transactional
     public CustomerProfileResponse updateProfile(Long customerId, CustomerProfileUpdateRequest request) {
+        String normalizedFullName = AuthInputNormalizer.normalizeName(request != null ? request.fullName() : null, "fullName");
         User user = findActiveCustomer(customerId);
         CustomerProfile profile = profileRepository.findById(customerId).orElse(null);
 
         if (profile == null) {
-            profile = new CustomerProfile(customerId, request.fullName());
+            profile = new CustomerProfile(customerId, normalizedFullName);
         } else {
-            profile.changeFullName(request.fullName());
+            profile.changeFullName(normalizedFullName);
         }
 
         profileRepository.save(profile);
