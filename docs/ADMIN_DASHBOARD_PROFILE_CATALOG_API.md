@@ -72,7 +72,11 @@ Returns real-time marketplace metrics across customer registrations, helper appr
       "SUSPENDED": 5
     },
     "activeAccounts": 275,
-    "newInRange": 12
+    "newInRange": 12,
+    "activeApprovedHelpers": 260,
+    "activePendingHelpers": 10,
+    "suspendedHelpers": 20,
+    "deactivatedHelpers": 15
   },
   "kyc": {
     "pendingReview": 15,
@@ -129,6 +133,22 @@ Returns real-time marketplace metrics across customer registrations, helper appr
 ```
 
 ---
+
+Helper metric definitions (Bug_025):
+
+- `total`: all registered accounts with the HELPER role, including accounts without a profile.
+- `activeAccounts`: all ACTIVE Helper accounts. Its existing meaning is unchanged.
+- `activeApprovedHelpers`: ACTIVE accounts with an APPROVED Helper profile.
+- `activePendingHelpers`: ACTIVE accounts with a PENDING_APPROVAL Helper profile.
+- `suspendedHelpers` / `deactivatedHelpers`: Helper accounts with the corresponding account status, regardless of profile approval.
+- `byApprovalStatus`: profile approval counts across all Helper account statuses; its existing meaning and keys are unchanged.
+- `newInRange`: Helper accounts created within the requested date range. Other Helper counts remain global current snapshots.
+
+The four additional fields are additive. Profile approval does not establish approved KYC applications, usable KYC documents, online presence, or dispatch eligibility. `activePendingHelpers` is distinct from the submitted/in-review KYC queue.
+
+Global counts use a single conditional aggregate over users and their one-to-one profiles. They are independent of directory pagination, search and filters. Consumers using older responses must treat missing new fields as unavailable, not zero or an inferred profile-approval count.
+
+Approved UI mapping preserves existing cards: Dashboard Registered Helpers uses `total`, Active Helpers uses `activeAccounts`, Verified Helpers uses the existing APPROVED profile bucket, and Pending KYC uses the existing submitted/in-review KYC metrics. Helper Management Total, Approved and Deactivated cards use `total`, `activeApprovedHelpers` and `deactivatedHelpers` respectively. No label or layout changes are required.
 
 ## P1: Admin Profile (`GET /api/v1/admin/auth/me`)
 
@@ -308,6 +328,7 @@ Publishes a new rate version or schedules a future rate version.
 - `minimumHours`: `>= 0.5`, `<= 24.0`, and must be a multiple of 0.5 (e.g. 1.0, 1.5, 2.0).
 - `commissionPercent`: `>= 0.00` and `<= 100.00`.
 - `effectiveFrom`: Defaults to `NOW()` if omitted. If provided, must not be in the past (clock skew tolerance of 60 seconds).
+- **Active & Inactive Categories Allowed**: Admins can publish or schedule rates (`hourlyRate`, `minimumHours`, `commissionPercent`) for both active and inactive (`active = false`) categories. Publishing a rate does not change the category's `active` flag, and customer/booking/KYC endpoints still exclude or reject inactive categories (`404 CATEGORY_NOT_FOUND` on customer catalog/bookings).
 - **Rate Ordering Rule**: Any new rate must have an `effectiveFrom` strictly after all existing rate versions and scheduled rate versions; otherwise returns HTTP `400` (`RATE_EFFECTIVE_DATE_INVALID`).
 - **Single Open Rate Invariant**: When an immediate or future rate is published, the preceding open rate's `effective_to` is atomically updated to match the new version's `effective_from`. At most one open-ended rate (`effective_to IS NULL`) exists per category, enforced by database constraint `uq_category_rates_single_open_rate`.
 - **Concurrency Guard**: Synchronized via row-level locking on the category (`SELECT id FROM categories WHERE id = ? FOR UPDATE`). Verified under 8-thread concurrent execution.
@@ -337,7 +358,7 @@ Migration V9 was added to enforce data integrity:
 
 ## Assumptions to Confirm with Team Lead
 
-1. **Category Soft-Deactivation Policy**: When an active category is deactivated (`active = false`), existing approved helpers retain their category skill tags, and in-flight bookings continue to completion. New booking creation and customer dispatch for that category are prohibited.
+1. **Category Soft-Deactivation Policy**: When an active category is deactivated (`active = false`), existing approved helpers retain their category skill tags, and in-flight bookings continue to completion. New booking creation and customer dispatch for that category are prohibited (`404 CATEGORY_NOT_FOUND`), while admins may still update pricing (`POST /api/v1/admin/categories/{id}/rates`) on inactive categories before reactivating them.
 2. **Scheduled Rate Transitions**: The current rate is evaluated dynamically using `effective_from <= NOW() AND (effective_to IS NULL OR effective_to > NOW())`. When the wall-clock time reaches a scheduled rate's `effective_from`, it automatically becomes `CURRENT` without requiring a scheduled cron background job.
 3. **Admin Token Expiration**: Admin access tokens have a lifetime of 15 minutes (`900s`). When the token expires, the client frontend must use the refresh token endpoint (`POST /api/v1/admin/auth/refresh`) to obtain a fresh access token.
 4. **Dashboard Historical Volume**: `payments.paid_at` is the authoritative timestamp for payment volume bucketing. For ledger entries, `created_at` is used.
