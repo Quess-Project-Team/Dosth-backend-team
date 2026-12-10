@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -66,6 +67,16 @@ public class AdminCategoryController {
     ) {
         Long adminId = Long.valueOf(jwt.getSubject());
         return ResponseEntity.ok(adminCategoryService.updateCategory(adminId, id, request));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteCategory(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("id") Long id
+    ) {
+        Long adminId = Long.valueOf(jwt.getSubject());
+        adminCategoryService.deleteCategory(adminId, id);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{id}/rates")

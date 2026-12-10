@@ -32,6 +32,7 @@ Authorization: Bearer <admin-access-token>
 | **C3** | `PATCH` | `/api/v1/admin/categories/{id}` | Update category details or soft-deactivate | `CATEGORY_UPDATED` / `CATEGORY_DEACTIVATED` |
 | **C4** | `GET` | `/api/v1/admin/categories/{id}/rates` | Chronological rate and commission history | — (Read-only) |
 | **C5** | `POST` | `/api/v1/admin/categories/{id}/rates` | Publish and schedule new hourly rates and commissions | `CATEGORY_RATE_PUBLISHED` |
+| **C6** | `DELETE` | `/api/v1/admin/categories/{id}` | Hard-delete an unreferenced category | `CATEGORY_DELETED` |
 
 ---
 
@@ -257,7 +258,7 @@ Partially updates category metadata or modifies active status (soft-deactivation
 ```
 
 ### Soft-Deactivation & Impact Analysis
-- Categories are never hard-deleted to preserve foreign key integrity with historical bookings, helper skills, and KYC category selections.
+- Categories referenced by historical bookings, helper skill mappings, or tasks must be soft-deactivated (`active = false`) rather than hard-deleted. Unreferenced categories (including those with only `category_rates` rate history) may be hard-deleted via `DELETE /api/v1/admin/categories/{id}`.
 - When `active` is changed to `false`, the response includes an `impact` object calculating:
   - `helperCount`: Number of approved helpers currently mapped to this category.
   - `activeBookingCount`: Number of bookings currently in progress (`SEARCHING`, `ASSIGNED`, `EN_ROUTE`, `STARTED`).
@@ -332,6 +333,18 @@ Publishes a new rate version or schedules a future rate version.
 - **Single Open Rate Invariant**: When an immediate or future rate is published, the preceding open rate's `effective_to` is atomically updated to match the new version's `effective_from`. At most one open-ended rate (`effective_to IS NULL`) exists per category, enforced by database constraint `uq_category_rates_single_open_rate`.
 - **Concurrency Guard**: Synchronized via row-level locking on the category (`SELECT id FROM categories WHERE id = ? FOR UPDATE`). Verified under 8-thread concurrent execution.
 - Auditing: Writes `action = 'CATEGORY_RATE_PUBLISHED'` with old and new rate metadata.
+
+---
+
+## C6: Delete Category (`DELETE /api/v1/admin/categories/{id}`)
+
+Hard-deletes an unused category together with its `category_rates` rate history when it is not referenced by any `bookings`, `tasks`, or `helper_categories` rows.
+
+### Responses
+- `204 No Content`: Deletes any `category_rates` rows for the category, hard-deletes the category row, and writes audit log `action = 'CATEGORY_DELETED'`, `entity_type = 'categories'`, `entity_id = <category.id>` with metadata `name`, `active`, and `ratesDeleted`. Category name can be reused afterward.
+- `404 Not Found` (`CATEGORY_NOT_FOUND`): Category ID does not exist.
+- `409 Conflict` (`CATEGORY_IN_USE`): Returned with message `"Category is in use and cannot be deleted. Deactivate it instead."` if referenced by any of `bookings`, `tasks`, or `helper_categories` (checked via explicit queries under a `FOR UPDATE` row lock before any deletes, with `DataIntegrityViolationException` mapped to the same `409`). Both the category row and its rate rows remain intact.
+- `401 Unauthorized` / `403 Forbidden`: Requires active `ADMIN` bearer token.
 
 ---
 

@@ -1,6 +1,7 @@
 package com.dosth.backend.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -87,6 +88,7 @@ class AdminCategoryIntegrationTest {
 
         for (Long cId : createdCategoryIds) {
             jdbcTemplate.update("DELETE FROM helper_categories WHERE category_id = ?", cId);
+            jdbcTemplate.update("DELETE FROM tasks WHERE category_id = ?", cId);
             jdbcTemplate.update("DELETE FROM audit_logs WHERE entity_type = 'categories' AND entity_id = ?", cId);
             jdbcTemplate.update("DELETE FROM category_rates WHERE category_id = ?", cId);
             jdbcTemplate.update("DELETE FROM categories WHERE id = ?", cId);
@@ -683,6 +685,258 @@ class AdminCategoryIntegrationTest {
                                 "estimatedHours": 2.0
                             }
                             """.formatted(inactiveCatId)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CATEGORY_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("Bug_061 - Hard delete unused active/inactive categories, audit log, 404 on repeat, and name reuse")
+    void deleteUnusedActiveAndInactiveCategoriesAllowsNameReuseAndReturns404OnSecondDelete() throws Exception {
+        // 1. Delete unused active category -> 204, row removed, audit logged
+        String activeName = AdminTestSupport.nextCategoryName();
+        MvcResult createdRes = mockMvc.perform(post("/api/v1/admin/categories")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "%s",
+                                "description": "Unused active",
+                                "active": true
+                            }
+                            """.formatted(activeName)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Long activeCatId = objectMapper.readTree(createdRes.getResponse().getContentAsString()).get("id").asLong();
+        createdCategoryIds.add(activeCatId);
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", activeCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        Integer activeRowCount = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM categories WHERE id = ?", Integer.class, activeCatId
+        );
+        assertThat(activeRowCount).isZero();
+
+        Integer auditCount = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM audit_logs WHERE actor_user_id = ? AND action = 'CATEGORY_DELETED' AND entity_type = 'categories' AND entity_id = ?",
+                Integer.class, adminId, activeCatId
+        );
+        assertThat(auditCount).isEqualTo(1);
+
+        // 2. Deleting twice -> second call 404
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", activeCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CATEGORY_NOT_FOUND"));
+
+        // 3. Name can be reused after delete
+        MvcResult recreatedRes = mockMvc.perform(post("/api/v1/admin/categories")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "%s",
+                                "description": "Reused name",
+                                "active": true
+                            }
+                            """.formatted(activeName)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value(activeName))
+                .andReturn();
+        createdCategoryIds.add(objectMapper.readTree(recreatedRes.getResponse().getContentAsString()).get("id").asLong());
+
+        // 4. Delete unused inactive category -> 204 and row gone
+        String inactiveName = AdminTestSupport.nextCategoryName();
+        Long inactiveCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Unused inactive', false, NOW(), NOW()) RETURNING id",
+                Long.class, inactiveName
+        );
+        createdCategoryIds.add(inactiveCatId);
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", inactiveCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        Integer inactiveRowCount = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM categories WHERE id = ?", Integer.class, inactiveCatId
+        );
+        assertThat(inactiveRowCount).isZero();
+    }
+
+    @Test
+    @DisplayName("Bug_061 - Category with only rate rows deletes cleanly with rates; blocking refs return 409 preserving both category and rates")
+    void deleteReferencedCategoryReturns409CategoryInUseAndPreservesRow() throws Exception {
+        // 1. Category with only category_rates rows (no booking/task/helper refs) -> 204, category & rates removed
+        Long rateOnlyCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Rate only', true, NOW(), NOW()) RETURNING id",
+                Long.class, AdminTestSupport.nextCategoryName()
+        );
+        createdCategoryIds.add(rateOnlyCatId);
+        jdbcTemplate.update("""
+            INSERT INTO category_rates (category_id, hourly_rate, minimum_hours, commission_percent, effective_from, effective_to, created_at)
+            VALUES (?, 300.00, 1.00, 15.00, NOW() - INTERVAL '1 day', NOW(), NOW()),
+                   (?, 350.00, 1.00, 15.00, NOW(), NULL, NOW())
+            """, rateOnlyCatId, rateOnlyCatId);
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", rateOnlyCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM categories WHERE id = ?", Integer.class, rateOnlyCatId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM category_rates WHERE category_id = ?", Integer.class, rateOnlyCatId)).isZero();
+        Integer rateAuditRatesDeleted = jdbcTemplate.queryForObject(
+                "SELECT (metadata->>'ratesDeleted')::int FROM audit_logs WHERE actor_user_id = ? AND action = 'CATEGORY_DELETED' AND entity_type = 'categories' AND entity_id = ?",
+                Integer.class, adminId, rateOnlyCatId
+        );
+        assertThat(rateAuditRatesDeleted).isEqualTo(2);
+
+        // 2. Referenced by bookings (+ rate row present) -> 409, BOTH category and rate rows preserved
+        Long bookingCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Booking ref', true, NOW(), NOW()) RETURNING id",
+                Long.class, AdminTestSupport.nextCategoryName()
+        );
+        createdCategoryIds.add(bookingCatId);
+        jdbcTemplate.update("""
+            INSERT INTO category_rates (category_id, hourly_rate, minimum_hours, commission_percent, effective_from, effective_to, created_at)
+            VALUES (?, 200.00, 1.00, 10.00, NOW(), NULL, NOW())
+            """, bookingCatId);
+        long custId = AdminTestSupport.createCustomerUser(jdbcTemplate, "ACTIVE");
+        createdUserIds.add(custId);
+        Long bookingId = jdbcTemplate.queryForObject("""
+            INSERT INTO bookings (customer_id, category_id, booking_type, status, address_text, service_location,
+                                  estimated_hours, hourly_rate_snapshot, minimum_hours_snapshot, commission_percent_snapshot, estimate_amount, created_at, updated_at)
+            VALUES (?, ?, CAST('INSTANT' AS booking_type), CAST('ASSIGNED' AS booking_status), 'Addr',
+                    CAST(ST_SetSRID(ST_MakePoint(85.8, 20.2), 4326) AS geography), 1.0, 200, 1.0, 10, 200, NOW(), NOW())
+            RETURNING id
+            """, Long.class, custId, bookingCatId);
+        createdBookingIds.add(bookingId);
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", bookingCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CATEGORY_IN_USE"))
+                .andExpect(jsonPath("$.message").value("Category is in use and cannot be deleted. Deactivate it instead."));
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM categories WHERE id = ?", Integer.class, bookingCatId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM category_rates WHERE category_id = ?", Integer.class, bookingCatId)).isEqualTo(1);
+
+        // 3. Referenced by helper_categories (+ rate row present) -> 409, BOTH category and rate rows preserved
+        Long helperCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Helper ref', true, NOW(), NOW()) RETURNING id",
+                Long.class, AdminTestSupport.nextCategoryName()
+        );
+        createdCategoryIds.add(helperCatId);
+        jdbcTemplate.update("""
+            INSERT INTO category_rates (category_id, hourly_rate, minimum_hours, commission_percent, effective_from, effective_to, created_at)
+            VALUES (?, 250.00, 1.00, 12.00, NOW(), NULL, NOW())
+            """, helperCatId);
+        long helperId = AdminTestSupport.createHelperUser(jdbcTemplate, "APPROVED");
+        createdUserIds.add(helperId);
+        jdbcTemplate.update("INSERT INTO helper_categories (helper_id, category_id) VALUES (?, ?)", helperId, helperCatId);
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", helperCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CATEGORY_IN_USE"));
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM categories WHERE id = ?", Integer.class, helperCatId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM category_rates WHERE category_id = ?", Integer.class, helperCatId)).isEqualTo(1);
+
+        // 4. Referenced by tasks (+ rate row present) -> 409, BOTH category and rate rows preserved
+        Long taskCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Task ref', true, NOW(), NOW()) RETURNING id",
+                Long.class, AdminTestSupport.nextCategoryName()
+        );
+        createdCategoryIds.add(taskCatId);
+        jdbcTemplate.update("""
+            INSERT INTO category_rates (category_id, hourly_rate, minimum_hours, commission_percent, effective_from, effective_to, created_at)
+            VALUES (?, 275.00, 1.00, 15.00, NOW(), NULL, NOW())
+            """, taskCatId);
+        jdbcTemplate.update("INSERT INTO tasks (category_id, name, description, active, created_at) VALUES (?, 'Sample Task', 'Task desc', true, NOW())", taskCatId);
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", taskCatId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CATEGORY_IN_USE"));
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM categories WHERE id = ?", Integer.class, taskCatId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM category_rates WHERE category_id = ?", Integer.class, taskCatId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Bug_061 - Category created via POST with initial hourly rate (UI flow) can be deleted")
+    void createCategoryWithRateThenDeleteSucceedsWith204() throws Exception {
+        String name = AdminTestSupport.nextCategoryName();
+        MvcResult createRes = mockMvc.perform(post("/api/v1/admin/categories")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "%s",
+                                "description": "Created like UI with initial rate",
+                                "active": true
+                            }
+                            """.formatted(name)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Long catId = objectMapper.readTree(createRes.getResponse().getContentAsString()).get("id").asLong();
+        createdCategoryIds.add(catId);
+
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", catId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": 350.00,
+                                "minimumHours": 1.0,
+                                "commissionPercent": 15.00
+                            }
+                            """))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", catId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM categories WHERE id = ?", Integer.class, catId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM category_rates WHERE category_id = ?", Integer.class, catId)).isZero();
+        Integer ratesDeleted = jdbcTemplate.queryForObject(
+                "SELECT (metadata->>'ratesDeleted')::int FROM audit_logs WHERE actor_user_id = ? AND action = 'CATEGORY_DELETED' AND entity_id = ?",
+                Integer.class, adminId, catId
+        );
+        assertThat(ratesDeleted).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Bug_061 - Delete category handles unknown id (404) and enforces admin authentication/role")
+    void deleteCategoryHandlesUnknownIdAndEnforcesAdminSecurity() throws Exception {
+        Long catId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Security test', true, NOW(), NOW()) RETURNING id",
+                Long.class, AdminTestSupport.nextCategoryName()
+        );
+        createdCategoryIds.add(catId);
+
+        // Unauthenticated -> 401
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", catId))
+                .andExpect(status().isUnauthorized());
+
+        // Customer -> 403
+        long custId = AdminTestSupport.createCustomerUser(jdbcTemplate, "ACTIVE");
+        createdUserIds.add(custId);
+        String custToken = AdminTestSupport.generateToken(jwtEncoder, issuer, appAudience, custId, "CUSTOMER");
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", catId)
+                        .header("Authorization", "Bearer " + custToken))
+                .andExpect(status().isForbidden());
+
+        // Helper -> 403
+        long helperId = AdminTestSupport.createHelperUser(jdbcTemplate, "APPROVED");
+        createdUserIds.add(helperId);
+        String helperToken = AdminTestSupport.generateToken(jwtEncoder, issuer, appAudience, helperId, "HELPER");
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", catId)
+                        .header("Authorization", "Bearer " + helperToken))
+                .andExpect(status().isForbidden());
+
+        // Unknown id -> 404
+        mockMvc.perform(delete("/api/v1/admin/categories/{id}", 999999999L)
+                        .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("CATEGORY_NOT_FOUND"));
     }
