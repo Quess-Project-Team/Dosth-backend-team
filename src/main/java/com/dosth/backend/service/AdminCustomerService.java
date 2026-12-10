@@ -8,6 +8,7 @@ import com.dosth.backend.dto.AdminCustomerSummaryResponse;
 import com.dosth.backend.dto.AdminCustomerUpdateRequest;
 import com.dosth.backend.dto.CustomerStatusSummary;
 import com.dosth.backend.repository.AdminCustomerAuditRepository;
+import com.dosth.backend.validation.CustomerNameValidator;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -129,7 +130,7 @@ public class AdminCustomerService {
 
         String normalizedFullName = null;
         if (request.fullName() != null) {
-            normalizedFullName = AuthInputNormalizer.normalizeName(request.fullName(), "fullName");
+            normalizedFullName = CustomerNameValidator.normalize(request.fullName());
         }
 
         String normalizedEmail = null;

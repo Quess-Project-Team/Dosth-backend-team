@@ -1,6 +1,7 @@
 package com.dosth.backend.service;
 
 import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.ApiFieldError;
 import com.dosth.backend.dto.CustomerMobileDtos.AddressRequest;
 import com.dosth.backend.dto.CustomerMobileDtos.AddressResponse;
 import com.dosth.backend.entity.CustomerAddress;
@@ -14,10 +15,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 public class CustomerAddressService {
+
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("[\\p{Zs}\\s]+");
+    private static final Pattern CITY_PATTERN = Pattern.compile("^(?=.*\\p{L})[\\p{L}\\p{M} .'-]{2,100}$");
+    private static final Pattern POSTAL_CODE_PATTERN = Pattern.compile("^[1-9][0-9]{5}$");
 
     private final CustomerAddressRepository addressRepository;
     private final UserRepository userRepository;
@@ -43,6 +50,8 @@ public class CustomerAddressService {
     public AddressResponse createAddress(Long customerId, AddressRequest request) {
         validateCustomer(customerId);
         validateCoordinates(request.latitude(), request.longitude());
+        NormalizedCityAndPostalCode normalized =
+                normalizeAndValidateCityAndPostalCode(request.city(), request.postalCode());
 
         boolean shouldBeDefault = Boolean.TRUE.equals(request.isDefault());
         if (addressRepository.countByCustomerId(customerId) == 0) {
@@ -59,8 +68,8 @@ public class CustomerAddressService {
                 request.addressLine1().trim(),
                 request.addressLine2() != null ? request.addressLine2().trim() : null,
                 request.landmark() != null ? request.landmark().trim() : null,
-                request.city().trim(),
-                request.postalCode().trim(),
+                normalized.city(),
+                normalized.postalCode(),
                 request.latitude(),
                 request.longitude(),
                 shouldBeDefault,
@@ -75,6 +84,8 @@ public class CustomerAddressService {
     public AddressResponse updateAddress(Long customerId, Long addressId, AddressRequest request) {
         validateCustomer(customerId);
         validateCoordinates(request.latitude(), request.longitude());
+        NormalizedCityAndPostalCode normalized =
+                normalizeAndValidateCityAndPostalCode(request.city(), request.postalCode());
 
         CustomerAddress address = addressRepository.findByIdAndCustomerId(addressId, customerId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ADDRESS_NOT_FOUND", "Saved address not found"));
@@ -88,8 +99,8 @@ public class CustomerAddressService {
         address.setAddressLine1(request.addressLine1().trim());
         address.setAddressLine2(request.addressLine2() != null ? request.addressLine2().trim() : null);
         address.setLandmark(request.landmark() != null ? request.landmark().trim() : null);
-        address.setCity(request.city().trim());
-        address.setPostalCode(request.postalCode().trim());
+        address.setCity(normalized.city());
+        address.setPostalCode(normalized.postalCode());
         address.setLatitude(request.latitude());
         address.setLongitude(request.longitude());
         address.setDefault(shouldBeDefault || address.isDefault());
@@ -124,6 +135,40 @@ public class CustomerAddressService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ACCOUNT_SUSPENDED", "Customer account is not active");
         }
     }
+
+    private NormalizedCityAndPostalCode normalizeAndValidateCityAndPostalCode(
+            String rawCity,
+            String rawPostalCode
+    ) {
+        List<ApiFieldError> fieldErrors = new ArrayList<>();
+
+        String normalizedCity = rawCity == null
+                ? ""
+                : WHITESPACE_PATTERN.matcher(rawCity.trim()).replaceAll(" ");
+        if (!CITY_PATTERN.matcher(normalizedCity).matches()) {
+            fieldErrors.add(new ApiFieldError("city", "Invalid city name"));
+        }
+
+        String normalizedPostalCode = rawPostalCode == null
+                ? ""
+                : WHITESPACE_PATTERN.matcher(rawPostalCode.trim()).replaceAll("");
+        if (!POSTAL_CODE_PATTERN.matcher(normalizedPostalCode).matches()) {
+            fieldErrors.add(new ApiFieldError("postalCode", "Invalid 6-digit Indian postal code"));
+        }
+
+        if (!fieldErrors.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Request validation failed",
+                    fieldErrors
+            );
+        }
+
+        return new NormalizedCityAndPostalCode(normalizedCity, normalizedPostalCode);
+    }
+
+    private record NormalizedCityAndPostalCode(String city, String postalCode) {}
 
     private void validateCoordinates(BigDecimal latitude, BigDecimal longitude) {
         if (latitude == null || latitude.compareTo(new BigDecimal("-90")) < 0 || latitude.compareTo(new BigDecimal("90")) > 0) {
