@@ -71,7 +71,11 @@ Returns real-time marketplace metrics across customer registrations, helper appr
       "SUSPENDED": 5
     },
     "activeAccounts": 275,
-    "newInRange": 12
+    "newInRange": 12,
+    "activeApprovedHelpers": 260,
+    "activePendingHelpers": 10,
+    "suspendedHelpers": 20,
+    "deactivatedHelpers": 15
   },
   "kyc": {
     "pendingReview": 15,
@@ -128,6 +132,22 @@ Returns real-time marketplace metrics across customer registrations, helper appr
 ```
 
 ---
+
+Helper metric definitions (Bug_025):
+
+- `total`: all registered accounts with the HELPER role, including accounts without a profile.
+- `activeAccounts`: all ACTIVE Helper accounts. Its existing meaning is unchanged.
+- `activeApprovedHelpers`: ACTIVE accounts with an APPROVED Helper profile.
+- `activePendingHelpers`: ACTIVE accounts with a PENDING_APPROVAL Helper profile.
+- `suspendedHelpers` / `deactivatedHelpers`: Helper accounts with the corresponding account status, regardless of profile approval.
+- `byApprovalStatus`: profile approval counts across all Helper account statuses; its existing meaning and keys are unchanged.
+- `newInRange`: Helper accounts created within the requested date range. Other Helper counts remain global current snapshots.
+
+The four additional fields are additive. Profile approval does not establish approved KYC applications, usable KYC documents, online presence, or dispatch eligibility. `activePendingHelpers` is distinct from the submitted/in-review KYC queue.
+
+Global counts use a single conditional aggregate over users and their one-to-one profiles. They are independent of directory pagination, search and filters. Consumers using older responses must treat missing new fields as unavailable, not zero or an inferred profile-approval count.
+
+Approved UI mapping preserves existing cards: Dashboard Registered Helpers uses `total`, Active Helpers uses `activeAccounts`, Verified Helpers uses the existing APPROVED profile bucket, and Pending KYC uses the existing submitted/in-review KYC metrics. Helper Management Total, Approved and Deactivated cards use `total`, `activeApprovedHelpers` and `deactivatedHelpers` respectively. No label or layout changes are required.
 
 ## P1: Admin Profile (`GET /api/v1/admin/auth/me`)
 
