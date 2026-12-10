@@ -1,6 +1,7 @@
 package com.dosth.backend.customer;
 
 import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.ApiFieldError;
 import com.dosth.backend.dto.CustomerMobileDtos.AddressRequest;
 import com.dosth.backend.dto.CustomerMobileDtos.AddressResponse;
 import com.dosth.backend.entity.CustomerAddress;
@@ -116,5 +117,127 @@ class CustomerAddressServiceTest {
         addressService.deleteAddress(101L, 10L);
 
         verify(addressRepository).delete(address);
+    }
+
+    @Test
+    void createAddressRejectsInvalidCities() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        for (String invalidCity : List.of("123456", "12345", "A1", "@#$%", "B")) {
+            AddressRequest request = addressRequest(invalidCity, "560001");
+
+            assertThatThrownBy(() -> addressService.createAddress(101L, request))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(e -> {
+                        ApiException apiEx = (ApiException) e;
+                        assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(apiEx.getCode()).isEqualTo("VALIDATION_ERROR");
+                        assertThat(apiEx.getMessage()).isEqualTo("Request validation failed");
+                        assertThat(apiEx.getFieldErrors()).containsExactly(
+                                new ApiFieldError("city", "Invalid city name")
+                        );
+                    });
+        }
+        verify(addressRepository, never()).save(any());
+    }
+
+    @Test
+    void createAddressAcceptsAndNormalizesValidCities() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+        when(addressRepository.countByCustomerId(101L)).thenReturn(1L);
+        when(addressRepository.save(any(CustomerAddress.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        for (String validCity : List.of("Bengaluru", "Navi Mumbai", "St. John's", "Dehradun-Doon", "பெங்களூர்")) {
+            AddressResponse response = addressService.createAddress(101L, addressRequest(validCity, "560001"));
+            assertThat(response.city()).isEqualTo(validCity);
+        }
+
+        AddressResponse trimmed = addressService.createAddress(101L, addressRequest("  Bengaluru  ", "560001"));
+        assertThat(trimmed.city()).isEqualTo("Bengaluru");
+
+        AddressResponse collapsed = addressService.createAddress(101L, addressRequest("Navi   Mumbai", "560001"));
+        assertThat(collapsed.city()).isEqualTo("Navi Mumbai");
+    }
+
+    @Test
+    void createAddressRejectsInvalidPostalCodes() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        for (String invalidPostal : List.of("6000537", "ABCDEF", "56001", "060001", "5600a1")) {
+            AddressRequest request = addressRequest("Bengaluru", invalidPostal);
+
+            assertThatThrownBy(() -> addressService.createAddress(101L, request))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(e -> {
+                        ApiException apiEx = (ApiException) e;
+                        assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(apiEx.getCode()).isEqualTo("VALIDATION_ERROR");
+                        assertThat(apiEx.getMessage()).isEqualTo("Request validation failed");
+                        assertThat(apiEx.getFieldErrors()).containsExactly(
+                                new ApiFieldError("postalCode", "Invalid 6-digit Indian postal code")
+                        );
+                    });
+        }
+        verify(addressRepository, never()).save(any());
+    }
+
+    @Test
+    void createAddressNormalizesValidPostalCodes() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+        when(addressRepository.countByCustomerId(101L)).thenReturn(1L);
+        when(addressRepository.save(any(CustomerAddress.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        for (String validPostal : List.of("560001", " 560001 ", "560 001")) {
+            AddressResponse response = addressService.createAddress(101L, addressRequest("Bengaluru", validPostal));
+            assertThat(response.postalCode()).isEqualTo("560001");
+        }
+    }
+
+    @Test
+    void createAddressCollectsBothCityAndPostalCodeErrors() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        assertThatThrownBy(() -> addressService.createAddress(101L, addressRequest("123456", "ABCDEF")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> {
+                    ApiException apiEx = (ApiException) e;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(apiEx.getCode()).isEqualTo("VALIDATION_ERROR");
+                    assertThat(apiEx.getFieldErrors()).containsExactly(
+                            new ApiFieldError("city", "Invalid city name"),
+                            new ApiFieldError("postalCode", "Invalid 6-digit Indian postal code")
+                    );
+                });
+        verify(addressRepository, never()).save(any());
+    }
+
+    @Test
+    void updateAddressRejectsInvalidCityAndPostalCodeWithoutSaving() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        assertThatThrownBy(() -> addressService.updateAddress(101L, 10L, addressRequest("123456", "6000537")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> {
+                    ApiException apiEx = (ApiException) e;
+                    assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(apiEx.getCode()).isEqualTo("VALIDATION_ERROR");
+                    assertThat(apiEx.getFieldErrors()).hasSize(2);
+                });
+        verify(addressRepository, never()).save(any());
+    }
+
+    private AddressRequest addressRequest(String city, String postalCode) {
+        return new AddressRequest(
+                "HOME",
+                "123 MG Road",
+                null,
+                null,
+                city,
+                postalCode,
+                new BigDecimal("12.9716"),
+                new BigDecimal("77.5946"),
+                false,
+                null
+        );
     }
 }
