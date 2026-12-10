@@ -90,48 +90,35 @@ public class AdminDashboardService {
     }
 
     private AdminDashboardResponse.HelperMetrics getHelperMetrics(OffsetDateTime fromStart, OffsetDateTime toEndExclusive) {
-        Long totalHelpers = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM users WHERE role = 'HELPER'",
-                Long.class
-        );
-
-        Map<String, Long> statusMap = new LinkedHashMap<>();
-        for (String s : List.of("PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED")) {
-            statusMap.put(s, 0L);
-        }
-
-        String sql = """
-            SELECT hp.approval_status::text as status, count(*) as cnt
-            FROM helper_profiles hp
-            JOIN users u ON u.id = hp.user_id
-            WHERE u.role = 'HELPER'
-            GROUP BY hp.approval_status
-            """;
-        jdbcTemplate.query(sql, rs -> {
-            String status = rs.getString("status");
-            if (status != null && statusMap.containsKey(status)) {
-                statusMap.put(status, rs.getLong("cnt"));
-            }
-        });
-
-        Long activeAccounts = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM users WHERE role = 'HELPER' AND status = 'ACTIVE'",
-                Long.class
-        );
-
-        Long newInRange = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM users WHERE role = 'HELPER' AND created_at >= ? AND created_at < ?",
-                Long.class,
-                fromStart,
-                toEndExclusive
-        );
-
-        return new AdminDashboardResponse.HelperMetrics(
-                totalHelpers != null ? totalHelpers : 0L,
-                statusMap,
-                activeAccounts != null ? activeAccounts : 0L,
-                newInRange != null ? newInRange : 0L
-        );
+        // The profile PK makes this a one-to-one join. Do not join KYC documents,
+        // categories, or presence: approval, account activation and availability differ.
+        return jdbcTemplate.queryForObject("""
+                SELECT count(*) AS total,
+                       count(*) FILTER (WHERE u.status = 'ACTIVE') AS active_accounts,
+                       count(*) FILTER (WHERE u.created_at >= ? AND u.created_at < ?) AS new_in_range,
+                       count(*) FILTER (WHERE u.status = 'ACTIVE' AND hp.approval_status = 'APPROVED') AS active_approved,
+                       count(*) FILTER (WHERE u.status = 'ACTIVE' AND hp.approval_status = 'PENDING_APPROVAL') AS active_pending,
+                       count(*) FILTER (WHERE u.status = 'SUSPENDED') AS suspended_accounts,
+                       count(*) FILTER (WHERE u.status = 'DEACTIVATED') AS deactivated_accounts,
+                       count(*) FILTER (WHERE hp.approval_status = 'PENDING_APPROVAL') AS pending_profiles,
+                       count(*) FILTER (WHERE hp.approval_status = 'APPROVED') AS approved_profiles,
+                       count(*) FILTER (WHERE hp.approval_status = 'REJECTED') AS rejected_profiles,
+                       count(*) FILTER (WHERE hp.approval_status = 'SUSPENDED') AS suspended_profiles
+                FROM users u
+                LEFT JOIN helper_profiles hp ON hp.user_id = u.id
+                WHERE u.role = 'HELPER'
+                """, (rs, rowNum) -> {
+                    Map<String, Long> statusMap = new LinkedHashMap<>();
+                    statusMap.put("PENDING_APPROVAL", rs.getLong("pending_profiles"));
+                    statusMap.put("APPROVED", rs.getLong("approved_profiles"));
+                    statusMap.put("REJECTED", rs.getLong("rejected_profiles"));
+                    statusMap.put("SUSPENDED", rs.getLong("suspended_profiles"));
+                    return new AdminDashboardResponse.HelperMetrics(
+                            rs.getLong("total"), statusMap, rs.getLong("active_accounts"),
+                            rs.getLong("new_in_range"), rs.getLong("active_approved"),
+                            rs.getLong("active_pending"), rs.getLong("suspended_accounts"),
+                            rs.getLong("deactivated_accounts"));
+                }, fromStart, toEndExclusive);
     }
 
     private AdminDashboardResponse.KycMetrics getKycMetrics() {

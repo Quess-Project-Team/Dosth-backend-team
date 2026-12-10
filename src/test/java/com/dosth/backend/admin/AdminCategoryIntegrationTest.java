@@ -55,6 +55,9 @@ class AdminCategoryIntegrationTest {
     @Value("${jwt.audience:dosth-admin}")
     private String adminAudience;
 
+    @Value("${jwt.app-audience:dosth-app}")
+    private String appAudience;
+
     private final List<Long> createdUserIds = new ArrayList<>();
     private final List<Long> createdCategoryIds = new ArrayList<>();
     private final List<Long> createdRateIds = new ArrayList<>();
@@ -509,5 +512,178 @@ class AdminCategoryIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value(expectedPreservedName))
                 .andExpect(jsonPath("$.description").value("Updated description only"));
+    }
+
+    @Test
+    @DisplayName("Bug_058/059/060 - Admin can update base rate, commission and min hours on inactive category without reactivating or exposing to customer booking")
+    void publishRatesOnInactiveCategoryPreservesStatusAndCustomerBlock() throws Exception {
+        String inactiveName = AdminTestSupport.nextCategoryName();
+        Long inactiveCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Inactive pricing test', false, NOW(), NOW()) RETURNING id",
+                Long.class, inactiveName
+        );
+        createdCategoryIds.add(inactiveCatId);
+
+        OffsetDateTime t0 = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(10);
+        jdbcTemplate.update("""
+            INSERT INTO category_rates (category_id, hourly_rate, minimum_hours, commission_percent, effective_from, effective_to, created_at)
+            VALUES (?, 250.00, 1.00, 10.00, ?, NULL, NOW())
+            """, inactiveCatId, t0);
+
+        // 1. Update base rate (Bug_058)
+        OffsetDateTime t1 = OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(30);
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", inactiveCatId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": 375.00,
+                                "minimumHours": 1.0,
+                                "commissionPercent": 10.00,
+                                "effectiveFrom": "%s"
+                            }
+                            """.formatted(t1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.publishedRate.hourlyRate").value(375.00))
+                .andExpect(jsonPath("$.publishedRate.minimumHours").value(1.0))
+                .andExpect(jsonPath("$.publishedRate.commissionPercent").value(10.00));
+
+        // 2. Update commission (Bug_059)
+        OffsetDateTime t2 = OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(20);
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", inactiveCatId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": 375.00,
+                                "minimumHours": 1.0,
+                                "commissionPercent": 18.50,
+                                "effectiveFrom": "%s"
+                            }
+                            """.formatted(t2)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.publishedRate.commissionPercent").value(18.50));
+
+        // 3. Update minimum hours (Bug_060)
+        OffsetDateTime t3 = OffsetDateTime.now(ZoneOffset.UTC).minusSeconds(10);
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", inactiveCatId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": 375.00,
+                                "minimumHours": 2.5,
+                                "commissionPercent": 18.50,
+                                "effectiveFrom": "%s"
+                            }
+                            """.formatted(t3)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.publishedRate.minimumHours").value(2.5));
+
+        // 4. Category remains inactive in DB and admin listing reflects updated currentRate
+        Boolean stillActive = jdbcTemplate.queryForObject(
+                "SELECT active FROM categories WHERE id = ?", Boolean.class, inactiveCatId
+        );
+        assertThat(stillActive).isFalse();
+
+        mockMvc.perform(get("/api/v1/admin/categories")
+                        .param("q", inactiveName)
+                        .param("active", "false")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].active").value(false))
+                .andExpect(jsonPath("$.content[0].currentRate.hourlyRate").value(375.00))
+                .andExpect(jsonPath("$.content[0].currentRate.minimumHours").value(2.5))
+                .andExpect(jsonPath("$.content[0].currentRate.commissionPercent").value(18.50));
+
+        // 5. Invalid pricing values still return 400 VALIDATION_ERROR on inactive categories
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", inactiveCatId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": -50.00,
+                                "minimumHours": 1.0,
+                                "commissionPercent": 15.00
+                            }
+                            """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", inactiveCatId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": 300.00,
+                                "minimumHours": 1.3,
+                                "commissionPercent": 15.00
+                            }
+                            """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        // 6. Active category pricing updates still succeed
+        String activeName = AdminTestSupport.nextCategoryName();
+        Long activeCatId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active, created_at, updated_at) VALUES (?, 'Active pricing test', true, NOW(), NOW()) RETURNING id",
+                Long.class, activeName
+        );
+        createdCategoryIds.add(activeCatId);
+
+        mockMvc.perform(post("/api/v1/admin/categories/{id}/rates", activeCatId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "hourlyRate": 450.00,
+                                "minimumHours": 2.0,
+                                "commissionPercent": 14.00
+                            }
+                            """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.publishedRate.hourlyRate").value(450.00))
+                .andExpect(jsonPath("$.publishedRate.minimumHours").value(2.0))
+                .andExpect(jsonPath("$.publishedRate.commissionPercent").value(14.00));
+
+        // 7. Regression guard: customer catalog and booking flows still block inactive categories
+        long custId = AdminTestSupport.createCustomerUser(jdbcTemplate, "ACTIVE");
+        createdUserIds.add(custId);
+        String custToken = AdminTestSupport.generateToken(jwtEncoder, issuer, appAudience, custId, "CUSTOMER");
+
+        mockMvc.perform(get("/api/v1/categories/{id}/form-config", inactiveCatId)
+                        .header("Authorization", "Bearer " + custToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CATEGORY_NOT_FOUND"));
+
+        mockMvc.perform(post("/api/v1/bookings/estimate")
+                        .header("Authorization", "Bearer " + custToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "categoryId": %d,
+                                "latitude": 12.9716,
+                                "longitude": 77.5946,
+                                "estimatedHours": 2.0
+                            }
+                            """.formatted(inactiveCatId)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CATEGORY_NOT_FOUND"));
+
+        mockMvc.perform(post("/api/v1/bookings")
+                        .header("Authorization", "Bearer " + custToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "categoryId": %d,
+                                "addressText": "123 MG Road",
+                                "latitude": 12.9716,
+                                "longitude": 77.5946,
+                                "estimatedHours": 2.0
+                            }
+                            """.formatted(inactiveCatId)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CATEGORY_NOT_FOUND"));
     }
 }

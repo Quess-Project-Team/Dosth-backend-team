@@ -300,16 +300,11 @@ public class AdminCategoryService {
 
     @Transactional
     public AdminPublishRateResponse publishRate(Long adminUserId, Long categoryId, AdminPublishRateRequest request) {
-        // 1. Lock category row
+        // 1. Lock category row (active and inactive categories may both have pricing published)
         String categorySql = "SELECT id, name, active FROM categories WHERE id = ? FOR UPDATE";
         List<Map<String, Object>> categories = jdbcTemplate.queryForList(categorySql, categoryId);
         if (categories.isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found");
-        }
-
-        boolean active = (Boolean) categories.get(0).get("active");
-        if (!active) {
-            throw new ApiException(HttpStatus.CONFLICT, "CATEGORY_INACTIVE", "Cannot publish rate for an inactive category");
         }
 
         // 2. Validate rate multiples
