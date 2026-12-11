@@ -9,6 +9,11 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.HashSet;
+import java.util.Collections;
+import java.util.ArrayList;
+import com.dosth.backend.common.exception.ApiException;
+import org.springframework.http.HttpStatus;
 
 @Repository
 public class CustomerCatalogRepository {
@@ -29,6 +34,7 @@ public class CustomerCatalogRepository {
                 SELECT hourly_rate, minimum_hours
                 FROM category_rates cr
                 WHERE cr.category_id = c.id
+                  AND cr.effective_from <= now()
                   AND (cr.effective_to IS NULL OR cr.effective_to > now())
                 ORDER BY cr.effective_from DESC
                 LIMIT 1
@@ -57,6 +63,7 @@ public class CustomerCatalogRepository {
                 SELECT hourly_rate, minimum_hours
                 FROM category_rates cr
                 WHERE cr.category_id = c.id
+                  AND cr.effective_from <= now()
                   AND (cr.effective_to IS NULL OR cr.effective_to > now())
                 ORDER BY cr.effective_from DESC
                 LIMIT 1
@@ -91,6 +98,20 @@ public class CustomerCatalogRepository {
         ), categoryId);
     }
 
+    /** Lock the selected active tasks until the caller's booking transaction commits. */
+    public void validateTasks(Long categoryId,List<Long> taskIds) {
+        if(taskIds==null||taskIds.isEmpty())return;
+        if(taskIds.size()>100||taskIds.stream().anyMatch(id->id==null||id<=0)
+                ||new HashSet<>(taskIds).size()!=taskIds.size())throw invalidTasks();
+        String placeholders=String.join(",",Collections.nCopies(taskIds.size(),"?"));
+        List<Object> args=new ArrayList<>(taskIds);args.add(categoryId);
+        var valid=jdbc.query("SELECT id FROM tasks WHERE id IN ("+placeholders+") AND category_id=? AND active FOR SHARE",
+                (rs,n)->rs.getLong(1),args.toArray());
+        if(valid.size()!=taskIds.size())throw invalidTasks();
+    }
+    private ApiException invalidTasks(){return new ApiException(HttpStatus.BAD_REQUEST,"INVALID_TASK_SELECTION",
+            "Select up to 100 unique active tasks belonging to the requested service category");}
+
     public Optional<CategoryFormConfigResponse> getCategoryFormConfig(Long categoryId) {
         String sql = """
             SELECT c.id, c.name,
@@ -102,6 +123,7 @@ public class CustomerCatalogRepository {
                 SELECT hourly_rate, minimum_hours, commission_percent
                 FROM category_rates cr
                 WHERE cr.category_id = c.id
+                  AND cr.effective_from <= now()
                   AND (cr.effective_to IS NULL OR cr.effective_to > now())
                 ORDER BY cr.effective_from DESC
                 LIMIT 1
