@@ -10,6 +10,7 @@ import com.dosth.backend.entity.UserRole;
 import com.dosth.backend.entity.UserStatus;
 import com.dosth.backend.repository.CustomerAddressRepository;
 import com.dosth.backend.repository.UserRepository;
+import com.dosth.backend.validation.IndianPinCodeValidator;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,7 +25,6 @@ public class CustomerAddressService {
 
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("[\\p{Zs}\\s]+");
     private static final Pattern CITY_PATTERN = Pattern.compile("^(?=.*\\p{L})[\\p{L}\\p{M} .'-]{2,100}$");
-    private static final Pattern POSTAL_CODE_PATTERN = Pattern.compile("^[1-9][0-9]{5}$");
 
     private final CustomerAddressRepository addressRepository;
     private final UserRepository userRepository;
@@ -152,7 +152,8 @@ public class CustomerAddressService {
         String normalizedPostalCode = rawPostalCode == null
                 ? ""
                 : WHITESPACE_PATTERN.matcher(rawPostalCode.trim()).replaceAll("");
-        if (!POSTAL_CODE_PATTERN.matcher(normalizedPostalCode).matches()) {
+        if (!IndianPinCodeValidator.hasValidFormat(normalizedPostalCode)
+                || !IndianPinCodeValidator.isValid(normalizedPostalCode)) {
             fieldErrors.add(new ApiFieldError("postalCode", "Invalid 6-digit Indian postal code"));
         }
 

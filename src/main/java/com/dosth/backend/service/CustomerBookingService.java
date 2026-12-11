@@ -105,6 +105,8 @@ public class CustomerBookingService {
         CategoryFormConfigResponse config = catalogRepository.getCategoryFormConfig(request.categoryId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found or inactive"));
 
+        catalogRepository.validateTasks(request.categoryId(),request.taskIds());
+
         if (request.latitude() == null || request.longitude() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_COORDINATES", "Latitude and longitude are required");
         }
@@ -199,6 +201,9 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
         }
 
+        if(request==null||request.reason()==null||request.reason().isBlank()||request.reason().length()>500)
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REASON","A cancellation reason of at most 500 characters is required");
+        if("CANCELLED".equals(booking.status()))return booking;
         if (!Set.of("SEARCHING", "ASSIGNED").contains(booking.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "CANNOT_CANCEL", "Booking in status " + booking.status() + " cannot be cancelled");
         }
@@ -245,13 +250,22 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "JOB_OTP_SERVICE_UNAVAILABLE",
                     "Job-start OTP workflow is not enabled");
         }
-        var issued = jobService.issueStartOtp(authentication, bookingId);
+        var issued = jobService.getOrIssueStartOtp(authentication, bookingId);
         return new CustomerJobStartOtpResponse(
                 bookingId,
                 issued.code(),
                 issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),
                 "Share this code with your helper upon arrival"
         );
+    }
+
+    @Transactional
+    public CustomerJobStartOtpResponse regenerateJobStartCode(Authentication authentication,Long customerId,long bookingId) {
+        getBookingDetails(customerId,bookingId);
+        HelperJobService service=helperJobService.getIfAvailable();
+        if(service==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_SERVICE_UNAVAILABLE","Job-start OTP workflow is not enabled");
+        var issued=service.issueStartOtp(authentication,bookingId);
+        return new CustomerJobStartOtpResponse(bookingId,issued.code(),issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),"Share this code with your helper upon arrival");
     }
 
     @Transactional(readOnly = true)
