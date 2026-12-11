@@ -59,12 +59,6 @@ try {
     # Maven clean must not delete its own open log on Windows.
     $executionLog = Join-Path ([IO.Path]::GetTempPath()) "dosth-helper-tests-$runId.log"
     $arguments = @('-B', '-l', $executionLog)
-    # Unpublished migration revisions must not repair or overwrite an earlier test schema.
-    # JVM properties affect this Maven run only; DynamicPropertySource test schemas retain priority.
-    $reviewSchema = 'dosth_review_' + [Guid]::NewGuid().ToString('N')
-    $arguments += "-Dspring.datasource.url=$TestDatabaseUrl`?currentSchema=$reviewSchema,public"
-    $arguments += "-Dspring.flyway.schemas=$reviewSchema"
-    $arguments += "-Dspring.flyway.default-schema=$reviewSchema"
     if (-not $AllowDependencyDownload) { $arguments = @('-o') + $arguments }
     if ($Tests) { $arguments += "-Dtest=$Tests" }
     if ($Clean) { $arguments += 'clean' }
