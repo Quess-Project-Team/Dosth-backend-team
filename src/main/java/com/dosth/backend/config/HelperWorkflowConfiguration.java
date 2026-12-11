@@ -16,6 +16,12 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
 public class HelperWorkflowConfiguration {
     @Bean @DependsOnDatabaseInitialization
+    @ConditionalOnProperty(name="helper.workflows.lifecycle.enabled",havingValue="true")
+    public Object helperLifecycleSchemaGuard(JdbcTemplate jdbc){
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM flyway_schema_history WHERE version='14' AND success)",Boolean.class)))throw new IllegalStateException("Assignment lifecycle requires coordinated V14 migration");
+        return new Object();
+    }
+    @Bean @DependsOnDatabaseInitialization
     @ConditionalOnProperty(name="helper.workflows.fanout.enabled",havingValue="true")
     public Object helperFanoutSchemaGuard(JdbcTemplate jdbc){
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM flyway_schema_history WHERE version='13' AND success)",Boolean.class)))
@@ -40,7 +46,7 @@ public class HelperWorkflowConfiguration {
         // Exact scoped routes; the existing shared Bill and Payment security chains retain ownership.
         http.securityMatcher("/api/v1/helpers/me/job-requests","/api/v1/helpers/me/availability-windows","/api/v1/helpers/events",
             "/api/v1/bookings","/api/v1/bookings/{id}","/api/v1/bookings/{id}/accept","/api/v1/bookings/{id}/reject",
-            "/api/v1/bookings/{id}/en-route","/api/v1/bookings/{id}/arrived","/api/v1/bookings/{id}/cancel",
+            "/api/v1/bookings/{id}/en-route","/api/v1/bookings/{id}/arrived","/api/v1/bookings/{id}/cancel","/api/v1/bookings/{id}/assignment-cancellations","/api/v1/bookings/{id}/support-termination-requests",
             "/api/v1/bookings/{id}/start","/api/v1/bookings/{id}/complete","/api/v1/bookings/{id}/overtime-requests",
             "/api/v1/bookings/{id}/rating","/api/v1/bookings/{id}/disputes","/api/v1/me/devices/{installationId}")
             .cors(cors -> cors.configurationSource(corsConfigurationSource))

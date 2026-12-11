@@ -11,10 +11,13 @@ import org.springframework.stereotype.Component;
 public class HelperWorkflowRecovery {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperFanoutService fanout;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingAssignmentLifecycle lifecycle;
     private final JdbcTemplate jdbc;private final HelperDispatchService dispatch;
     public HelperWorkflowRecovery(JdbcTemplate jdbc,HelperDispatchService dispatch){this.jdbc=jdbc;this.dispatch=dispatch;}
     @Scheduled(initialDelayString="${helper.workflows.recovery-delay-ms:10000}",fixedDelayString="${helper.workflows.recovery-delay-ms:10000}")
     public void recover(){
+        if(lifecycle!=null)lifecycle.recoverExpiredSearches();
         if(fanout!=null)fanout.recover();
         var expired=jdbc.query("SELECT booking_id FROM helper_dispatch_attempts WHERE status='OPEN' AND expires_at<=now() ORDER BY expires_at LIMIT 50",(r,n)->r.getLong(1));
         for(long id:expired)dispatch.timeout(id);

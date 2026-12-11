@@ -18,7 +18,11 @@ public final class HelperWorkflowDtos {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,
             String status,String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,
-            BigDecimal hourlyRate,Instant startedAt,Instant endedAt){}
+            BigDecimal hourlyRate,Instant startedAt,Instant endedAt,int assignmentGeneration){
+        public Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,String status,
+                String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,BigDecimal hourlyRate,
+                Instant startedAt,Instant endedAt){this(id,customerId,helperId,categoryId,category,bookingType,status,address,latitude,longitude,scheduledAt,estimatedHours,hourlyRate,startedAt,endedAt,0);}
+    }
     public record Page<T>(List<T> content,int page,int size,long totalElements,String dateBasis,String zone,java.time.LocalDate from,java.time.LocalDate to){
         public Page(List<T> content,int page,int size,long totalElements){this(content,page,size,totalElements,null,null,null,null);}
     }
@@ -49,6 +53,9 @@ public final class HelperWorkflowDtos {
     public record Rating(@Min(1) @Max(5) int score,@Size(max=2000) String comment){}
     public record Dispute(@NotBlank @Size(max=2000) String description){}
     public record Cancel(@NotBlank @Size(max=500) String reason){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record AssignmentCancellation(@NotBlank @Size(max=500) String reason,@NotNull @Min(0) Integer expectedGeneration,
+            @NotBlank @Pattern(regexp="NORMAL|EXCEPTIONAL|CUSTOMER_NO_SHOW") String kind){}
     public record Device(@NotBlank @Pattern(regexp="ANDROID|IOS") String platform,
             @Size(max=2048) String token,@NotNull Boolean active){
         @Override public String toString(){return "Device[REDACTED]";}
@@ -57,11 +64,14 @@ public final class HelperWorkflowDtos {
     public record Created(long id){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt,
-            Instant serverTime,int schemaVersion,String reconcilePath,String deliverySemantics){
+            Instant serverTime,int schemaVersion,String reconcilePath,String deliverySemantics,int assignmentGeneration){
         public Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt){
+            this(eventId,recipientUserId,bookingId,type,occurredAt,0);
+        }
+        public Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt,int assignmentGeneration){
             this(eventId,recipientUserId,bookingId,type,occurredAt,Instant.now(),1,
                 type.startsWith("dispatch.")?"/api/v1/helpers/me/job-requests":"/api/v1/bookings/"+bookingId,
-                "AT_LEAST_ONCE_REST_AUTHORITATIVE");
+                "AT_LEAST_ONCE_REST_AUTHORITATIVE",assignmentGeneration);
         }
     }
 }

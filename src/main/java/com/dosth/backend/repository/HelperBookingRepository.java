@@ -18,6 +18,8 @@ public class HelperBookingRepository {
         FROM bookings b JOIN categories c ON c.id=b.category_id LEFT JOIN job_sessions s ON s.booking_id=b.id
         """;
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperWorkflowProperties policy;
     public HelperBookingRepository(JdbcTemplate jdbc){this.jdbc=jdbc;}
     public Booking find(long id,boolean lock){
         if(id<=0)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_BOOKING","A positive booking ID is required");
@@ -49,13 +51,14 @@ public class HelperBookingRepository {
         if(changed!=1)throw conflict();
     }
     public void event(long booking,long actor,String type,Instant now){
-        jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at) VALUES (?,?,?,?)",booking,actor,type,at(now));
+        if(policy!=null&&policy.lifecycle().enabled())jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at,assignment_generation) SELECT id,?,?,?,assignment_generation FROM bookings WHERE id=?",actor,type,at(now),booking);
+        else jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at) VALUES (?,?,?,?)",booking,actor,type,at(now));
         jdbc.update("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES (?,?,'BOOKING',?)",actor,"HELPER_"+type,booking);
     }
     public static OffsetDateTime at(Instant instant){return instant.atOffset(ZoneOffset.UTC);}
     public static ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"BOOKING_CONFLICT","Booking is no longer in the required state");}
     private Booking map(ResultSet r,int n)throws SQLException{
-        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"));
+        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"),policy!=null&&policy.lifecycle().enabled()?r.getInt("assignment_generation"):0);
     }
     private Instant time(ResultSet r,String field)throws SQLException{var t=r.getObject(field,OffsetDateTime.class);return t==null?null:t.toInstant();}
     private static class HelperAccess{static ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking is unavailable");}}

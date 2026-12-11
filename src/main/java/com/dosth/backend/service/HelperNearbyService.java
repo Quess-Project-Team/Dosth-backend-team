@@ -31,6 +31,8 @@ public class HelperNearbyService {
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperDispatchDiagnostics diagnostics;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperWorkflowProperties workflowPolicy;
     public HelperNearbyService(JdbcTemplate jdbc,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,
             HelperMobileProperties properties,@Qualifier("helperMobileClock") Clock clock){
         this.jdbc=jdbc;this.eligibility=eligibility;this.presence=presence;this.properties=properties;this.clock=clock;
@@ -43,15 +45,19 @@ public class HelperNearbyService {
                 ||!Double.isFinite(latitude)||Math.abs(latitude)>90||!Double.isFinite(longitude)||Math.abs(longitude)>180)
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_MATCHING_QUERY","Invalid fan-out page");
         Instant now=clock.instant();long began=System.nanoTime();Map<String,Long> counts=new TreeMap<>();
+        String exclusions=workflowPolicy!=null&&workflowPolicy.lifecycle().enabled()?
+            " AND o.assignment_generation=(SELECT assignment_generation FROM bookings WHERE id="+booking+")":"";
+        String cancelling=workflowPolicy!=null&&workflowPolicy.lifecycle().enabled()?
+            " AND NOT EXISTS(SELECT 1 FROM booking_assignment_history x WHERE x.booking_id="+booking+" AND x.helper_id=h.user_id AND x.status='CANCELLED')":"";
         var ids=jdbc.query("""
             SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id
             JOIN helper_categories hc ON hc.helper_id=h.user_id JOIN categories c ON c.id=hc.category_id
             JOIN helper_locations l ON l.helper_id=h.user_id
             WHERE hc.category_id=? AND c.active AND u.role='HELPER' AND u.status='ACTIVE' AND h.approval_status='APPROVED'
               AND l.updated_at>=? AND h.user_id>? AND h.user_id<=?
-              AND NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.booking_id=? AND o.helper_id=h.user_id)
+              AND NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.booking_id=? AND o.helper_id=h.user_id %s) %s
             ORDER BY h.user_id LIMIT ?
-            """,(r,n)->r.getLong(1),category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC),after,upper,booking,size);
+            """.formatted(exclusions,cancelling),(r,n)->r.getLong(1),category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC),after,upper,booking,size);
         long cursor=ids.size()<size?upper:ids.getLast();
         List<Position> positions=new ArrayList<>();
         for(long id:ids){

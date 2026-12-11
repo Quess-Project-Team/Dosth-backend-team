@@ -28,6 +28,8 @@ public class HelperDispatchService {
     private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperFanoutService fanout;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingAssignmentLifecycle lifecycle;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -38,6 +40,7 @@ public class HelperDispatchService {
         long helper=actors.requireOperationalHelper(auth,false);if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Invalid pagination");
         String from=" FROM helper_job_offers o JOIN bookings b ON b.id=o.booking_id JOIN categories c ON c.id=b.category_id WHERE o.helper_id=?";
         if(fanout!=null&&fanout.enabled())from+=" AND (o.status<>'PENDING' OR EXISTS(SELECT 1 FROM helper_dispatch_attempts a WHERE a.id=o.attempt_id AND a.fanout_complete))";
+        if(lifecycle!=null&&lifecycle.enabled())from+=" AND (o.status<>'PENDING' OR o.assignment_generation=b.assignment_generation)";
         if(actionableOnly)from+=" AND o.status='PENDING' AND o.expires_at>now() AND b.status='SEARCHING'";
         long total=jdbc.queryForObject("SELECT count(*)"+from,Long.class,helper);
         Instant now=clock.instant();
@@ -112,17 +115,27 @@ public class HelperDispatchService {
         Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
         if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
         if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
+        if(lifecycle!=null&&lifecycle.enabled()&&lifecycle.searchExpired(bookingId,now))throw new ApiException(HttpStatus.CONFLICT,"SEARCH_BUDGET_EXHAUSTED","The booking search window has ended");
         if(fanout!=null&&fanout.preparing(bookingId))throw new ApiException(HttpStatus.CONFLICT,"DISPATCH_ROUND_PREPARING","The dispatch round is still preparing offers; reconcile and retry");
         var current=presence.read(helper,now);
         if(!eligibility.check(helper).eligible()||!current.online()||current.location()==null||!current.location().freshUntil().isAfter(now))
             throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An online approved Helper with a fresh location is required");
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE helper_id=? AND category_id=? AND c.active)",Boolean.class,helper,b.categoryId())))throw conflict();
         var offered=ownOffer(helper,b.id());
+        if(lifecycle!=null&&lifecycle.enabled()&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE id=? AND assignment_generation=?)",Boolean.class,offered.id(),b.assignmentGeneration())))throw offerUnavailable(offered,now);
         if(fanout!=null&&fanout.enabled()&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers o JOIN helper_dispatch_attempts a ON a.id=o.attempt_id WHERE o.id=? AND a.status='OPEN' AND a.fanout_complete)",Boolean.class,offered.id())))throw offerUnavailable(offered,now);
         if(!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
         Long offer=offered.id();
         schedules.reserve(helper,b,now);
         int won=jdbc.update("UPDATE bookings SET helper_id=?,status='ASSIGNED',assigned_at=?,updated_at=? WHERE id=? AND status='SEARCHING' AND helper_id IS NULL",helper,at(now),at(now),b.id());if(won!=1)throw conflict();
+        if(lifecycle!=null&&lifecycle.enabled()){
+            lifecycle.stopSearch(b.id(),now);
+            jdbc.update("""
+                INSERT INTO booking_assignment_history(booking_id,assignment_generation,helper_id,assigned_at,status,occupied_start,occupied_end)
+                SELECT b.id,b.assignment_generation,b.helper_id,b.assigned_at,'ASSIGNED',r.occupied_start,r.occupied_end
+                FROM bookings b JOIN helper_booking_reservations r ON r.booking_id=b.id WHERE b.id=? ON CONFLICT DO NOTHING
+                """,b.id());
+        }
         jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
         withdraw(b.id(),helper,now);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='ASSIGNED' WHERE booking_id=? AND status='OPEN'",b.id());
