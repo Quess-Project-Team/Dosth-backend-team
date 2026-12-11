@@ -53,7 +53,10 @@ public class KycPersonalValidator {
         }
         if((field.equals("city")||field.equals("state"))&&value.codePoints().allMatch(c->isNumber(c)||Character.isSpaceChar(c)))
             return "A geographical name cannot contain only numbers";
-        if(field.equals("pin_code")&&!value.matches("[1-9][0-9]{5}"))return "A six-digit Indian PIN is required";
+        if(field.equals("pin_code")){
+            if(!IndianPinCodeValidator.hasValidFormat(value))return "A six-digit Indian PIN is required";
+            if(!IndianPinCodeValidator.isValid(value))return "Enter a valid Indian PIN code";
+        }
         if(field.equals("date_of_birth")){
             try{
                 LocalDate date=LocalDate.parse(value),today=LocalDate.now(clock);

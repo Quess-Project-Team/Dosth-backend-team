@@ -363,7 +363,11 @@ Authenticated Customers (`ACTIVE`) manage saved service addresses via:
 - `addressLine1` (required, max 250): trimmed.
 - `addressLine2`, `landmark` (optional, max 250 each): trimmed when provided.
 - `city` (required, 2–100 chars): trimmed and internal whitespace collapsed to a single space. Must contain at least one Unicode letter and only letters (`\p{L}`), combining marks (`\p{M}`), spaces, dots (`.`), hyphens (`-`), or apostrophes (`'`): `^(?=.*\p{L})[\p{L}\p{M} .'-]{2,100}$`.
-- `postalCode` (required): trimmed and all whitespace removed; must match a 6-digit Indian PIN starting with `1`–`9`: `^[1-9][0-9]{5}$` (for example `"560 001"` is stored as `"560001"`).
+- `postalCode` (required): trimmed and all whitespace removed (for example `"560 001"` is stored as `"560001"`). Must pass Indian civilian PIN format rules:
+  - 6 ASCII digits starting with `1`–`8` (`0` is invalid; `9` is reserved for the Army Postal Service / Field Post Offices)
+  - No six identical digits (e.g. `111111`, `222222`, ..., `888888`)
+  - No ascending or descending consecutive six-digit runs (e.g. `123456`, `234567`, `654321`, `543210`)
+  - Note: this validates the PIN format only, not whether the PIN is actually assigned to a post office. Invalid values return `400 VALIDATION_ERROR` with `fieldErrors` entry `postalCode`: `"Invalid 6-digit Indian postal code"`.
 - `latitude` (required, `-90.0` to `90.0`) & `longitude` (required, `-180.0` to `180.0`).
 - `isDefault` (optional boolean), `bookingInstructions` (optional, max 1000, trimmed).
 
