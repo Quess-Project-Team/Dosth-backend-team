@@ -775,6 +775,26 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isZero();
         assertThat(jobs.cancel(auth(h,"HELPER"),b,"Retry after rollback").status()).isEqualTo("CANCELLED");
     }
+    @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"HELPER,false","HELPER,true","CUSTOMER,false","CUSTOMER,true"})
+    void cancellationInvalidatesEncryptedDisplayOnlyAfterCommit(String role,boolean rollback){
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        var code=jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b);
+        String pattern="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:display:"+b+":*";
+        var copies=redis.keys(pattern);assertThat(copies).hasSize(1);
+        new TransactionTemplate(transactions).executeWithoutResult(tx->{
+            if(role.equals("HELPER"))jobs.cancel(auth(h,"HELPER"),b,"Cannot attend");
+            else context.getBean(CustomerBookingService.class).cancelBooking(customer,b,new com.dosth.backend.dto.CustomerMobileDtos.BookingCancellationRequest("Cannot attend"));
+            assertThat(redis.hasKey(copies.iterator().next())).isTrue();
+            if(rollback)tx.setRollbackOnly();
+        });
+        assertThat(redis.hasKey(copies.iterator().next())).isEqualTo(rollback);
+        if(rollback)assertThat(jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b)).isEqualTo(code);
+        else{
+            assertThatThrownBy(()->jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+            jobs.cancel(auth(h,"HELPER"),b,"Retry");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        }
+    }
     @Test void overtimeExpiryIsDurableAndRepeatedCustomerDecisionsDoNotExtendAgain(){
         long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,code.code());
         var approved=overtime.request(auth(h,"HELPER"),b,30);overtime.decide(auth(customer,"CUSTOMER"),b,approved.id(),true);

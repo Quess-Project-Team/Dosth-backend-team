@@ -65,6 +65,17 @@ public class HelperJobOtpVault {
             return code;
         }catch(Exception e){throw unavailable();}
     }
+    /** Delete only the committed verifier's display copy; rollback retains the active code. */
+    public void invalidateAfterCommit(long booking,String verifier){
+        if(!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+            throw new IllegalStateException("OTP invalidation requires a transaction");
+        final String storage;
+        try{storage=storageKey(booking,verifier);}catch(Exception failure){throw unavailable();}
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization(){
+                @Override public void afterCommit(){redis.delete(storage);}
+            });
+    }
     private Cipher cipher(int mode,byte[] nonce,long booking,String verifier)throws Exception {
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(mode,key,new GCMParameterSpec(128,nonce));
         cipher.updateAAD(("job-otp:v1:"+booking+":"+verifier).getBytes(StandardCharsets.UTF_8));return cipher;
