@@ -64,6 +64,12 @@ public class CustomerBookingController {
         return ResponseEntity.ok(bookingService.getJobStartCode(authentication, customerId, id));
     }
 
+    @PostMapping("/{id}/start-code/regenerate")
+    public ResponseEntity<CustomerJobStartOtpResponse> regenerateStartCode(@AuthenticationPrincipal Jwt jwt,Authentication authentication,@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(bookingService.regenerateJobStartCode(authentication,Long.valueOf(jwt.getSubject()),id));
+    }
+
     @GetMapping("/{id}/overtime-request")
     public ResponseEntity<CustomerOvertimeResponse> getPendingOvertime(
             @AuthenticationPrincipal Jwt jwt,

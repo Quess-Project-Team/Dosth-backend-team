@@ -32,6 +32,10 @@ public class CustomerBookingService {
     private final ObjectProvider<HelperJobService> helperJobService;
     private final ObjectProvider<HelperOvertimeService> helperOvertimeService;
     private final JdbcTemplate jdbcTemplate;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperDispatchService dispatch;
+    @org.springframework.beans.factory.annotation.Value("${helper.workflows.automatic-dispatch:false}")
+    private boolean automaticDispatch;
 
     public CustomerBookingService(
             CustomerBookingRepository bookingRepository,
@@ -101,6 +105,8 @@ public class CustomerBookingService {
         CategoryFormConfigResponse config = catalogRepository.getCategoryFormConfig(request.categoryId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found or inactive"));
 
+        catalogRepository.validateTasks(request.categoryId(),request.taskIds());
+
         if (request.latitude() == null || request.longitude() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_COORDINATES", "Latitude and longitude are required");
         }
@@ -145,6 +151,8 @@ public class CustomerBookingService {
                 request.taskIds()
         );
 
+        // request() joins this transaction; the broker sees only committed durable intent.
+        if(automaticDispatch&&dispatch!=null)dispatch.request(bookingId);
         return bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BOOKING_FAILED", "Failed to retrieve created booking"));
     }
@@ -242,13 +250,22 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "JOB_OTP_SERVICE_UNAVAILABLE",
                     "Job-start OTP workflow is not enabled");
         }
-        var issued = jobService.issueStartOtp(authentication, bookingId);
+        var issued = jobService.getOrIssueStartOtp(authentication, bookingId);
         return new CustomerJobStartOtpResponse(
                 bookingId,
                 issued.code(),
                 issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),
                 "Share this code with your helper upon arrival"
         );
+    }
+
+    @Transactional
+    public CustomerJobStartOtpResponse regenerateJobStartCode(Authentication authentication,Long customerId,long bookingId) {
+        getBookingDetails(customerId,bookingId);
+        HelperJobService service=helperJobService.getIfAvailable();
+        if(service==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_SERVICE_UNAVAILABLE","Job-start OTP workflow is not enabled");
+        var issued=service.issueStartOtp(authentication,bookingId);
+        return new CustomerJobStartOtpResponse(bookingId,issued.code(),issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),"Share this code with your helper upon arrival");
     }
 
     @Transactional(readOnly = true)

@@ -31,17 +31,19 @@ public class HelperJobService {
     private final HelperJobOtpGuard otpGuard;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingCancellationCleanup cancellationCleanup;
+    private final HelperJobOtpVault otpVault;
     private final BillService bills;
     private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
     public HelperJobService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             HelperWorkflowEvents events,HelperDispatchService dispatch,HelperWorkflowProperties policy,
             PasswordEncoder passwords,@Qualifier("helperMobileClock") Clock clock,HelperJobOtpGuard otpGuard,
-            org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery,BillService bills){
+            org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery,BillService bills,HelperJobOtpVault otpVault){
         this.jdbc=jdbc;this.bookings=bookings;this.actors=actors;this.events=events;this.dispatch=dispatch;
         this.policy=policy;this.passwords=passwords;this.clock=clock;
         this.otpGuard=otpGuard;this.otpDelivery=otpDelivery;
         this.bills=bills;
+        this.otpVault=otpVault;
     }
     @Transactional public Booking details(Authentication auth,long id){return bookings.owned(actors.operationalParticipant(auth,false),id,false);}
     @Transactional public Page<Booking> list(Authentication auth,int page,int size,String state){return bookings.list(actors.operationalParticipant(auth,false),page,size,state);}
@@ -72,7 +74,23 @@ public class HelperJobService {
         catch(RuntimeException failure){throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DELIVERY_UNAVAILABLE","Customer job code delivery could not be accepted");}
         return new OtpDeliveryResult("PROVIDER_ACCEPTED",issued.expiresAt());
     }
-    /** Customer Booking integration hook. The caller must deliver only to the authenticated Customer. */
+    /** Compatibility: issue once on the first legacy GET; subsequent polling is read-only. */
+    @Transactional public IssuedOtp getOrIssueStartOtp(Authentication customer,long id){
+        var actor=actors.operationalParticipant(customer,false);
+        if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        var b=bookings.owned(actor,id,true);
+        if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
+        var sessions=jdbc.queryForList("SELECT start_otp_hash,otp_expires_at,otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
+        if(sessions.isEmpty())return issueStartOtp(customer,id);
+        var session=sessions.getFirst();
+        if(session.get("otp_locked_at")!=null||session.get("otp_verified_at")!=null||session.get("start_otp_hash")==null)throw conflict();
+        Instant expiry=session.get("otp_expires_at")==null?Instant.EPOCH:((java.sql.Timestamp)session.get("otp_expires_at")).toInstant();
+        if(!expiry.isAfter(clock.instant()))throw new ApiException(HttpStatus.CONFLICT,"JOB_OTP_EXPIRED","Explicitly regenerate the expired job code");
+        String verifier=(String)session.get("start_otp_hash");String code=otpVault.read(id,verifier);
+        if(!passwords.matches(id+":"+code,verifier))throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_DISPLAY_UNAVAILABLE","The active job code cannot be retrieved");
+        return new IssuedOtp(code,expiry);
+    }
+    /** Explicit issuance/regeneration boundary; callers must authenticate the owning Customer. */
     @Transactional public IssuedOtp issueStartOtp(Authentication customer,long id){
         var actor=actors.operationalParticipant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(actor,id,true);if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
@@ -80,11 +98,16 @@ public class HelperJobService {
         var locked=jdbc.queryForList("SELECT otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
         if(!locked.isEmpty()&&(locked.getFirst().get("otp_locked_at")!=null||locked.getFirst().get("otp_verified_at")!=null))throw conflict();
         otpGuard.check(actor.id(),id,true);
-        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));Instant expiry=clock.instant().plus(otpGuard.ttl());
+        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));
+        Instant expiry=clock.instant().plus(otpGuard.ttl()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        String verifier=passwords.encode(id+":"+code);
+        // Unique verifier-bound cache keys preserve the old display copy on database rollback.
+        // An orphaned encrypted copy is unreachable through committed session state and expires.
+        otpVault.store(id,verifier,code,expiry);
         jdbc.update("""
             INSERT INTO job_sessions(booking_id,start_otp_hash,otp_expires_at) VALUES (?,?,?)
             ON CONFLICT(booking_id) DO UPDATE SET start_otp_hash=excluded.start_otp_hash,otp_expires_at=excluded.otp_expires_at
-            """,id,passwords.encode(id+":"+code),at(expiry));
+            """,id,verifier,at(expiry));
         return new IssuedOtp(code,expiry);
     }
     public static class OtpRejected extends ApiException {

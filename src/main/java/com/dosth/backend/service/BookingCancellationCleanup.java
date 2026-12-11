@@ -13,7 +13,8 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 public class BookingCancellationCleanup {
     private final JdbcTemplate jdbc;
     private final ObjectProvider<HelperWorkflowEvents> events;
-    public BookingCancellationCleanup(JdbcTemplate jdbc,ObjectProvider<HelperWorkflowEvents> events){this.jdbc=jdbc;this.events=events;}
+    private final ObjectProvider<HelperJobOtpVault> otpVault;
+    public BookingCancellationCleanup(JdbcTemplate jdbc,ObjectProvider<HelperWorkflowEvents> events,ObjectProvider<HelperJobOtpVault> otpVault){this.jdbc=jdbc;this.events=events;this.otpVault=otpVault;}
     @Transactional(propagation=Propagation.MANDATORY)
     public void apply(long id,Instant now){
         var recipients=jdbc.query("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING' RETURNING helper_id",(r,n)->r.getLong(1),at(now),id);
@@ -22,7 +23,10 @@ public class BookingCancellationCleanup {
         jdbc.update("UPDATE helper_dispatch_attempts SET status='CANCELLED' WHERE booking_id=? AND status='OPEN'",id);
         jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
+        var verifiers=jdbc.query("SELECT start_otp_hash FROM job_sessions WHERE booking_id=? AND start_otp_hash IS NOT NULL FOR UPDATE",(r,n)->r.getString(1),id);
         jdbc.update("UPDATE job_sessions SET start_otp_hash=NULL,otp_expires_at=NULL WHERE booking_id=?",id);
+        var vault=otpVault.getIfAvailable();
+        if(vault!=null)for(String verifier:verifiers)vault.invalidateAfterCommit(id,verifier);
     }
     @Transactional(propagation=Propagation.MANDATORY)
     public void notifyParticipants(long id,long customer,Long helper,Instant now){

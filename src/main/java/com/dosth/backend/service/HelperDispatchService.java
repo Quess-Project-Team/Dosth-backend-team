@@ -22,6 +22,10 @@ public class HelperDispatchService {
     private final HelperSchedulingService schedules;private final HelperMobileActor actors;private final HelperEligibilityService eligibility;
     private final HelperMobilePresenceStore presence;private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
     private final HelperBookingReadSupport read;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperDispatchDiagnostics diagnostics;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -41,7 +45,17 @@ public class HelperDispatchService {
             },at(now),helper,size,(long)page*size);
         return new Page<>(result,page,size,total);
     }
-    @Transactional public void request(long bookingId){Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;Instant now=clock.instant();Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());events.emit(b.id(),null,"dispatch.work",due.isAfter(now)?due:now);}
+    @Transactional public void request(long bookingId){
+        Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;
+        if(Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=? AND status='OPEN')
+            OR EXISTS(SELECT 1 FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=?
+                AND event_type='dispatch.work' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED'))
+            """,Boolean.class,b.id(),b.id())))return;
+        Instant now=clock.instant();Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());
+        events.emit(b.id(),null,"dispatch.work",due.isAfter(now)?due:now);
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("dispatch_initialized booking={} scheduled={} due={}",b.id(),b.scheduledAt()!=null,due.isAfter(now)?due:now);
+    }
     @Transactional public void dispatch(long bookingId){
         Booking snapshot=bookings.find(bookingId,false);if(!snapshot.status().equals("SEARCHING"))return;
         Instant discoveryTime=clock.instant();
@@ -49,6 +63,7 @@ public class HelperDispatchService {
             events.emit(snapshot.id(),null,"dispatch.work",snapshot.scheduledAt().minus(policy.scheduledLeadTime()));return;
         }
         int discoveryAttempt=nextAttempt(snapshot.id());
+        if(diagnostics!=null)diagnostics.prefilter(jdbc,snapshot.categoryId(),discoveryTime.minus(mobileProperties.locationMaxAge()));
         var previouslyOffered=new HashSet<>(jdbc.query("SELECT helper_id FROM helper_job_offers WHERE booking_id=?",(r,n)->r.getLong(1),snapshot.id()));
         // Acquire Helper eligibility locks before the booking lock, matching acceptance's lock order.
         // Recheck authoritative booking/attempt state after locking; matching is only advisory.

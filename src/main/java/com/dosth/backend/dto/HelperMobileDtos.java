@@ -73,7 +73,17 @@ public final class HelperMobileDtos {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Availability(String status, boolean eligible, List<String> reasons,
             Instant expiresAt, boolean locationFresh, Location location, Instant serverTime,
-            long presenceLeaseSeconds, long locationMaxAgeSeconds) {}
+            long presenceLeaseSeconds, long locationMaxAgeSeconds) {
+        @com.fasterxml.jackson.annotation.JsonProperty("dispatch_ready")
+        public boolean dispatchReady(){return eligible&&"ONLINE".equals(status)&&locationFresh;}
+        @com.fasterxml.jackson.annotation.JsonProperty("dispatch_readiness_reasons")
+        public List<String> dispatchReadinessReasons(){
+            var result=new java.util.ArrayList<>(reasons);
+            if(!"ONLINE".equals(status))result.add("PRESENCE_NOT_ONLINE");
+            if(!locationFresh)result.add(location==null?"LOCATION_MISSING_OR_STALE":"LOCATION_STALE");
+            return List.copyOf(result);
+        }
+    }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ActiveBooking(long bookingId, String status, String bookingType, String category,

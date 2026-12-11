@@ -203,8 +203,8 @@ public class CustomerBookingRepository {
         String sql = """
             SELECT b.id AS booking_id, b.status::text AS status,
                    b.helper_id, hp.full_name AS helper_name,
-                   ST_Y(hl.current_location::geometry) AS helper_latitude,
-                   ST_X(hl.current_location::geometry) AS helper_longitude,
+                   ST_Y(hl.location::geometry) AS helper_latitude,
+                   ST_X(hl.location::geometry) AS helper_longitude,
                    hl.updated_at AS last_location_at
             FROM bookings b
             LEFT JOIN helper_profiles hp ON hp.user_id = b.helper_id
