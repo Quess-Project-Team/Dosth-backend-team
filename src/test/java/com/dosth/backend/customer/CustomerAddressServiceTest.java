@@ -163,10 +163,30 @@ class CustomerAddressServiceTest {
     void createAddressRejectsInvalidPostalCodes() {
         when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
 
-        for (String invalidPostal : List.of("6000537", "ABCDEF", "56001", "060001", "5600a1")) {
+        for (String invalidPostal : List.of("6000537", "ABCDEF", "56001", "060001", "5600a1", "111111", "123456", "912345")) {
             AddressRequest request = addressRequest("Bengaluru", invalidPostal);
 
             assertThatThrownBy(() -> addressService.createAddress(101L, request))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(e -> {
+                        ApiException apiEx = (ApiException) e;
+                        assertThat(apiEx.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(apiEx.getCode()).isEqualTo("VALIDATION_ERROR");
+                        assertThat(apiEx.getMessage()).isEqualTo("Request validation failed");
+                        assertThat(apiEx.getFieldErrors()).containsExactly(
+                                new ApiFieldError("postalCode", "Invalid 6-digit Indian postal code")
+                        );
+                    });
+        }
+        verify(addressRepository, never()).save(any());
+    }
+
+    @Test
+    void updateAddressRejectsRepeatedSequentialAndNinePrefixedPostalCodes() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+
+        for (String invalidPostal : List.of("111111", "123456", "912345")) {
+            assertThatThrownBy(() -> addressService.updateAddress(101L, 10L, addressRequest("Bengaluru", invalidPostal)))
                     .isInstanceOf(ApiException.class)
                     .satisfies(e -> {
                         ApiException apiEx = (ApiException) e;
