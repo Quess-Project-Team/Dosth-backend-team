@@ -29,6 +29,8 @@ public class HelperNearbyService {
     private final HelperMobilePresenceStore presence;
     private final HelperMobileProperties properties;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperDispatchDiagnostics diagnostics;
     public HelperNearbyService(JdbcTemplate jdbc,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,
             HelperMobileProperties properties,@Qualifier("helperMobileClock") Clock clock){
         this.jdbc=jdbc;this.eligibility=eligibility;this.presence=presence;this.properties=properties;this.clock=clock;
@@ -44,6 +46,8 @@ public class HelperNearbyService {
         if(category<=0||!Double.isFinite(latitude)||Math.abs(latitude)>90||!Double.isFinite(longitude)||Math.abs(longitude)>180
                 ||!Double.isFinite(radius)||radius<=0||radius>100_000||limit<1||limit>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_MATCHING_QUERY","Invalid geographic query");
         Instant now=clock.instant();
+        long began=System.nanoTime();
+        Map<String,Long> counts=new java.util.TreeMap<>();
         // Persisted freshness supplies a shortlist. Final distance/radius use fresh Redis coordinates in PostGIS.
         // A finite keyset scan bounds each read and excludes Helpers inserted after discovery began.
         long upper=jdbc.queryForObject("SELECT COALESCE(max(user_id),0) FROM helper_profiles",Long.class);
@@ -61,9 +65,12 @@ public class HelperNearbyService {
             after=ids.getLast();
             List<Position> positions=new ArrayList<>();
             for(long id:ids){
-                if(excluded.contains(id)||!eligibility.check(id).eligible())continue;
+                if(excluded.contains(id)){counts.merge("previous_offer",1L,Long::sum);continue;}
+                var eligible=eligibility.check(id);
+                if(!eligible.eligible()){for(String reason:eligible.reasons())counts.merge(reason.toLowerCase(java.util.Locale.ROOT),1L,Long::sum);continue;}
                 var state=presence.read(id,now);var location=state.location();
-                if(!state.online()||location==null||!location.freshUntil().isAfter(now))continue;
+                if(!state.online()){counts.merge("presence_expired_or_missing",1L,Long::sum);continue;}
+                if(location==null||!location.freshUntil().isAfter(now)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
                 positions.add(new Position(id,location.latitude(),location.longitude()));
             }
             // Keep PR #21's batched PostGIS/reputation lookup without materializing all positions/results.
@@ -83,7 +90,9 @@ public class HelperNearbyService {
                     """.formatted(values),(r,n)->new Candidate(r.getLong(1),r.getDouble(2),
                         r.getInt(4)>0?r.getBigDecimal(3):null,r.getInt(4),r.getBigDecimal(5)),parameters.toArray());
                 var competitive=found.stream().filter(c->best.size()<limit||RANKING.compare(c,best.peek())<0).toList();
+                counts.merge("outside_radius",(long)batch.size()-found.size(),Long::sum);
                 var availableIds=competitive.isEmpty()?Set.<Long>of():available.apply(competitive.stream().map(Candidate::helperId).toList());
+                counts.merge("active_job_or_schedule_conflict",(long)competitive.size()-availableIds.size(),Long::sum);
                 for(var candidate:competitive){
                     if(!availableIds.contains(candidate.helperId()))continue;
                     if(best.size()<limit)best.add(candidate);
@@ -92,6 +101,8 @@ public class HelperNearbyService {
             }
         }
         // Explicit lexicographic policy: actual geographic distance, then stored reputation, then stable identity. No invented ETA.
+        counts.put("selected",(long)best.size());
+        if(diagnostics!=null)diagnostics.discovery(Map.copyOf(counts),java.time.Duration.ofNanos(System.nanoTime()-began));
         return best.stream().sorted(RANKING).toList();
     }
 }
