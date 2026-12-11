@@ -38,9 +38,11 @@ public class CustomerBookingRepository {
         """;
 
     private final JdbcTemplate jdbc;
+    private final com.dosth.backend.service.BookingCancellationCleanup cancellationCleanup;
 
-    public CustomerBookingRepository(JdbcTemplate jdbc) {
+    public CustomerBookingRepository(JdbcTemplate jdbc,com.dosth.backend.service.BookingCancellationCleanup cancellationCleanup) {
         this.jdbc = jdbc;
+        this.cancellationCleanup=cancellationCleanup;
     }
 
     public long insertBooking(
@@ -162,6 +164,15 @@ public class CustomerBookingRepository {
     }
 
     public void cancelBooking(long bookingId, long customerId, String reason) {
+        var current=jdbc.queryForList("SELECT status::text,helper_id FROM bookings WHERE id=? AND customer_id=? FOR UPDATE",bookingId,customerId);
+        if(current.isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking not found");
+        if("CANCELLED".equals(current.getFirst().get("status")))return;
+        if(Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM billing_records WHERE booking_id=?)
+                OR EXISTS(SELECT 1 FROM payments WHERE booking_id=?) OR EXISTS(SELECT 1 FROM ledger_entries WHERE booking_id=?)
+                OR EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND (otp_verified_at IS NOT NULL OR started_at IS NOT NULL OR ended_at IS NOT NULL))
+            """,Boolean.class,bookingId,bookingId,bookingId,bookingId)))
+            throw new ApiException(HttpStatus.CONFLICT,"CANCELLATION_POLICY_REQUIRED","Financial records or service commencement prevent normal cancellation");
         int updated = jdbc.update(
                 "UPDATE bookings SET status = 'CANCELLED'::booking_status, updated_at = now() WHERE id = ? AND customer_id = ? AND status::text IN ('SEARCHING', 'ASSIGNED')",
                 bookingId, customerId
@@ -183,6 +194,9 @@ public class CustomerBookingRepository {
                 "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, created_at) VALUES (?, 'CUSTOMER_BOOKING_CANCELLED', 'bookings', ?, now())",
                 customerId, bookingId
         );
+        Instant now=Instant.now();cancellationCleanup.apply(bookingId,now);
+        Object helper=current.getFirst().get("helper_id");
+        cancellationCleanup.notifyParticipants(bookingId,customerId,helper==null?null:((Number)helper).longValue(),now);
     }
 
     public Optional<BookingTrackingResponse> getTracking(long bookingId, long customerId) {

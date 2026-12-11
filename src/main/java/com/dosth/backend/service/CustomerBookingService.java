@@ -193,6 +193,9 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
         }
 
+        if(request==null||request.reason()==null||request.reason().isBlank()||request.reason().length()>500)
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REASON","A cancellation reason of at most 500 characters is required");
+        if("CANCELLED".equals(booking.status()))return booking;
         if (!Set.of("SEARCHING", "ASSIGNED").contains(booking.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "CANNOT_CANCEL", "Booking in status " + booking.status() + " cannot be cancelled");
         }

@@ -29,6 +29,8 @@ public class HelperJobService {
     private final PasswordEncoder passwords;
     private final Clock clock;
     private final HelperJobOtpGuard otpGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingCancellationCleanup cancellationCleanup;
     private final BillService bills;
     private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
@@ -139,11 +141,8 @@ public class HelperJobService {
         if(!(customerSearching||assignedHelper)||hasFinancialRecord(id)||hasCancellationLedger(id)||hasStartedSession(id))
             throw new ApiException(HttpStatus.CONFLICT,"CANCELLATION_POLICY_REQUIRED","Booking state or financial records do not permit cancellation");
         Instant now=clock.instant();jdbc.update("INSERT INTO cancellations(booking_id,cancelled_by,reason,cancelled_at) VALUES (?,?,?,?)",id,actor.id(),reason.trim(),at(now));
-        bookings.transition(id,b.status(),"CANCELLED",now);dispatch.withdraw(id,null,now);
-        jdbc.update("UPDATE helper_dispatch_attempts SET status='CANCELLED' WHERE booking_id=? AND status='OPEN'",id);
-        jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
-        jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
-        jdbc.update("UPDATE job_sessions SET start_otp_hash=NULL,otp_expires_at=NULL WHERE booking_id=?",id);
+        bookings.transition(id,b.status(),"CANCELLED",now);
+        cancellationCleanup.apply(id,now);
         record(b,actor.id(),"booking.cancelled",now);return bookings.find(id,false);
     }
     private boolean hasCancellationLedger(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE booking_id=?)",Boolean.class,id));}
