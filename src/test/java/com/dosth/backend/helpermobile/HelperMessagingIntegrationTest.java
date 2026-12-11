@@ -67,6 +67,7 @@ class HelperMessagingIntegrationTest {
             broker.listen(worker);String delivered=mine.messages.poll(10,TimeUnit.SECONDS);assertThat(delivered).contains("booking.assigned").contains("\"event_id\":"+id);
             assertThat(delivered).contains("\"reconcile_path\":\"/api/v1/bookings/"+booking+"\"").contains("AT_LEAST_ONCE_REST_AUTHORITATIVE").contains("\"server_time\":");
             assertThat(meters.get("helper.workflow.attempts").tags("channel","BROKER","outcome","CONFIRMED").counter().count()).isPositive();
+            assertThat(meters.get("helper.dispatch.latency").tag("stage","NOTIFICATION_READY").timer().count()).isPositive();
             assertThat(theirs.messages.poll(300,TimeUnit.MILLISECONDS)).isNull();
             worker.consume(id);worker.consume(id);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,id)).isEqualTo(1);

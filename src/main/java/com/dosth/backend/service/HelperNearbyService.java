@@ -42,7 +42,7 @@ public class HelperNearbyService {
         if(size<1||size>250||after<0||upper<after||!Double.isFinite(radius)||radius<=0||radius>100_000
                 ||!Double.isFinite(latitude)||Math.abs(latitude)>90||!Double.isFinite(longitude)||Math.abs(longitude)>180)
             throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_MATCHING_QUERY","Invalid fan-out page");
-        Instant now=clock.instant();
+        Instant now=clock.instant();long began=System.nanoTime();Map<String,Long> counts=new TreeMap<>();
         var ids=jdbc.query("""
             SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id
             JOIN helper_categories hc ON hc.helper_id=h.user_id JOIN categories c ON c.id=hc.category_id
@@ -55,11 +55,14 @@ public class HelperNearbyService {
         long cursor=ids.size()<size?upper:ids.getLast();
         List<Position> positions=new ArrayList<>();
         for(long id:ids){
-            if(!eligibility.check(id).eligible())continue;
+            var eligible=eligibility.check(id);
+            if(!eligible.eligible()){for(String reason:eligible.reasons())counts.merge(reason.toLowerCase(Locale.ROOT),1L,Long::sum);continue;}
             var state=presence.read(id,now);var location=state.location();
-            if(state.online()&&location!=null&&location.freshUntil().isAfter(now))positions.add(new Position(id,location.latitude(),location.longitude()));
+            if(!state.online()){counts.merge("presence_expired_or_missing",1L,Long::sum);continue;}
+            if(location==null||!location.freshUntil().isAfter(now)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
+            positions.add(new Position(id,location.latitude(),location.longitude()));
         }
-        if(positions.isEmpty())return new CandidatePage(List.of(),cursor);
+        if(positions.isEmpty()){pageDiagnostics(counts,began,0);return new CandidatePage(List.of(),cursor);}
         List<Object> args=new ArrayList<>();
         for(var p:positions){args.add(p.helperId());args.add(p.longitude());args.add(p.latitude());}
         args.add(longitude);args.add(latitude);args.add(radius);
@@ -73,7 +76,13 @@ public class HelperNearbyService {
             WHERE ST_DWithin(p.point,t.point,?)
             """.formatted(values),(r,n)->new Candidate(r.getLong(1),r.getDouble(2),r.getInt(4)>0?r.getBigDecimal(3):null,r.getInt(4),r.getBigDecimal(5)),args.toArray());
         var allowed=found.isEmpty()?Set.<Long>of():available.apply(found.stream().map(Candidate::helperId).toList());
-        return new CandidatePage(found.stream().filter(c->allowed.contains(c.helperId())).sorted(RANKING).toList(),cursor);
+        var selected=found.stream().filter(c->allowed.contains(c.helperId())).sorted(RANKING).toList();
+        counts.put("outside_radius",(long)positions.size()-found.size());
+        counts.put("active_job_or_schedule_conflict",(long)found.size()-selected.size());
+        pageDiagnostics(counts,began,selected.size());return new CandidatePage(selected,cursor);
+    }
+    private void pageDiagnostics(Map<String,Long> counts,long began,int selected){
+        counts.put("selected",(long)selected);if(diagnostics!=null)diagnostics.discovery(Map.copyOf(counts),java.time.Duration.ofNanos(System.nanoTime()-began));
     }
 
     @Transactional

@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @ConditionalOnProperty(name={"helper.workflows.enabled","helper.messaging.enabled"},havingValue="true")
 public class HelperOutboxWorker {
+    @org.springframework.beans.factory.annotation.Autowired private HelperDispatchDiagnostics diagnostics;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperFanoutService fanout;
     private final HelperWorkflowMetrics metrics;
@@ -51,6 +52,7 @@ public class HelperOutboxWorker {
                 ON CONFLICT(helper_outbox_id,user_id,channel) WHERE helper_outbox_id IS NOT NULL DO NOTHING
                 """,recipient,booking,type,id);
             var handler=realtime.getIfAvailable();if(handler!=null)handler.deliver(new Event(id,recipient,booking,type,((java.sql.Timestamp)row.get("created_at")).toInstant()));
+            diagnostics.latency(HelperDispatchDiagnostics.Stage.NOTIFICATION_READY,((java.sql.Timestamp)row.get("created_at")).toInstant(),Instant.now());
             consumed(id);
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
     }

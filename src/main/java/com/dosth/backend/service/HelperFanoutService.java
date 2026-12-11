@@ -15,6 +15,8 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 @Service
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
 public class HelperFanoutService {
+    @org.springframework.beans.factory.annotation.Autowired private HelperDispatchDiagnostics diagnostics;
+    @org.springframework.beans.factory.annotation.Autowired private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     private final JdbcTemplate jdbc;private final HelperBookingRepository bookings;private final HelperNearbyService nearby;
     private final HelperSchedulingService schedules;private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
     public HelperFanoutService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
@@ -34,6 +36,7 @@ public class HelperFanoutService {
             bookings.transition(id,"SEARCHING","NO_HELPER",now);bookings.event(id,b.customerId(),"booking.no_helper",now);events.emit(id,b.customerId(),"booking.no_helper",now);return;
         }
         double radius=Math.min(100_000,policy.radiusMeters()*Math.pow(policy.radiusExpansion(),number-1));
+        diagnostics.prefilter(jdbc,b.categoryId(),now.minus(mobileProperties.locationMaxAge()));
         long upper=jdbc.queryForObject("SELECT COALESCE(max(user_id),0) FROM helper_profiles",Long.class);
         jdbc.update("""
             INSERT INTO helper_dispatch_attempts(booking_id,attempt_number,radius_meters,status,expires_at,fanout_complete,fanout_upper_id,notification_complete)
@@ -62,6 +65,8 @@ public class HelperFanoutService {
         if(!complete){events.emit(id,null,"dispatch.fanout",now);return;}
         // Every persisted offer gets at least one complete policy window after round opening.
         jdbc.update("UPDATE helper_job_offers SET expires_at=? WHERE attempt_id=? AND status='PENDING'",at(expiry),attempt);
+        diagnostics.latency(HelperDispatchDiagnostics.Stage.OFFERS_READY,
+            jdbc.queryForObject("SELECT created_at FROM bookings WHERE id=?",java.sql.Timestamp.class,id).toInstant(),now);
         events.emit(id,null,"dispatch.notify",now);
         boolean any=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE attempt_id=? AND status='PENDING')",Boolean.class,attempt));
         events.emit(id,null,"dispatch.timeout",any?expiry:now);

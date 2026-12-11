@@ -38,6 +38,7 @@ class HelperFanoutIntegrationTest {
     @Autowired JdbcTemplate jdbc;@Autowired HelperDispatchService dispatch;@Autowired HelperFanoutService fanout;
     @Autowired HelperMobileService mobile;@Autowired HelperMobilePresenceStore presence;@Autowired HelperJobService jobs;
     @Autowired LocalKycDocumentStorage storage;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     long customer,category,booking;
     final List<Long> helpers=new ArrayList<>();final List<String> files=new ArrayList<>();
     @BeforeEach void fixture(){
@@ -79,6 +80,8 @@ class HelperFanoutIntegrationTest {
         for(int n=0;n<6;n++)fanout.notifyPage(booking);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id=? AND event_type='dispatch.request'",Integer.class,booking)).isEqualTo(7);
         for(long h:helpers)assertThat(dispatch.offers(auth(h,"HELPER"),0,1,true).content()).hasSize(1);
+        assertThat(meters.get("helper.dispatch.latency").tag("stage","OFFERS_READY").timer().count()).isPositive();
+        assertThat(meters.get("helper.dispatch.candidates").tag("reason","selected").counter().count()).isGreaterThanOrEqualTo(7);
     }
     @ParameterizedTest @ValueSource(ints={2,10,32})
     void concurrentAcceptanceCommitsOneAssignmentReservationAndWinner(int count)throws Exception{
