@@ -22,6 +22,10 @@ public class HelperDispatchService {
     private final HelperSchedulingService schedules;private final HelperMobileActor actors;private final HelperEligibilityService eligibility;
     private final HelperMobilePresenceStore presence;private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
     private final HelperBookingReadSupport read;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperDispatchDiagnostics diagnostics;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -59,6 +63,7 @@ public class HelperDispatchService {
             events.emit(snapshot.id(),null,"dispatch.work",snapshot.scheduledAt().minus(policy.scheduledLeadTime()));return;
         }
         int discoveryAttempt=nextAttempt(snapshot.id());
+        if(diagnostics!=null)diagnostics.prefilter(jdbc,snapshot.categoryId(),discoveryTime.minus(mobileProperties.locationMaxAge()));
         var previouslyOffered=new HashSet<>(jdbc.query("SELECT helper_id FROM helper_job_offers WHERE booking_id=?",(r,n)->r.getLong(1),snapshot.id()));
         // Acquire Helper eligibility locks before the booking lock, matching acceptance's lock order.
         // Recheck authoritative booking/attempt state after locking; matching is only advisory.

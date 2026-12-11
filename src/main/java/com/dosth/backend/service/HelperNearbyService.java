@@ -48,18 +48,6 @@ public class HelperNearbyService {
         Instant now=clock.instant();
         long began=System.nanoTime();
         Map<String,Long> counts=new java.util.TreeMap<>();
-        if(diagnostics!=null){
-            var prefilter=jdbc.queryForMap("""
-                SELECT count(*) FILTER(WHERE u.role<>'HELPER' OR u.status<>'ACTIVE') account_restricted,
-                    count(*) FILTER(WHERE h.approval_status<>'APPROVED') profile_not_approved,
-                    count(*) FILTER(WHERE NOT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id
-                        WHERE hc.helper_id=h.user_id AND hc.category_id=? AND c.active)) category_mismatch,
-                    count(*) FILTER(WHERE l.updated_at IS NULL) snapshot_missing,
-                    count(*) FILTER(WHERE l.updated_at<?) snapshot_stale
-                FROM helper_profiles h JOIN users u ON u.id=h.user_id LEFT JOIN helper_locations l ON l.helper_id=h.user_id
-                """,category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC));
-            prefilter.forEach((reason,value)->counts.put(reason,((Number)value).longValue()));
-        }
         // Persisted freshness supplies a shortlist. Final distance/radius use fresh Redis coordinates in PostGIS.
         // A finite keyset scan bounds each read and excludes Helpers inserted after discovery began.
         long upper=jdbc.queryForObject("SELECT COALESCE(max(user_id),0) FROM helper_profiles",Long.class);
