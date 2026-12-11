@@ -8,8 +8,12 @@ import org.springframework.stereotype.Component;
 /** Fixed stage tags and aggregate counts; never logs coordinates, documents or candidate identities. */
 @Component
 public class HelperDispatchDiagnostics {
+    public enum Stage { OFFERS_READY,NOTIFICATION_READY }
     private final MeterRegistry meters;
     public HelperDispatchDiagnostics(MeterRegistry meters){this.meters=meters;}
+    public void latency(Stage stage,java.time.Instant began,java.time.Instant ended){
+        meters.timer("helper.dispatch.latency","stage",stage.name()).record(ended.isBefore(began)?Duration.ZERO:Duration.between(began,ended));
+    }
     /** Once per dispatch round, outside the reusable matching primitive's query budget. */
     public void prefilter(org.springframework.jdbc.core.JdbcTemplate jdbc,long category,java.time.Instant cutoff){
         var counts=jdbc.queryForMap("""

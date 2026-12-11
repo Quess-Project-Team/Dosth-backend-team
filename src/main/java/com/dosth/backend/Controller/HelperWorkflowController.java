@@ -18,7 +18,7 @@ public class HelperWorkflowController {
     private final HelperBookingViewService views;
     public HelperWorkflowController(HelperDispatchService dispatch,HelperSchedulingService schedules,HelperJobService jobs,
             HelperOvertimeService overtime,HelperFeedbackService feedback,HelperDeviceService devices,HelperBookingViewService views){this.dispatch=dispatch;this.schedules=schedules;this.jobs=jobs;this.overtime=overtime;this.feedback=feedback;this.devices=devices;this.views=views;}
-    @GetMapping("/helpers/me/job-requests") public ResponseEntity<Page<Offer>> offers(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size){return ok(dispatch.offers(a,page,size));}
+    @GetMapping("/helpers/me/job-requests") public ResponseEntity<Page<Offer>> offers(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(defaultValue="false")boolean actionableOnly){return ok(dispatch.offers(a,page,size,actionableOnly));}
     @PostMapping("/bookings/{id}/accept") public ResponseEntity<HelperBookingViewService.View> accept(Authentication a,@PathVariable long id){return ok(views.render(a,dispatch.accept(a,id)));}
     @PostMapping("/bookings/{id}/reject") public ResponseEntity<OfferDecision> reject(Authentication a,@PathVariable long id){return ok(dispatch.reject(a,id));}
     @GetMapping("/bookings/{id}") public ResponseEntity<HelperBookingViewService.View> details(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.details(a,id)));}

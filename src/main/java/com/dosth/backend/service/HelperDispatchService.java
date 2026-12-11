@@ -26,18 +26,25 @@ public class HelperDispatchService {
     private HelperDispatchDiagnostics diagnostics;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.dosth.backend.config.HelperMobileProperties mobileProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperFanoutService fanout;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
     @Transactional public Page<Offer> offers(Authentication auth,int page,int size){
+        return offers(auth,page,size,false);
+    }
+    @Transactional public Page<Offer> offers(Authentication auth,int page,int size,boolean actionableOnly){
         long helper=actors.requireOperationalHelper(auth,false);if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Invalid pagination");
         String from=" FROM helper_job_offers o JOIN bookings b ON b.id=o.booking_id JOIN categories c ON c.id=b.category_id WHERE o.helper_id=?";
+        if(fanout!=null&&fanout.enabled())from+=" AND (o.status<>'PENDING' OR EXISTS(SELECT 1 FROM helper_dispatch_attempts a WHERE a.id=o.attempt_id AND a.fanout_complete))";
+        if(actionableOnly)from+=" AND o.status='PENDING' AND o.expires_at>now() AND b.status='SEARCHING'";
         long total=jdbc.queryForObject("SELECT count(*)"+from,Long.class,helper);
         Instant now=clock.instant();
         var result=jdbc.query("""
             SELECT o.id,o.booking_id,CASE WHEN o.status='PENDING' AND o.expires_at<=? THEN 'EXPIRED' ELSE o.status END,
             o.created_at,o.expires_at,c.name,b.estimated_hours,b.estimate_amount,b.booking_type::text,b.scheduled_at
-            """+from+" ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?",(r,n)->{
+            """+from+" ORDER BY CASE WHEN o.status='PENDING' AND o.expires_at>now() AND b.status='SEARCHING' THEN 0 ELSE 1 END,o.created_at DESC,o.id DESC LIMIT ? OFFSET ?",(r,n)->{
                 long booking=r.getLong(2);Instant expiry=r.getObject(5,OffsetDateTime.class).toInstant();var scheduled=r.getObject(10,OffsetDateTime.class);
                 // Keep exact Customer coordinates private before assignment while location policy is pending.
                 return new Offer(r.getLong(1),booking,r.getString(3),r.getObject(4,OffsetDateTime.class).toInstant(),expiry,r.getString(6),r.getBigDecimal(7),r.getBigDecimal(8),null,null,
@@ -57,6 +64,7 @@ public class HelperDispatchService {
         org.slf4j.LoggerFactory.getLogger(getClass()).info("dispatch_initialized booking={} scheduled={} due={}",b.id(),b.scheduledAt()!=null,due.isAfter(now)?due:now);
     }
     @Transactional public void dispatch(long bookingId){
+        if(fanout!=null&&fanout.enabled()){fanout.start(bookingId);return;}
         Booking snapshot=bookings.find(bookingId,false);if(!snapshot.status().equals("SEARCHING"))return;
         Instant discoveryTime=clock.instant();
         if(snapshot.scheduledAt()!=null&&snapshot.scheduledAt().minus(policy.scheduledLeadTime()).isAfter(discoveryTime)){
@@ -92,6 +100,7 @@ public class HelperDispatchService {
     }
     @Transactional public void timeout(long bookingId){
         Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;Instant now=clock.instant();
+        if(fanout!=null&&fanout.preparing(bookingId))return;
         int expired=jdbc.update("UPDATE helper_dispatch_attempts SET status='EXPIRED' WHERE booking_id=? AND status='OPEN' AND (expires_at<=? OR NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.attempt_id=helper_dispatch_attempts.id AND o.status='PENDING' AND o.expires_at>?))",b.id(),at(now),at(now));
         if(expired==0)return;
         jdbc.update("UPDATE helper_job_offers SET status='EXPIRED',responded_at=? WHERE booking_id=? AND status='PENDING'",at(now),b.id());
@@ -103,11 +112,13 @@ public class HelperDispatchService {
         Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
         if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
         if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
+        if(fanout!=null&&fanout.preparing(bookingId))throw new ApiException(HttpStatus.CONFLICT,"DISPATCH_ROUND_PREPARING","The dispatch round is still preparing offers; reconcile and retry");
         var current=presence.read(helper,now);
         if(!eligibility.check(helper).eligible()||!current.online()||current.location()==null||!current.location().freshUntil().isAfter(now))
             throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An online approved Helper with a fresh location is required");
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE helper_id=? AND category_id=? AND c.active)",Boolean.class,helper,b.categoryId())))throw conflict();
         var offered=ownOffer(helper,b.id());
+        if(fanout!=null&&fanout.enabled()&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers o JOIN helper_dispatch_attempts a ON a.id=o.attempt_id WHERE o.id=? AND a.status='OPEN' AND a.fanout_complete)",Boolean.class,offered.id())))throw offerUnavailable(offered,now);
         if(!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
         Long offer=offered.id();
         schedules.reserve(helper,b,now);

@@ -35,6 +35,56 @@ public class HelperNearbyService {
             HelperMobileProperties properties,@Qualifier("helperMobileClock") Clock clock){
         this.jdbc=jdbc;this.eligibility=eligibility;this.presence=presence;this.properties=properties;this.clock=clock;
     }
+    public record CandidatePage(List<Candidate> candidates,long cursor){}
+    /** One bounded keyset page. Final radius uses fresh Redis coordinates, as in ranked matching. */
+    @Transactional public CandidatePage page(long booking,long category,double latitude,double longitude,double radius,
+            long after,long upper,int size,Function<List<Long>,Set<Long>> available){
+        if(size<1||size>250||after<0||upper<after||!Double.isFinite(radius)||radius<=0||radius>100_000
+                ||!Double.isFinite(latitude)||Math.abs(latitude)>90||!Double.isFinite(longitude)||Math.abs(longitude)>180)
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_MATCHING_QUERY","Invalid fan-out page");
+        Instant now=clock.instant();long began=System.nanoTime();Map<String,Long> counts=new TreeMap<>();
+        var ids=jdbc.query("""
+            SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id
+            JOIN helper_categories hc ON hc.helper_id=h.user_id JOIN categories c ON c.id=hc.category_id
+            JOIN helper_locations l ON l.helper_id=h.user_id
+            WHERE hc.category_id=? AND c.active AND u.role='HELPER' AND u.status='ACTIVE' AND h.approval_status='APPROVED'
+              AND l.updated_at>=? AND h.user_id>? AND h.user_id<=?
+              AND NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.booking_id=? AND o.helper_id=h.user_id)
+            ORDER BY h.user_id LIMIT ?
+            """,(r,n)->r.getLong(1),category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC),after,upper,booking,size);
+        long cursor=ids.size()<size?upper:ids.getLast();
+        List<Position> positions=new ArrayList<>();
+        for(long id:ids){
+            var eligible=eligibility.check(id);
+            if(!eligible.eligible()){for(String reason:eligible.reasons())counts.merge(reason.toLowerCase(Locale.ROOT),1L,Long::sum);continue;}
+            var state=presence.read(id,now);var location=state.location();
+            if(!state.online()){counts.merge("presence_expired_or_missing",1L,Long::sum);continue;}
+            if(location==null||!location.freshUntil().isAfter(now)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
+            positions.add(new Position(id,location.latitude(),location.longitude()));
+        }
+        if(positions.isEmpty()){pageDiagnostics(counts,began,0);return new CandidatePage(List.of(),cursor);}
+        List<Object> args=new ArrayList<>();
+        for(var p:positions){args.add(p.helperId());args.add(p.longitude());args.add(p.latitude());}
+        args.add(longitude);args.add(latitude);args.add(radius);
+        String values=String.join(",",Collections.nCopies(positions.size(),"(?::bigint,?::double precision,?::double precision)"));
+        var found=jdbc.query("""
+            WITH coordinates(helper_id,longitude,latitude) AS (VALUES %s),
+            positions AS (SELECT helper_id,ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography point FROM coordinates),
+            target AS (SELECT ST_SetSRID(ST_MakePoint(?,?),4326)::geography point)
+            SELECT h.user_id,ST_Distance(p.point,t.point),h.rating_average,h.rating_count,h.acceptance_rate
+            FROM positions p JOIN helper_profiles h ON h.user_id=p.helper_id CROSS JOIN target t
+            WHERE ST_DWithin(p.point,t.point,?)
+            """.formatted(values),(r,n)->new Candidate(r.getLong(1),r.getDouble(2),r.getInt(4)>0?r.getBigDecimal(3):null,r.getInt(4),r.getBigDecimal(5)),args.toArray());
+        var allowed=found.isEmpty()?Set.<Long>of():available.apply(found.stream().map(Candidate::helperId).toList());
+        var selected=found.stream().filter(c->allowed.contains(c.helperId())).sorted(RANKING).toList();
+        counts.put("outside_radius",(long)positions.size()-found.size());
+        counts.put("active_job_or_schedule_conflict",(long)found.size()-selected.size());
+        pageDiagnostics(counts,began,selected.size());return new CandidatePage(selected,cursor);
+    }
+    private void pageDiagnostics(Map<String,Long> counts,long began,int selected){
+        counts.put("selected",(long)selected);if(diagnostics!=null)diagnostics.discovery(Map.copyOf(counts),java.time.Duration.ofNanos(System.nanoTime()-began));
+    }
+
     @Transactional
     public List<Candidate> search(long category,double latitude,double longitude,double radius,int limit,Set<Long> excluded){
         return search(category,latitude,longitude,radius,limit,excluded,Set::copyOf);
