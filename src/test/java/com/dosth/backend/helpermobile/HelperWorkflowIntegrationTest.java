@@ -353,6 +353,46 @@ class HelperWorkflowIntegrationTest {
         assertThat(jobs.details(auth(h,"HELPER"),b).endedAt()).isEqualTo(end);
         mvc.perform(get("/api/v1/bookings/"+b).header("Authorization","Bearer "+token(h,"HELPER"))).andExpect(status().isOk()).andExpect(jsonPath("$.billing_summary.totalAmount").value(300));
     }
+    @Test void pollingPreservesActiveOtpVerifierExpiryAndIssuanceBudget(){
+        long h=helper(20,85),b=assignedAndArrived(h);var owner=auth(customer,"CUSTOMER");
+        var first=jobs.getOrIssueStartOtp(owner,b);
+        String hash=jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b);
+        for(int n=0;n<8;n++){
+            var current=jobs.getOrIssueStartOtp(owner,b);
+            assertThat(current.code()).isEqualTo(first.code());
+            assertThat(current.expiresAt()).isEqualTo(first.expiresAt());
+        }
+        assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isEqualTo(hash);
+        assertThat(redis.opsForValue().get("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:issue:"+customer+":"+b)).isEqualTo("1");
+        var keys=redis.keys("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:display:"+b+":*");
+        assertThat(keys).hasSize(1);
+        assertThat(redis.opsForValue().get(keys.iterator().next())).isNotEqualTo(first.code());
+        assertThat(redis.getExpire(keys.iterator().next())).isBetween(1L,300L);
+        assertThat(jobs.start(auth(h,"HELPER"),b,first.code()).status()).isEqualTo("STARTED");
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(owner,b)).isInstanceOf(ApiException.class);
+    }
+    @Test void concurrentInitialPollingProducesOneActiveOtp()throws Exception{
+        long h=helper(20,85),b=assignedAndArrived(h);var owner=auth(customer,"CUSTOMER");
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var one=pool.submit(()->jobs.getOrIssueStartOtp(owner,b));
+            var two=pool.submit(()->jobs.getOrIssueStartOtp(owner,b));
+            assertThat(one.get(10,TimeUnit.SECONDS)).isEqualTo(two.get(10,TimeUnit.SECONDS));
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+    }
+    @Test void expiredOrUnavailableDisplayNeverAutomaticallyRotatesOtp(){
+        long h=helper(20,85),b=assignedAndArrived(h);var owner=auth(customer,"CUSTOMER");
+        jobs.getOrIssueStartOtp(owner,b);
+        String hash=jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b);
+        var keys=redis.keys("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:display:"+b+":*");
+        redis.delete(keys);
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(owner,b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OTP_DISPLAY_UNAVAILABLE"));
+        assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,b)).isEqualTo(hash);
+        jdbc.update("UPDATE job_sessions SET otp_expires_at=now()-interval '1 second' WHERE booking_id=?",b);
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(owner,b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OTP_EXPIRED"));
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(auth(user("CUSTOMER"),"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(auth(h,"HELPER"),b)).isInstanceOf(ApiException.class);
+    }
     @Test void otpExpiryAndAttemptBudgetSurviveFailuresAndCodeRotation(){
         long h=helper(20,85),b=assignedAndArrived(h);jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
         jdbc.update("UPDATE job_sessions SET otp_expires_at=now()-interval '1 minute' WHERE booking_id=?",b);

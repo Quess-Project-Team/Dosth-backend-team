@@ -239,13 +239,22 @@ public class CustomerBookingService {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "JOB_OTP_SERVICE_UNAVAILABLE",
                     "Job-start OTP workflow is not enabled");
         }
-        var issued = jobService.issueStartOtp(authentication, bookingId);
+        var issued = jobService.getOrIssueStartOtp(authentication, bookingId);
         return new CustomerJobStartOtpResponse(
                 bookingId,
                 issued.code(),
                 issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),
                 "Share this code with your helper upon arrival"
         );
+    }
+
+    @Transactional
+    public CustomerJobStartOtpResponse regenerateJobStartCode(Authentication authentication,Long customerId,long bookingId) {
+        getBookingDetails(customerId,bookingId);
+        HelperJobService service=helperJobService.getIfAvailable();
+        if(service==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_SERVICE_UNAVAILABLE","Job-start OTP workflow is not enabled");
+        var issued=service.issueStartOtp(authentication,bookingId);
+        return new CustomerJobStartOtpResponse(bookingId,issued.code(),issued.expiresAt().atOffset(java.time.ZoneOffset.UTC),"Share this code with your helper upon arrival");
     }
 
     @Transactional(readOnly = true)
