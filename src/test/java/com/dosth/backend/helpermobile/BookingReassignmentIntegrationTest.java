@@ -19,6 +19,8 @@ import static org.mockito.Mockito.doReturn;
 /** Re-executes inherited fan-out/acceptance safeguards with the approved lifecycle activated. */
 class BookingReassignmentIntegrationTest extends HelperFanoutIntegrationTest {
     @DynamicPropertySource static void approvedPolicy(DynamicPropertyRegistry r){
+        r.add("spring.flyway.init-sqls", () -> java.util.List.of(
+            "CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         r.add("helper.workflows.lifecycle.enabled",()->true);r.add("helper.workflows.lifecycle.policy-approved",()->true);
         r.add("helper.workflows.lifecycle.max-reassignments",()->3);r.add("helper.workflows.lifecycle.max-search-duration",()->"300s");
         r.add("helper.workflows.lifecycle.delay-waiver-threshold",()->"900s");r.add("helper.workflows.lifecycle.arrival-radius-meters",()->100);
