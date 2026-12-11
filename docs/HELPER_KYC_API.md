@@ -77,7 +77,12 @@ Draft fields may be omitted or null. Omission preserves the stored value; null c
 An empty patch is rejected. Supplied text must be nonblank and contain no control characters.
 Legal name is limited to 150 characters, address lines to 250 each, city/state to 100.
 DOB must be a past ISO date; no unapproved minimum-age policy is invented.
-PIN matches `[1-9][0-9]{5}`.
+PIN (`pin_code`) is validated as-supplied (no trimming) against Indian civilian PIN format rules:
+- 6 ASCII digits, first digit `1`–`8` (`0` is invalid; `9` is reserved for the Army Postal Service / Field Post Offices)
+- No six identical digits (e.g. `111111`, `222222`, ..., `888888`)
+- No ascending or descending consecutive six-digit runs (e.g. `123456`, `234567`, `654321`, `543210`)
+- Baseline format violations return `"A six-digit Indian PIN is required"`; `9`-prefixed, repeated-digit, or straight-run values return `"Enter a valid Indian PIN code"` under `errors.pin_code`.
+- Note: this validates the PIN format only, not whether the PIN is assigned to an active post office.
 All fields except address_line2 are required at submission.
 The legal name is separate from the existing Admin-editable helper display name.
 
