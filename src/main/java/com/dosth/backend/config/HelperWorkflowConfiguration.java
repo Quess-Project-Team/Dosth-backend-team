@@ -16,6 +16,13 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
 public class HelperWorkflowConfiguration {
     @Bean @DependsOnDatabaseInitialization
+    @ConditionalOnProperty(name="helper.workflows.fanout.enabled",havingValue="true")
+    public Object helperFanoutSchemaGuard(JdbcTemplate jdbc){
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM flyway_schema_history WHERE version='13' AND success)",Boolean.class)))
+            throw new IllegalStateException("Round fan-out requires the coordinated V13 migration");
+        return new Object();
+    }
+    @Bean @DependsOnDatabaseInitialization
     public Object helperWorkflowSchemaGuard(JdbcTemplate jdbc){
         Boolean ready=jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM flyway_schema_history WHERE version='7' AND success)

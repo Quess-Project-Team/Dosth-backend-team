@@ -35,6 +35,47 @@ public class HelperNearbyService {
             HelperMobileProperties properties,@Qualifier("helperMobileClock") Clock clock){
         this.jdbc=jdbc;this.eligibility=eligibility;this.presence=presence;this.properties=properties;this.clock=clock;
     }
+    public record CandidatePage(List<Candidate> candidates,long cursor){}
+    /** One bounded keyset page. Final radius uses fresh Redis coordinates, as in ranked matching. */
+    @Transactional public CandidatePage page(long booking,long category,double latitude,double longitude,double radius,
+            long after,long upper,int size,Function<List<Long>,Set<Long>> available){
+        if(size<1||size>250||after<0||upper<after||!Double.isFinite(radius)||radius<=0||radius>100_000
+                ||!Double.isFinite(latitude)||Math.abs(latitude)>90||!Double.isFinite(longitude)||Math.abs(longitude)>180)
+            throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_MATCHING_QUERY","Invalid fan-out page");
+        Instant now=clock.instant();
+        var ids=jdbc.query("""
+            SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id
+            JOIN helper_categories hc ON hc.helper_id=h.user_id JOIN categories c ON c.id=hc.category_id
+            JOIN helper_locations l ON l.helper_id=h.user_id
+            WHERE hc.category_id=? AND c.active AND u.role='HELPER' AND u.status='ACTIVE' AND h.approval_status='APPROVED'
+              AND l.updated_at>=? AND h.user_id>? AND h.user_id<=?
+              AND NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.booking_id=? AND o.helper_id=h.user_id)
+            ORDER BY h.user_id LIMIT ?
+            """,(r,n)->r.getLong(1),category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC),after,upper,booking,size);
+        long cursor=ids.size()<size?upper:ids.getLast();
+        List<Position> positions=new ArrayList<>();
+        for(long id:ids){
+            if(!eligibility.check(id).eligible())continue;
+            var state=presence.read(id,now);var location=state.location();
+            if(state.online()&&location!=null&&location.freshUntil().isAfter(now))positions.add(new Position(id,location.latitude(),location.longitude()));
+        }
+        if(positions.isEmpty())return new CandidatePage(List.of(),cursor);
+        List<Object> args=new ArrayList<>();
+        for(var p:positions){args.add(p.helperId());args.add(p.longitude());args.add(p.latitude());}
+        args.add(longitude);args.add(latitude);args.add(radius);
+        String values=String.join(",",Collections.nCopies(positions.size(),"(?::bigint,?::double precision,?::double precision)"));
+        var found=jdbc.query("""
+            WITH coordinates(helper_id,longitude,latitude) AS (VALUES %s),
+            positions AS (SELECT helper_id,ST_SetSRID(ST_MakePoint(longitude,latitude),4326)::geography point FROM coordinates),
+            target AS (SELECT ST_SetSRID(ST_MakePoint(?,?),4326)::geography point)
+            SELECT h.user_id,ST_Distance(p.point,t.point),h.rating_average,h.rating_count,h.acceptance_rate
+            FROM positions p JOIN helper_profiles h ON h.user_id=p.helper_id CROSS JOIN target t
+            WHERE ST_DWithin(p.point,t.point,?)
+            """.formatted(values),(r,n)->new Candidate(r.getLong(1),r.getDouble(2),r.getInt(4)>0?r.getBigDecimal(3):null,r.getInt(4),r.getBigDecimal(5)),args.toArray());
+        var allowed=found.isEmpty()?Set.<Long>of():available.apply(found.stream().map(Candidate::helperId).toList());
+        return new CandidatePage(found.stream().filter(c->allowed.contains(c.helperId())).sorted(RANKING).toList(),cursor);
+    }
+
     @Transactional
     public List<Candidate> search(long category,double latitude,double longitude,double radius,int limit,Set<Long> excluded){
         return search(category,latitude,longitude,radius,limit,excluded,Set::copyOf);
@@ -48,18 +89,6 @@ public class HelperNearbyService {
         Instant now=clock.instant();
         long began=System.nanoTime();
         Map<String,Long> counts=new java.util.TreeMap<>();
-        if(diagnostics!=null){
-            var prefilter=jdbc.queryForMap("""
-                SELECT count(*) FILTER(WHERE u.role<>'HELPER' OR u.status<>'ACTIVE') account_restricted,
-                    count(*) FILTER(WHERE h.approval_status<>'APPROVED') profile_not_approved,
-                    count(*) FILTER(WHERE NOT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id
-                        WHERE hc.helper_id=h.user_id AND hc.category_id=? AND c.active)) category_mismatch,
-                    count(*) FILTER(WHERE l.updated_at IS NULL) snapshot_missing,
-                    count(*) FILTER(WHERE l.updated_at<?) snapshot_stale
-                FROM helper_profiles h JOIN users u ON u.id=h.user_id LEFT JOIN helper_locations l ON l.helper_id=h.user_id
-                """,category,now.minus(properties.locationMaxAge()).atOffset(ZoneOffset.UTC));
-            prefilter.forEach((reason,value)->counts.put(reason,((Number)value).longValue()));
-        }
         // Persisted freshness supplies a shortlist. Final distance/radius use fresh Redis coordinates in PostGIS.
         // A finite keyset scan bounds each read and excludes Helpers inserted after discovery began.
         long upper=jdbc.queryForObject("SELECT COALESCE(max(user_id),0) FROM helper_profiles",Long.class);

@@ -12,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @ConditionalOnProperty(name={"helper.workflows.enabled","helper.messaging.enabled"},havingValue="true")
 public class HelperOutboxWorker {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperFanoutService fanout;
     private final HelperWorkflowMetrics metrics;
     private final JdbcTemplate jdbc;private final HelperBroker broker;private final HelperDispatchService dispatch;
     private final HelperNotificationAudience audience;private final ObjectProvider<HelperRealtimeHandler> realtime;private final ObjectMapper json;
@@ -36,6 +38,11 @@ public class HelperOutboxWorker {
         if(rows.isEmpty())return;var row=rows.getFirst();long booking=((Number)row.get("aggregate_id")).longValue();String type=(String)row.get("event_type");
         if(type.equals("dispatch.work")){dispatch.dispatch(booking);consumed(id);return;}
         if(type.equals("dispatch.timeout")){dispatch.timeout(booking);consumed(id);return;}
+        if(type.equals("dispatch.fanout")||type.equals("dispatch.notify")){
+            if(fanout==null||!fanout.enabled())throw new IllegalStateException("Fan-out processing is not enabled");
+            if(type.equals("dispatch.fanout"))fanout.page(booking);else fanout.notifyPage(booking);
+            consumed(id);return;
+        }
         try{
             var payload=json.readTree((String)row.get("payload"));long recipient=payload.path("recipient_user_id").asLong();
             if(recipient<=0||!audience.allowed(recipient,booking,type)){metrics.record(HelperWorkflowMetrics.Channel.CONSUMER,HelperWorkflowMetrics.Outcome.SKIPPED);consumed(id);return;}
