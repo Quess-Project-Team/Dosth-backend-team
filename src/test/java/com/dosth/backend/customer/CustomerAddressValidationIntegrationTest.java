@@ -110,7 +110,7 @@ class CustomerAddressValidationIntegrationTest {
     void postAddressRejectsInvalidPostalCodesAndNormalizesValidPostalCodes() throws Exception {
         String token = createCustomerToken();
 
-        for (String invalidPostal : List.of("6000537", "ABCDEF", "56001", "060001", "5600a1")) {
+        for (String invalidPostal : List.of("6000537", "ABCDEF", "56001", "060001", "5600a1", "111111", "123456", "912345")) {
             mockMvc.perform(post("/api/v1/me/addresses")
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -175,6 +175,17 @@ class CustomerAddressValidationIntegrationTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.fieldErrors.length()").value(2))
                 .andExpect(jsonPath("$.fieldErrors[*].field", containsInAnyOrder("city", "postalCode")));
+
+        for (String invalidPostal : List.of("111111", "123456", "912345")) {
+            mockMvc.perform(patch("/api/v1/me/addresses/{id}", addressId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(addressPayload("Bengaluru", invalidPostal)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.fieldErrors[0].field").value("postalCode"))
+                    .andExpect(jsonPath("$.fieldErrors[0].message").value("Invalid 6-digit Indian postal code"));
+        }
 
         Map<String, Object> unchangedRow = jdbcTemplate.queryForMap(
                 "SELECT city, postal_code FROM customer_addresses WHERE id = ?", addressId);
