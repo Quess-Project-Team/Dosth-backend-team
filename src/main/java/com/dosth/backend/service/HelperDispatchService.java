@@ -41,7 +41,17 @@ public class HelperDispatchService {
             },at(now),helper,size,(long)page*size);
         return new Page<>(result,page,size,total);
     }
-    @Transactional public void request(long bookingId){Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;Instant now=clock.instant();Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());events.emit(b.id(),null,"dispatch.work",due.isAfter(now)?due:now);}
+    @Transactional public void request(long bookingId){
+        Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;
+        if(Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=? AND status='OPEN')
+            OR EXISTS(SELECT 1 FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=?
+                AND event_type='dispatch.work' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED'))
+            """,Boolean.class,b.id(),b.id())))return;
+        Instant now=clock.instant();Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());
+        events.emit(b.id(),null,"dispatch.work",due.isAfter(now)?due:now);
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("dispatch_initialized booking={} scheduled={} due={}",b.id(),b.scheduledAt()!=null,due.isAfter(now)?due:now);
+    }
     @Transactional public void dispatch(long bookingId){
         Booking snapshot=bookings.find(bookingId,false);if(!snapshot.status().equals("SEARCHING"))return;
         Instant discoveryTime=clock.instant();
