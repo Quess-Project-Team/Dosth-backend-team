@@ -170,6 +170,26 @@ class KycApiIntegrationTest {
         mvc.perform(post("/api/v1/admin/helpers/"+helperId+"/kyc/decision").header("Authorization",admin)
             .contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":0,\"submission_number\":1,\"decision\":\"REJECTED\"}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.remarks").exists());
     }
+    @Test void rejectsRepeatedSequentialAndNinePrefixedPinCodesThroughHttpAndAcceptsValidOnes()throws Exception{
+        for(String invalidPin:List.of("111111","123456","912345")){
+            mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("expected_version",0,"pin_code",invalidPin))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.pin_code").value("Enter a valid Indian PIN code"));
+        }
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"pin_code","012345"))))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.errors.pin_code").value("A six-digit Indian PIN is required"));
+        var first=body(mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",0,"pin_code","560001"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.personal_information.pin_code").value("560001")));
+        mvc.perform(patch(BASE).header("Authorization",helper).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("expected_version",first.path("version").asLong(),"pin_code","751001"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.personal_information.pin_code").value("751001"));
+    }
     JsonNode own()throws Exception{return body(mvc.perform(get(BASE).header("Authorization",helper)).andExpect(status().isOk()));}
     JsonNode submit(long version)throws Exception{return body(mvc.perform(post(BASE+"/submissions").header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":"+version+"}")).andExpect(status().isOk()));}
     JsonNode start(JsonNode app)throws Exception{return body(mvc.perform(post("/api/v1/admin/helpers/"+helperId+"/kyc/review").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON)

@@ -84,10 +84,21 @@ class KycPersonalValidatorTest {
     @Test void preservesDatePinBlankControlAndRequiredFieldRules(){
         assertThatThrownBy(()->validator.merge(null,new KycDraftPatchRequest(0,Map.of(
             "full_legal_name"," ","city","Test\nCity","pin_code","012345","date_of_birth",LocalDate.now(java.time.ZoneOffset.UTC).toString()))))
-            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsOnlyKeys("full_legal_name","city","pin_code","date_of_birth"));
+            .isInstanceOfSatisfying(KycException.class,e->{
+                assertThat(e.errors()).containsOnlyKeys("full_legal_name","city","pin_code","date_of_birth");
+                assertThat(e.errors().get("pin_code")).isEqualTo("A six-digit Indian PIN is required");
+            });
+        assertThatThrownBy(()->validator.merge(null,new KycDraftPatchRequest(0,Map.of("pin_code","12345"))))
+            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors())
+                .containsOnlyKeys("pin_code").containsEntry("pin_code","A six-digit Indian PIN is required"));
+        for(String invalidPin:java.util.List.of("111111","123456","912345")){
+            assertThatThrownBy(()->validator.merge(null,new KycDraftPatchRequest(0,Map.of("pin_code",invalidPin))))
+                .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors())
+                    .containsOnlyKeys("pin_code").containsEntry("pin_code","Enter a valid Indian PIN code"));
+        }
         assertThat(validator.submissionErrors(null)).containsOnlyKeys("full_legal_name","date_of_birth","address_line1","city","state","pin_code");
-        assertThat(validator.merge(null,new KycDraftPatchRequest(0,Map.of("date_of_birth",LocalDate.now(ZoneOffset.UTC).minusYears(18).toString(),"pin_code","111111"))))
-            .containsEntry("pin_code","111111");
+        assertThat(validator.merge(null,new KycDraftPatchRequest(0,Map.of("date_of_birth",LocalDate.now(ZoneOffset.UTC).minusYears(18).toString(),"pin_code","560001"))))
+            .containsEntry("pin_code","560001");
     }
 
     @Test void normalizesNameWhitespaceWithoutChangingUnicodeSpellingOrOtherFields(){
