@@ -207,7 +207,7 @@ class CustomerBookingServiceTest {
         HelperJobService mockJobService = mock(HelperJobService.class);
         when(helperJobService.getIfAvailable()).thenReturn(mockJobService);
         java.time.Instant expiry = java.time.Instant.now().plusSeconds(300);
-        when(mockJobService.issueStartOtp(any(), eq(505L))).thenReturn(new HelperJobService.IssuedOtp("123456", expiry));
+        when(mockJobService.getOrIssueStartOtp(any(), eq(505L))).thenReturn(new HelperJobService.IssuedOtp("123456", expiry));
 
         var response = bookingService.getJobStartCode(mock(org.springframework.security.core.Authentication.class), 101L, 505L);
         assertThat(response.code()).isEqualTo("123456");
