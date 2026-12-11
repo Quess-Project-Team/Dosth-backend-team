@@ -101,6 +101,8 @@ public class CustomerBookingService {
         CategoryFormConfigResponse config = catalogRepository.getCategoryFormConfig(request.categoryId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found or inactive"));
 
+        catalogRepository.validateTasks(request.categoryId(),request.taskIds());
+
         if (request.latitude() == null || request.longitude() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_COORDINATES", "Latitude and longitude are required");
         }
