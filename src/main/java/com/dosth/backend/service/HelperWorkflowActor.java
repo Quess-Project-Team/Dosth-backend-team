@@ -18,6 +18,12 @@ public class HelperWorkflowActor {
     public Actor operationalParticipant(Authentication auth,boolean write){
         return participant(auth,write,true);
     }
+    public Actor serviceStartHelper(Authentication auth){
+        if(!(auth instanceof JwtAuthenticationToken)||!auth.isAuthenticated())throw new ApiException(HttpStatus.UNAUTHORIZED,"AUTHENTICATION_FAILED","An access token is required");
+        var roles=auth.getAuthorities().stream().map(a->a.getAuthority()).filter(a->a.startsWith("ROLE_")).toList();
+        if(roles.size()!=1||!roles.contains("ROLE_HELPER"))throw denied();
+        return new Actor(helpers.requireOperationalHelperForServiceStart(auth),"HELPER");
+    }
     private Actor participant(Authentication auth,boolean write,boolean operational){
         if(!(auth instanceof JwtAuthenticationToken token)||!auth.isAuthenticated())throw new ApiException(HttpStatus.UNAUTHORIZED,"AUTHENTICATION_FAILED","An access token is required");
         var roles=auth.getAuthorities().stream().map(a->a.getAuthority()).filter(a->a.startsWith("ROLE_")).toList();

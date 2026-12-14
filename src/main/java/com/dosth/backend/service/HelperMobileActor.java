@@ -26,6 +26,15 @@ public class HelperMobileActor {
     }
 
     private long requireHelper(Authentication auth, boolean write, boolean operational) {
+        return requireHelper(auth, write, operational, false);
+    }
+
+    /** Serialize starts and account changes without blocking cancellation's foreign-key checks. */
+    public long requireOperationalHelperForServiceStart(Authentication auth) {
+        return requireHelper(auth, true, true, true);
+    }
+
+    private long requireHelper(Authentication auth, boolean write, boolean operational, boolean serviceStart) {
         if (!(auth instanceof JwtAuthenticationToken token) || !auth.isAuthenticated()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "An access token is required");
         }
@@ -42,7 +51,7 @@ public class HelperMobileActor {
                 SELECT u.status::text,h.approval_status::text
                 FROM helper_profiles h JOIN users u ON u.id=h.user_id
                 WHERE u.id=? AND u.role='HELPER'
-                """ + (write ? " FOR UPDATE OF h,u" : " FOR SHARE OF h,u"),
+                """ + (serviceStart ? " FOR NO KEY UPDATE OF h,u" : write ? " FOR UPDATE OF h,u" : " FOR SHARE OF h,u"),
                 (r, n) -> new String[]{r.getString(1), r.getString(2)}, id);
         if (states.isEmpty()) throw denied();
         var state=states.getFirst();
