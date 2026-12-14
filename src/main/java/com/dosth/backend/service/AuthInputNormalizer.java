@@ -127,13 +127,17 @@ public final class AuthInputNormalizer {
     }
 
     public static void validatePassword(String password, String normalizedUsername) {
+        validatePassword(password, normalizedUsername, "password");
+    }
+
+    public static void validatePassword(String password, String normalizedUsername, String fieldName) {
         if (password == null || password.isBlank() || !PASSWORD_PATTERN.matcher(password).matches()) {
             throw new ApiException(
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_ERROR",
                 "Request validation failed",
                 List.of(new ApiFieldError(
-                    "password",
+                    fieldName,
                     "Password must be 8-72 characters with at least one uppercase letter, one lowercase letter, one digit and one special character, and no spaces"
                 ))
             );
@@ -144,7 +148,7 @@ public final class AuthInputNormalizer {
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_ERROR",
                 "Request validation failed",
-                List.of(new ApiFieldError("password", "Password exceeds maximum byte length of 72 bytes"))
+                List.of(new ApiFieldError(fieldName, "Password exceeds maximum byte length of 72 bytes"))
             );
         }
         if (normalizedUsername != null && !normalizedUsername.isBlank()) {
@@ -153,7 +157,7 @@ public final class AuthInputNormalizer {
                     HttpStatus.BAD_REQUEST,
                     "VALIDATION_ERROR",
                     "Request validation failed",
-                    List.of(new ApiFieldError("password", "Password must not contain username"))
+                    List.of(new ApiFieldError(fieldName, "Password must not contain username"))
                 );
             }
         }

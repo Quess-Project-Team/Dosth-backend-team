@@ -1,5 +1,7 @@
 package com.dosth.backend.auth;
 
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.AdminChangePasswordRequest;
 import com.dosth.backend.dto.AdminLoginRequest;
 import com.dosth.backend.dto.AdminLoginResponse;
 import com.dosth.backend.dto.AdminLogoutRequest;
@@ -15,11 +17,14 @@ import com.dosth.backend.entity.AdminMfaChallenge;
 import com.dosth.backend.entity.AdminRecoveryCode;
 import com.dosth.backend.repository.AdminCredentialRepository;
 import com.dosth.backend.repository.AdminRecoveryCodeRepository;
+import com.dosth.backend.repository.RefreshTokenRepository;
+import com.dosth.backend.service.AdminAuditLogService;
 import com.dosth.backend.service.AdminAuthService;
 import com.dosth.backend.service.AdminMfaChallengeService;
 import com.dosth.backend.service.AdminTokenService;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -71,6 +76,12 @@ class AdminAuthServiceTest {
     @Mock
     private AdminRecoveryCodeRepository recoveryCodeRepository;
 
+    @Mock
+    private RefreshTokenRepository refreshTokenRepository;
+
+    @Mock
+    private AdminAuditLogService auditLogService;
+
     private AdminAuthService authService;
 
     private User adminUser;
@@ -87,7 +98,9 @@ class AdminAuthServiceTest {
                 totpService,
                 encryptionService,
                 tokenService,
-                recoveryCodeRepository
+                recoveryCodeRepository,
+                refreshTokenRepository,
+                auditLogService
         );
 
         adminUser = createTestUser(1L, UserRole.ADMIN, UserStatus.ACTIVE);
@@ -703,5 +716,167 @@ class AdminAuthServiceTest {
 
         assertThat(exSuspended.getStatusCode().value()).isEqualTo(exUnknown.getStatusCode().value());
         assertThat(exSuspended.getReason()).isEqualTo(exUnknown.getReason());
+    }
+
+    @Test
+    @DisplayName("24. Soft-deleted admin receives identical generic 401 on login and MFA verification")
+    void testDeletedAdminRejectedWithUniformError() {
+        ReflectionTestUtils.setField(credential, "deletedAt", OffsetDateTime.now().minusMinutes(1));
+        when(credentialRepository.findByUsername("admin_user")).thenReturn(Optional.of(credential));
+        when(passwordEncoder.matches("Password@123", "hashed_password")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.login(new AdminLoginRequest("admin_user", "Password@123")))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> {
+                    ResponseStatusException rse = (ResponseStatusException) ex;
+                    assertThat(rse.getStatusCode().value()).isEqualTo(401);
+                    assertThat(rse.getReason()).isEqualTo("Invalid username or password");
+                });
+    }
+
+    @Test
+    @DisplayName("25. changePassword verifies username, current password, live TOTP, rotates tv, revokes refresh tokens and logs audit")
+    void testChangePasswordSuccess() {
+        AdminCredential tempCred = new AdminCredential(adminUser, "admin_user", "old_hash", true, null);
+        ReflectionTestUtils.setField(tempCred, "id", 100L);
+        ReflectionTestUtils.setField(tempCred, "totpEnabled", true);
+        ReflectionTestUtils.setField(tempCred, "totpSecretEncrypted", "encrypted_secret");
+
+        when(credentialRepository.findByUser_Id(1L)).thenReturn(Optional.of(tempCred));
+        when(passwordEncoder.matches("OldPass@123", "old_hash")).thenReturn(true);
+        when(encryptionService.decrypt("encrypted_secret")).thenReturn("PLAINTEXT_SECRET");
+        when(totpService.getMatchingTimeStep("PLAINTEXT_SECRET", "654321")).thenReturn(2000L);
+        when(credentialRepository.acceptTotpStepIfNew(eq(100L), eq(2000L), any(OffsetDateTime.class))).thenReturn(1);
+        when(passwordEncoder.encode("NewStrong@456")).thenReturn("new_hash");
+        when(credentialRepository.saveAndFlush(any(AdminCredential.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminTokenResponse expected = new AdminTokenResponse("new.jwt", "new.refresh", "Bearer", 900, false);
+        when(tokenService.issueTokens(adminUser, tempCred)).thenReturn(expected);
+
+        AdminTokenResponse actual = authService.changePassword(
+                1L,
+                new AdminChangePasswordRequest("  Admin_User  ", "OldPass@123", "NewStrong@456", "654321")
+        );
+
+        assertThat(actual.accessToken()).isEqualTo("new.jwt");
+        assertThat(actual.mustChangePassword()).isFalse();
+        assertThat(tempCred.isMustChangePassword()).isFalse();
+        assertThat(tempCred.getTokenVersion()).isEqualTo(1L);
+        assertThat(tempCred.getLastTotpStep()).isEqualTo(2000L);
+        assertThat(tempCred.getPasswordChangedAt()).isNotNull();
+        verify(credentialRepository).saveAndFlush(tempCred);
+        verify(refreshTokenRepository).revokeAllActiveByUserId(eq(1L), any(OffsetDateTime.class));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> metaCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(auditLogService).logAction(eq(1L), eq("ADMIN_PASSWORD_CHANGED"), eq("admin_credentials"), eq(100L), metaCaptor.capture());
+        assertThat(metaCaptor.getValue()).containsEntry("username", "admin_user").containsEntry("tokenVersion", 1L);
+        assertThat(metaCaptor.getValue().toString()).doesNotContain("OldPass@123").doesNotContain("NewStrong@456").doesNotContain("654321");
+    }
+
+    @Test
+    @DisplayName("26. changePassword rejects wrong username, wrong password, disabled/invalid/reused TOTP uniformly with 400 INVALID_CREDENTIALS, and validates newPassword")
+    void testChangePasswordRejectsInvalidInputs() {
+        AdminCredential tempCred = new AdminCredential(adminUser, "admin_user", "old_hash", true, null);
+        ReflectionTestUtils.setField(tempCred, "id", 100L);
+        ReflectionTestUtils.setField(tempCred, "totpEnabled", true);
+        ReflectionTestUtils.setField(tempCred, "totpSecretEncrypted", "encrypted_secret");
+
+        when(credentialRepository.findByUser_Id(1L)).thenReturn(Optional.of(tempCred));
+        when(passwordEncoder.matches("Wrong@123", "old_hash")).thenReturn(false);
+        when(passwordEncoder.matches("OldPass@123", "old_hash")).thenReturn(true);
+        when(encryptionService.decrypt("encrypted_secret")).thenReturn("PLAINTEXT_SECRET");
+
+        // 1. Wrong username -> generic 400 INVALID_CREDENTIALS without touching TOTP
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("other_admin", "OldPass@123", "NewStrong@456", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getStatus().value()).isEqualTo(400);
+                    assertThat(ae.getCode()).isEqualTo("INVALID_CREDENTIALS");
+                    assertThat(ae.getMessage()).isEqualTo("Invalid username, password or authentication code");
+                });
+
+        // 2. Wrong password -> generic 400 INVALID_CREDENTIALS without consuming TOTP
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "Wrong@123", "NewStrong@456", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getStatus().value()).isEqualTo(400);
+                    assertThat(ae.getCode()).isEqualTo("INVALID_CREDENTIALS");
+                    assertThat(ae.getMessage()).isEqualTo("Invalid username, password or authentication code");
+                });
+
+        verify(totpService, never()).getMatchingTimeStep(any(), any());
+        verify(credentialRepository, never()).acceptTotpStepIfNew(anyLong(), anyLong(), any());
+
+        // 3. Invalid TOTP code -> generic 400 INVALID_CREDENTIALS
+        when(totpService.getMatchingTimeStep("PLAINTEXT_SECRET", "000000")).thenReturn(-1L);
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "OldPass@123", "NewStrong@456", "000000")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getStatus().value()).isEqualTo(400);
+                    assertThat(ae.getCode()).isEqualTo("INVALID_CREDENTIALS");
+                    assertThat(ae.getMessage()).isEqualTo("Invalid username, password or authentication code");
+                });
+
+        // 4. Reused TOTP code -> acceptTotpStepIfNew returns 0 -> generic 400 INVALID_CREDENTIALS
+        when(totpService.getMatchingTimeStep("PLAINTEXT_SECRET", "654321")).thenReturn(2000L);
+        when(credentialRepository.acceptTotpStepIfNew(eq(100L), eq(2000L), any(OffsetDateTime.class))).thenReturn(0);
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "OldPass@123", "NewStrong@456", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getStatus().value()).isEqualTo(400);
+                    assertThat(ae.getCode()).isEqualTo("INVALID_CREDENTIALS");
+                });
+
+        // 5. TOTP disabled -> generic 400 INVALID_CREDENTIALS
+        ReflectionTestUtils.setField(tempCred, "totpEnabled", false);
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "OldPass@123", "NewStrong@456", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getStatus().value()).isEqualTo(400);
+                    assertThat(ae.getCode()).isEqualTo("INVALID_CREDENTIALS");
+                });
+
+        // 6. Valid credentials + weak newPassword / username inclusion / identical -> 400 VALIDATION_ERROR
+        ReflectionTestUtils.setField(tempCred, "totpEnabled", true);
+        when(credentialRepository.acceptTotpStepIfNew(eq(100L), eq(2000L), any(OffsetDateTime.class))).thenReturn(1);
+
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "OldPass@123", "weakpass", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getCode()).isEqualTo("VALIDATION_ERROR");
+                    assertThat(ae.getFieldErrors().get(0).field()).isEqualTo("newPassword");
+                });
+
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "OldPass@123", "MyAdmin_User@99", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getCode()).isEqualTo("VALIDATION_ERROR");
+                    assertThat(ae.getFieldErrors().get(0).field()).isEqualTo("newPassword");
+                });
+
+        assertThatThrownBy(() -> authService.changePassword(
+                1L, new AdminChangePasswordRequest("admin_user", "OldPass@123", "OldPass@123", "654321")))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException ae = (ApiException) ex;
+                    assertThat(ae.getCode()).isEqualTo("VALIDATION_ERROR");
+                    assertThat(ae.getFieldErrors().get(0).field()).isEqualTo("newPassword");
+                });
+
+        verify(refreshTokenRepository, never()).revokeAllActiveByUserId(anyLong(), any());
     }
 }

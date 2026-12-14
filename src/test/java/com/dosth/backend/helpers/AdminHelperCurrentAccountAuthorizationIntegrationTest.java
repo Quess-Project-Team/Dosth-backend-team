@@ -88,7 +88,7 @@ class AdminHelperCurrentAccountAuthorizationIntegrationTest {
         jdbc.update("UPDATE users SET status=CAST(? AS user_status) WHERE id=?", accountStatus, admin);
         // MockMvc shares this test's transaction; a real subsequent HTTP request has a fresh persistence context.
         entityManager.clear();
-        assertForbidden(token);
+        assertUnauthorizedAccountInactive(token);
     }
 
     @ParameterizedTest
@@ -146,7 +146,8 @@ class AdminHelperCurrentAccountAuthorizationIntegrationTest {
         String token = token(Long.toString(KycFixtures.user(jdbc, "ADMIN", "DEACTIVATED")), "ADMIN", false);
         for (String id : List.of("not-a-helper", "9223372036854775807")) {
             mvc.perform(get(BASE + "/" + id).header("Authorization", token))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
         }
     }
 
@@ -160,6 +161,14 @@ class AdminHelperCurrentAccountAuthorizationIntegrationTest {
         for (String path : List.of(BASE, detailPath())) {
             mvc.perform(get(path).header("Authorization", token))
                     .andExpect(status().isForbidden());
+        }
+    }
+
+    private void assertUnauthorizedAccountInactive(String token) throws Exception {
+        for (String path : List.of(BASE, detailPath())) {
+            mvc.perform(get(path).header("Authorization", token))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
         }
     }
 

@@ -42,4 +42,8 @@ public interface AdminMfaChallengeRepository
             @Param("id") Long id,
             @Param("now") OffsetDateTime now
     );
+
+    @Modifying
+    @Query("DELETE FROM AdminMfaChallenge c WHERE c.adminCredential.id = :credentialId AND c.consumedAt IS NULL")
+    int deleteOpenChallengesByCredentialId(@Param("credentialId") Long credentialId);
 }

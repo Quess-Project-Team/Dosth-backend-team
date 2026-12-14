@@ -351,4 +351,22 @@ class AdminAuthControllerTest {
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
     }
+
+    @Test
+    @DisplayName("22. POST /change-password validates blank fields and totpCode 6-digit format")
+    void testChangePasswordValidationError() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/auth/change-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"\",\"currentPassword\":\"\",\"newPassword\":\"\",\"totpCode\":\"\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors").isArray());
+
+        mockMvc.perform(post("/api/v1/admin/auth/change-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"admin_user\",\"currentPassword\":\"OldPass@123\",\"newPassword\":\"NewPass@456\",\"totpCode\":\"12ab5\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.fieldErrors[?(@.field == 'totpCode')].message").exists());
+    }
 }

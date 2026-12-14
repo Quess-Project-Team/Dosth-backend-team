@@ -163,7 +163,9 @@ class KycApiIntegrationTest {
         jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?",helperId);
         mvc.perform(get(BASE).header("Authorization",helper)).andExpect(status().isForbidden());
         jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?",adminId);
-        mvc.perform(get("/api/v1/admin/kyc/applications").header("Authorization",admin)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/kyc/applications").header("Authorization",admin))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
     }
     @Test void rejectsMalformedReviewAndPagination()throws Exception{
         mvc.perform(get("/api/v1/admin/kyc/applications?size=101").header("Authorization",admin)).andExpect(status().isBadRequest());

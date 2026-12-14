@@ -16,7 +16,9 @@ Authorization: Bearer <admin-access-token>
 
 - Unauthenticated requests receive HTTP `401 Unauthorized`.
 - Authenticated requests bearing `CUSTOMER` or `HELPER` roles receive HTTP `403 Forbidden`.
-- Suspended or inactive admin accounts receive HTTP `403 Forbidden` (`ACCOUNT_INACTIVE`).
+- Suspended, deactivated, or soft-deleted admin accounts receive HTTP `401 Unauthorized` (`ACCOUNT_INACTIVE`).
+- Revoked admin sessions (stale `tv` claim after password change or invalidation) receive HTTP `401 Unauthorized` (`TOKEN_REVOKED`).
+- Admins with `mustChangePassword = true` receive HTTP `403 Forbidden` (`PASSWORD_CHANGE_REQUIRED`) on all routes except `GET /api/v1/admin/auth/me`, `POST /api/v1/admin/auth/change-password`, and `POST /api/v1/admin/auth/logout`.
 - Admin access tokens are verified against the configured issuer (`dosth-backend`) and audience (`dosth-admin`).
 
 ---
@@ -27,6 +29,8 @@ Authorization: Bearer <admin-access-token>
 |---|---|---|---|---|
 | **D1** | `GET` | `/api/v1/admin/dashboard` | Aggregated marketplace operations and financial dashboard | — (Read-only) |
 | **P1** | `GET` | `/api/v1/admin/auth/me` | Authenticated admin user identity and session summary | — (Read-only) |
+| **P2** | `POST` | `/api/v1/admin/auth/change-password` | Change admin password (requires username, current password, and live TOTP code; rotates `token_version`) | `ADMIN_PASSWORD_CHANGED` |
+| **A1–A6** | `GET`/`POST`/`PATCH`/`DELETE` | `/api/v1/admin/admins/**` | Admin account lifecycle management — see [ADMIN_MANAGEMENT_API.md](ADMIN_MANAGEMENT_API.md) | `ADMIN_CREATED` / `ADMIN_DEACTIVATED` / `ADMIN_REACTIVATED` / `ADMIN_DELETED` / `ADMIN_TEMP_PASSWORD_RESET` |
 | **C1** | `GET` | `/api/v1/admin/categories` | Paginated catalog categories with current rates and counts | — (Read-only) |
 | **C2** | `POST` | `/api/v1/admin/categories` | Create a new active category (rate-less) | `CATEGORY_CREATED` |
 | **C3** | `PATCH` | `/api/v1/admin/categories/{id}` | Update category details or soft-deactivate | `CATEGORY_UPDATED` / `CATEGORY_DEACTIVATED` |
@@ -163,14 +167,40 @@ Returns the profile and session attributes for the authenticated admin actor.
 ```json
 {
   "userId": 10001,
-  "username": "superadmin",
+  "username": "opsadmin",
   "role": "ADMIN",
   "accountStatus": "ACTIVE",
   "totpEnabled": true,
   "createdAt": "2026-01-01T00:00:00Z",
-  "updatedAt": "2026-01-15T12:00:00Z"
+  "updatedAt": "2026-01-15T12:00:00Z",
+  "tokenExpiresAt": "2026-01-15T12:15:00Z",
+  "mustChangePassword": false
 }
 ```
+
+---
+
+## P2: Change Admin Password (`POST /api/v1/admin/auth/change-password`)
+
+Allows an authenticated admin (including when `mustChangePassword = true`) to change their password after re-authenticating with their username, current password, and live 6-digit TOTP authenticator code.
+
+### Request Body
+
+```json
+{
+  "username": "opsadmin",
+  "currentPassword": "<current-password>",
+  "newPassword": "<new-strong-password>",
+  "totpCode": "123456"
+}
+```
+
+### Behaviour & Error Responses
+- Re-authentication checks normalized `username`, `currentPassword` (BCrypt), and live `totpCode` via `TotpService` + `last_totp_step` replay protection (TOTP is not consumed if username/password fails; admins with `totp_enabled = false` are also rejected).
+- Any failed re-authentication returns HTTP `400 Bad Request` (`INVALID_CREDENTIALS`: `"Invalid username, password or authentication code"`) — never `401` or `403`.
+- Failures are counted per admin user ID and IP (`RedisLoginAttemptLimiter`); exceeding the limit returns HTTP `429 Too Many Requests` (`TOO_MANY_REQUESTS`) with `Retry-After` (or `503` if Redis is unavailable).
+- Missing/malformed fields or weak `newPassword` return HTTP `400 Bad Request` (`VALIDATION_ERROR` with `fieldErrors`).
+- On success (`200 OK`): clears `mustChangePassword`, records `passwordChangedAt`, increments `token_version`, revokes all active refresh tokens, writes `ADMIN_PASSWORD_CHANGED` audit log (without passwords or TOTP codes), and returns a fresh `AdminTokenResponse` (`accessToken`, `refreshToken`, `tokenType`, `expiresIn`, `mustChangePassword: false`).
 
 ---
 

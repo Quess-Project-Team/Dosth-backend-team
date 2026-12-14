@@ -1,7 +1,9 @@
 package com.dosth.backend.auth;
 
 import com.dosth.backend.dto.AdminTokenResponse;
+import com.dosth.backend.entity.AdminCredential;
 import com.dosth.backend.entity.RefreshToken;
+import com.dosth.backend.repository.AdminCredentialRepository;
 import com.dosth.backend.repository.RefreshTokenRepository;
 import com.dosth.backend.service.AdminTokenService;
 import java.time.Instant;
@@ -40,6 +42,9 @@ class AdminTokenServiceTest {
     private RefreshTokenRepository refreshTokenRepository;
 
     @Mock
+    private AdminCredentialRepository credentialRepository;
+
+    @Mock
     private JwtEncoder jwtEncoder;
 
     private AdminTokenService tokenService;
@@ -52,6 +57,7 @@ class AdminTokenServiceTest {
 
         tokenService = new AdminTokenService(
                 refreshTokenRepository,
+                credentialRepository,
                 jwtEncoder,
                 "dosth-backend",
                 "dosth-admin",
@@ -337,5 +343,53 @@ class AdminTokenServiceTest {
         assertThat(params.getClaims().getClaimAsStringList("aud")).contains("dosth-admin");
         assertThat(params.getClaims().getClaimAsString("token_type")).isEqualTo("access");
         assertThat(params.getClaims().getClaimAsStringList("roles")).contains("ADMIN");
+        assertThat((Long) params.getClaims().getClaim("tv")).isEqualTo(0L);
+    }
+
+    @Test
+    @DisplayName("12. Access token carries ADMIN role, current tv claim, and mustChangePassword")
+    void testTokenClaimsWithVersionAndMustChangePassword() {
+        AdminCredential cred = new AdminCredential(
+                adminUser,
+                "ops_admin",
+                "hash",
+                true,
+                null
+        );
+        ReflectionTestUtils.setField(cred, "tokenVersion", 4L);
+        when(credentialRepository.findByUser_Id(1L)).thenReturn(Optional.of(cred));
+
+        ArgumentCaptor<JwtEncoderParameters> captor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
+        Instant now = Instant.now();
+        when(jwtEncoder.encode(captor.capture()))
+                .thenReturn(createMockJwt("admin.jwt", now, now.plusSeconds(900)));
+
+        AdminTokenResponse response = tokenService.issueTokens(adminUser);
+
+        assertThat(response.mustChangePassword()).isTrue();
+        JwtEncoderParameters params = captor.getValue();
+        assertThat(params.getClaims().getClaimAsStringList("roles")).containsExactly("ADMIN");
+        assertThat((Long) params.getClaims().getClaim("tv")).isEqualTo(4L);
+        assertThat((Boolean) params.getClaims().getClaim("pwd_change_required")).isTrue();
+    }
+
+    @Test
+    @DisplayName("13. Soft-deleted admin credential is rejected on refresh rotation")
+    void testRotateDeletedAdminRejected() {
+        AdminCredential deletedCred = new AdminCredential(adminUser, "deleted_admin", "hash");
+        ReflectionTestUtils.setField(deletedCred, "deletedAt", OffsetDateTime.now().minusMinutes(5));
+        when(credentialRepository.findByUser_Id(1L)).thenReturn(Optional.of(deletedCred));
+
+        String rawToken = "deleted-admin-refresh-token";
+        String hash = tokenService.hashToken(rawToken);
+        RefreshToken token = new RefreshToken(adminUser, hash, OffsetDateTime.now().plusDays(1));
+        ReflectionTestUtils.setField(token, "id", 21L);
+        when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(token));
+
+        assertThatThrownBy(() -> tokenService.rotateRefreshToken(rawToken))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Admin user is inactive or unauthorized");
+
+        verify(refreshTokenRepository, never()).revokeIfActive(any(), any(), any());
     }
 }

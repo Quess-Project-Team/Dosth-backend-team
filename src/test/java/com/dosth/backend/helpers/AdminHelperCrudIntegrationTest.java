@@ -233,15 +233,23 @@ class AdminHelperCrudIntegrationTest {
         var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
         Long helperId = fixture.pendingId();
         Long suspendedAdmin = insertUser("ADMIN", "SUSPENDED");
-        for (String token : List.of(bearer(suspendedAdmin, "ADMIN"),
-                bearer(Long.MAX_VALUE, "ADMIN"))) {
-            mockMvc.perform(delete(url(helperId)).header("Authorization", token))
-                    .andExpect(status().isForbidden());
-            mockMvc.perform(patch(url(helperId)).header("Authorization", token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"full_name\":\"Changed\"}"))
-                    .andExpect(status().isForbidden());
-        }
+        String suspendedToken = bearer(suspendedAdmin, "ADMIN");
+        mockMvc.perform(delete(url(helperId)).header("Authorization", suspendedToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
+        mockMvc.perform(patch(url(helperId)).header("Authorization", suspendedToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"full_name\":\"Changed\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
+
+        String ghostToken = bearer(Long.MAX_VALUE, "ADMIN");
+        mockMvc.perform(delete(url(helperId)).header("Authorization", ghostToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch(url(helperId)).header("Authorization", ghostToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"full_name\":\"Changed\"}"))
+                .andExpect(status().isForbidden());
         mockMvc.perform(delete(url(helperId))).andExpect(status().isUnauthorized());
         mockMvc.perform(delete(url(helperId))
                         .header("Authorization", bearer(helperId, "HELPER")))

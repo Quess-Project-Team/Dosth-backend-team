@@ -10,6 +10,29 @@ public record AdminProfileResponse(
         boolean totpEnabled,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
-        OffsetDateTime tokenExpiresAt
+        OffsetDateTime tokenExpiresAt,
+        boolean mustChangePassword
 ) {
+    public AdminProfileResponse(
+            Long userId,
+            String username,
+            String role,
+            String accountStatus,
+            boolean totpEnabled,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
+            OffsetDateTime tokenExpiresAt
+    ) {
+        this(
+                userId,
+                username,
+                role,
+                accountStatus,
+                totpEnabled,
+                createdAt,
+                updatedAt,
+                tokenExpiresAt,
+                false
+        );
+    }
 }
