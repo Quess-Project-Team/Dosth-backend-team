@@ -40,6 +40,7 @@ class HelperMessagingIntegrationTest {
     @Autowired HelperBroker broker;
     @Autowired HelperOutboxWorker worker;
     @Autowired HelperWorkflowEvents events;
+    @Autowired HelperRealtimeHandler realtime;
     @Autowired HelperPushWorker push;
     @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired JwtEncoder encoder;
@@ -74,6 +75,21 @@ class HelperMessagingIntegrationTest {
             assertThat(mine.messages.poll(200,TimeUnit.MILLISECONDS)).isNull();
             own.sendText("{\"recipient_user_id\":"+other+"}",true).join();assertThat(mine.closed.get(5,TimeUnit.SECONDS)).isEqualTo(1008);
         }finally{own.abort();otherSocket.abort();}
+    }
+    @Test void lateAssignmentAfterCancellationIsDroppedWithoutDisconnectingTheAuthenticatedHelper()throws Exception{
+        Listener mine=new Listener();var socket=connect(helper,"HELPER",mine);
+        try{
+            long stale=emit("booking.assigned",helper);
+            jdbc.update("UPDATE bookings SET status='CANCELLED' WHERE id=?",booking);
+            worker.consume(stale);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,stale)).isZero();
+            // Exercise the second authorization check if cancellation wins between consume and socket delivery.
+            realtime.deliver(new Event(stale,helper,booking,"booking.assigned",Instant.now()));
+            assertThat(mine.messages.poll(200,TimeUnit.MILLISECONDS)).isNull();
+            assertThat(mine.closed.isDone()).isFalse();
+            long cancelled=emit("booking.cancelled",helper);worker.consume(cancelled);
+            assertThat(mine.messages.poll(5,TimeUnit.SECONDS)).contains("booking.cancelled");
+        }finally{socket.abort();}
     }
     @Test void rejectedRolesExpiredTokensAndAnonymousCannotHandshake(){
         for(String role:List.of("CUSTOMER","ADMIN"))assertThatThrownBy(()->connect(helper,role,new Listener())).isInstanceOf(CompletionException.class);
@@ -136,6 +152,9 @@ class HelperMessagingIntegrationTest {
         long id=emit("booking.assigned",helper);
         for(int n=0;n<4;n++)assertThat(worker.deliveryFailed(id)).isTrue();
         assertThat(worker.deliveryFailed(id)).isFalse();assertThat(jdbc.queryForObject("SELECT status::text FROM outbox WHERE id=?",String.class,id)).isEqualTo("FAILED");
+        worker.consume(id);worker.consume(id);
+        assertThat(jdbc.queryForObject("SELECT helper_consumed_at FROM outbox WHERE id=?",java.sql.Timestamp.class,id)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM notifications WHERE helper_outbox_id=?",Integer.class,id)).isZero();
         worker.retry(id);assertThat(jdbc.queryForObject("SELECT status::text FROM outbox WHERE id=?",String.class,id)).isEqualTo("PENDING");
         worker.consume(id);assertThat(jdbc.queryForObject("SELECT helper_consumed_at IS NOT NULL FROM outbox WHERE id=?",Boolean.class,id)).isTrue();
     }
