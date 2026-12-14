@@ -35,12 +35,16 @@ public class HelperOutboxWorker {
         return true;
     }
     @Transactional public void consume(long id){
-        var rows=jdbc.queryForList("SELECT aggregate_id,event_type,payload::text,created_at FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL FOR UPDATE",id);
+        var candidates=jdbc.queryForList("SELECT aggregate_id,coalesce((payload->>'recipient_user_id')::bigint,0) AS recipient FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED') AND available_at<=now()",id);
+        if(candidates.isEmpty())return;
+        var candidate=candidates.getFirst();
+        audience.lockDelivery(((Number)candidate.get("recipient")).longValue(),((Number)candidate.get("aggregate_id")).longValue());
+        var rows=jdbc.queryForList("SELECT aggregate_id,event_type,payload::text,created_at FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED') AND available_at<=now() FOR UPDATE",id);
         if(rows.isEmpty())return;var row=rows.getFirst();long booking=((Number)row.get("aggregate_id")).longValue();String type=(String)row.get("event_type");
         int generation;
         try{
             var payload=json.readTree((String)row.get("payload"));generation=payload.path("assignment_generation").asInt(0);
-            if(!audience.validGeneration(payload.path("recipient_user_id").asLong(),booking,type,generation)){consumed(id);return;}
+            if(!audience.validGeneration(payload.path("recipient_user_id").asLong(),booking,type,generation)){metrics.record(HelperWorkflowMetrics.Channel.CONSUMER,HelperWorkflowMetrics.Outcome.SKIPPED);consumed(id);return;}
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
         if(type.equals("dispatch.work")){dispatch.dispatch(booking);consumed(id);return;}
         if(type.equals("dispatch.timeout")){dispatch.timeout(booking);consumed(id);return;}
@@ -51,12 +55,19 @@ public class HelperOutboxWorker {
         }
         try{
             var payload=json.readTree((String)row.get("payload"));long recipient=payload.path("recipient_user_id").asLong();
-            if(recipient<=0||!audience.allowed(recipient,booking,type)){metrics.record(HelperWorkflowMetrics.Channel.CONSUMER,HelperWorkflowMetrics.Outcome.SKIPPED);consumed(id);return;}
+            if(recipient<=0||!audience.allowed(recipient,booking,type)||audience.obsolete(booking,type)){metrics.record(HelperWorkflowMetrics.Channel.CONSUMER,HelperWorkflowMetrics.Outcome.SKIPPED);consumed(id);return;}
             jdbc.update("""
                 INSERT INTO notifications(user_id,booking_id,event_type,channel,helper_outbox_id) VALUES (?,?,?,'PUSH',?)
                 ON CONFLICT(helper_outbox_id,user_id,channel) WHERE helper_outbox_id IS NOT NULL DO NOTHING
                 """,recipient,booking,type,id);
-            var handler=realtime.getIfAvailable();if(handler!=null)handler.deliver(new Event(id,recipient,booking,type,((java.sql.Timestamp)row.get("created_at")).toInstant(),generation));
+            var handler=realtime.getIfAvailable();
+            if(handler!=null){
+                var event=new Event(id,recipient,booking,type,((java.sql.Timestamp)row.get("created_at")).toInstant(),generation);
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization(){
+                        @Override public void afterCommit(){handler.deliver(event);}
+                    });
+            }
             diagnostics.latency(HelperDispatchDiagnostics.Stage.NOTIFICATION_READY,((java.sql.Timestamp)row.get("created_at")).toInstant(),Instant.now());
             consumed(id);
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
