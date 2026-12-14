@@ -75,19 +75,37 @@ public class GoogleMapsClient {
     private JsonNode request(GoogleMapsQuotaService.Api api,long user,HttpMethod method,URI uri,String fields,Object body){
         if(!properties.enabled())throw new MapsProviderException(FEATURE_DISABLED);
         if(properties.apiKey().isBlank())throw new MapsProviderException(MISSING_CREDENTIAL);
+        if(properties.apiKey().length()>256||properties.apiKey().chars().anyMatch(c->c<=32||c>=127))throw new MapsProviderException(INVALID_CREDENTIAL);
         quotas.acquire(api,user);
         try{
             var spec=http.method(method).uri(uri).header("X-Goog-Api-Key",properties.apiKey()).header("X-Goog-FieldMask",fields).contentType(MediaType.APPLICATION_JSON);
             if(body!=null)spec.body(body);
             return spec.exchange((request,response)->{
                 int status=response.getStatusCode().value();
+                if(status==400||status==401||status==403){
+                    byte[] error=response.getBody().readNBytes(65537);
+                    if(error.length<=65536){
+                        try{
+                            var details=json.readTree(error).path("error").path("details");
+                            if(details.isArray())for(var detail:details)if("API_KEY_INVALID".equals(detail.path("reason").asText()))throw new MapsProviderException(INVALID_CREDENTIAL);
+                        }catch(com.fasterxml.jackson.core.JsonProcessingException|NullPointerException ignored){/* Status mapping remains authoritative for unstructured errors. */}
+                    }
+                }
                 if(status==401)throw new MapsProviderException(HTTP_401);
                 if(status==403)throw new MapsProviderException(HTTP_403);
                 if(status==429)throw new MapsProviderException(HTTP_429);
                 if(status>=500)throw new MapsProviderException(HTTP_5XX);
                 if(status<200||status>=300)throw new MapsProviderException(status==400?UNSUPPORTED_OPERATION:PROVIDER_UNAVAILABLE);
                 byte[] bytes=response.getBody().readNBytes(65537);if(bytes.length>65536)throw malformed();
-                var root=json.readTree(bytes);if(root==null||!root.isObject()||root.has("error"))throw malformed();return root;
+                if(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).contains(properties.apiKey()))throw malformed();
+                var root=json.readTree(bytes);if(root==null||!root.isObject()||root.has("error"))throw malformed();
+                var pending=new ArrayDeque<JsonNode>();pending.add(root);
+                while(!pending.isEmpty()){
+                    var value=pending.removeFirst();
+                    if(value.isTextual()&&value.textValue().contains(properties.apiKey()))throw malformed();
+                    if(value.isContainerNode())value.forEach(pending::addLast);
+                }
+                return root;
             });
         }catch(MapsProviderException e){throw e;}
         catch(Exception error){

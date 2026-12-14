@@ -22,6 +22,14 @@ class GoogleMapsClientTest {
     GoogleMapsClient client;MockRestServiceServer server;
     @BeforeEach void setup(){var builder=RestClient.builder();server=MockRestServiceServer.bindTo(builder).build();var p=new GoogleMapsProperties(true,"synthetic-provider-credential",1000,2000,90,20);client=new GoogleMapsClient(p,builder.build(),new ObjectMapper(),new GoogleMapsQuotaService(p,Clock.systemUTC()));}
     @AfterEach void verify(){server.verify();}
+    @Test void invalidKeyMetadataIsSanitized(){
+        server.expect(anything()).andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body("{\"error\":{\"message\":\"synthetic-provider-credential\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}"));
+        assertThatThrownBy(()->client.geocode(1,"Synthetic")).isInstanceOfSatisfying(MapsProviderException.class,e->{assertThat(e.reason()).isEqualTo(MapsProviderException.Reason.INVALID_CREDENTIAL);assertThat(e.getMessage()).doesNotContain("synthetic-provider-credential");assertThat(e.getCause()).isNull();});
+    }
+    @ParameterizedTest @ValueSource(strings={"synthetic-provider-credential","\\u0073ynthetic-provider-credential"}) void successfulResponseCannotEchoCredential(String reflected){
+        server.expect(anything()).andRespond(withSuccess("{\"suggestions\":[{\"placePrediction\":{\"placeId\":\"test\",\"text\":{\"text\":\""+reflected+"\"}}}]}",MediaType.APPLICATION_JSON));
+        assertThatThrownBy(()->client.autocomplete(1,"Synthetic")).isInstanceOfSatisfying(MapsProviderException.class,e->assertThat(e.reason()).isEqualTo(MapsProviderException.Reason.MALFORMED_RESPONSE));
+    }
     @Test void autocompleteUsesFixedHostHeaderAndNarrowMask(){
         server.expect(requestTo("https://places.googleapis.com/v1/places:autocomplete")).andExpect(method(HttpMethod.POST))
             .andExpect(header("X-Goog-Api-Key","synthetic-provider-credential"))
