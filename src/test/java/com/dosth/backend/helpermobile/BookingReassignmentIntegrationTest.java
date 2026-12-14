@@ -42,13 +42,14 @@ class BookingReassignmentIntegrationTest extends HelperFanoutIntegrationTest {
     @org.junit.jupiter.params.provider.CsvSource({"HELPER,false","HELPER,true","CUSTOMER,false","CUSTOMER,true"})
     void generationCancellationInvalidatesOnlyCommittedOtp(String role,boolean rollback)throws Exception{
         long helper=assign();var owner=auth(customer,"CUSTOMER");
-        var code=jobs.getOrIssueStartOtp(owner,booking);
+        jobs.enRoute(auth(helper,"HELPER"),booking);jobs.arrived(auth(helper,"HELPER"),booking);
+        var code=jobs.confirmReadiness(owner,booking,0);
         String pattern="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+"_fanout:job-otp:display:"+booking+":*";
         // The shared fixture configures the prefix independently of the datasource schema.
         var copies=redis.keys(pattern);assertThat(copies).hasSize(1);
         String display=copies.iterator().next();
         new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(tx->{
-            lifecycle.cancel(role.equals("HELPER")?auth(helper,"HELPER"):owner,booking,"Cannot attend",0,"NORMAL");
+            lifecycle.cancel(role.equals("HELPER")?auth(helper,"HELPER"):owner,booking,"Cannot attend",0,"EXCEPTIONAL");
             assertThat(redis.hasKey(display)).isTrue();
             if(rollback)tx.setRollbackOnly();
         });
@@ -59,20 +60,21 @@ class BookingReassignmentIntegrationTest extends HelperFanoutIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE booking_id=? AND released_at IS NULL",Integer.class,booking)).isEqualTo(1);
         }else{
             assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,booking)).isNull();
-            lifecycle.cancel(role.equals("HELPER")?auth(helper,"HELPER"):owner,booking,"Retry",0,"NORMAL");
+            lifecycle.cancel(role.equals("HELPER")?auth(helper,"HELPER"):owner,booking,"Retry",0,"EXCEPTIONAL");
         }
     }
 
     @Test void reassignmentCommitRetainsTheNewGenerationsEncryptedOtp()throws Exception{
         long first=helper(),second=helper();openRound();dispatch.accept(auth(first,"HELPER"),booking);
-        var owner=auth(customer,"CUSTOMER");jobs.getOrIssueStartOtp(owner,booking);
+        var owner=auth(customer,"CUSTOMER");jobs.enRoute(auth(first,"HELPER"),booking);jobs.arrived(auth(first,"HELPER"),booking);jobs.confirmReadiness(owner,booking,0);
         String pattern="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+"_fanout:job-otp:display:"+booking+":*";
         var oldCopies=redis.keys(pattern);assertThat(oldCopies).hasSize(1);
         String old=oldCopies.iterator().next();
         var fresh=new org.springframework.transaction.support.TransactionTemplate(transactions).execute(tx->{
-            lifecycle.cancel(auth(first,"HELPER"),booking,"Cannot attend",0,"NORMAL");
+            lifecycle.cancel(auth(first,"HELPER"),booking,"Cannot attend",0,"EXCEPTIONAL");
             openRound();dispatch.accept(auth(second,"HELPER"),booking);
-            var issued=jobs.getOrIssueStartOtp(owner,booking);
+            jobs.enRoute(auth(second,"HELPER"),booking);jobs.arrived(auth(second,"HELPER"),booking);
+            var issued=jobs.confirmReadiness(owner,booking,1);
             assertThat(redis.hasKey(old)).isTrue();assertThat(redis.keys(pattern)).hasSize(2);
             return issued;
         });
@@ -84,13 +86,13 @@ class BookingReassignmentIntegrationTest extends HelperFanoutIntegrationTest {
     @Test void reassignmentPreservesIdentityReoffersAlternativesAndInvalidatesOldState()throws Exception{
         long first=helper(),second=helper();helper();openRound();dispatch.accept(auth(first,"HELPER"),booking);
         jobs.enRoute(auth(first,"HELPER"),booking);jobs.arrived(auth(first,"HELPER"),booking);
-        var oldOtp=jobs.issueStartOtp(auth(customer,"CUSTOMER"),booking);
-        var cancelled=lifecycle.cancel(auth(first,"HELPER"),booking,"Unable to continue",0,"NORMAL");
+        var oldOtp=jobs.confirmReadiness(auth(customer,"CUSTOMER"),booking,0);
+        var cancelled=lifecycle.cancel(auth(first,"HELPER"),booking,"Unable to continue",0,"EXCEPTIONAL");
         assertThat(cancelled.id()).isEqualTo(booking);assertThat(cancelled.status()).isEqualTo("SEARCHING");assertThat(cancelled.assignmentGeneration()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT start_otp_hash FROM job_sessions WHERE booking_id=?",String.class,booking)).isNull();
         assertThat(jdbc.queryForObject("SELECT released_at IS NOT NULL FROM helper_booking_reservations WHERE booking_id=?",Boolean.class,booking)).isTrue();
         assertThat(audience.validGeneration(customer,booking,"booking.assigned",0)).isFalse();
-        lifecycle.cancel(auth(first,"HELPER"),booking,"Retry",0,"NORMAL");
+        lifecycle.cancel(auth(first,"HELPER"),booking,"Retry",0,"EXCEPTIONAL");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_assignment_history WHERE booking_id=? AND status='CANCELLED'",Integer.class,booking)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,booking)).isZero();
         openRound();
@@ -101,7 +103,7 @@ class BookingReassignmentIntegrationTest extends HelperFanoutIntegrationTest {
         assertThat(views.render(auth(customer,"CUSTOMER"),jobs.details(auth(customer,"CUSTOMER"),booking)).displayState()).isEqualTo("EN_ROUTE");
         assertThatThrownBy(()->jobs.start(auth(second,"HELPER"),booking,oldOtp.code())).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->jobs.start(auth(first,"HELPER"),booking,oldOtp.code())).isInstanceOf(ApiException.class);
-        jobs.arrived(auth(second,"HELPER"),booking);var fresh=jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),booking);
+        jobs.arrived(auth(second,"HELPER"),booking);var fresh=jobs.confirmReadiness(auth(customer,"CUSTOMER"),booking,1);
         assertThat(jdbc.queryForObject("SELECT assignment_generation FROM job_sessions WHERE booking_id=?",Integer.class,booking)).isEqualTo(1);
         assertThat(jobs.start(auth(second,"HELPER"),booking,fresh.code()).status()).isEqualTo("STARTED");
         assertThatThrownBy(()->lifecycle.cancel(auth(customer,"CUSTOMER"),booking,"After start",1,"NORMAL")).isInstanceOf(ApiException.class);

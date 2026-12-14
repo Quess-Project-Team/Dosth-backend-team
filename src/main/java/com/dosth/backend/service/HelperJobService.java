@@ -61,6 +61,11 @@ public class HelperJobService {
     }
     @Transactional public Booking arrived(Authentication auth,long id){
         var actor=helper(auth);var b=bookings.owned(actor,id,true);if(!b.status().equals("EN_ROUTE"))throw conflict();
+        if(strictLifecycle()){
+            if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT validated_arrived_at IS NOT NULL AND arrived_generation=assignment_generation FROM bookings WHERE id=?",Boolean.class,id)))return b;
+            Instant now=clock.instant();lifecycle.requireArrivalEvidence(actor.id(),id,now);
+            jdbc.update("UPDATE bookings SET validated_arrived_at=?,arrived_generation=assignment_generation WHERE id=?",at(now),id);
+        }
         if(!hasEvent(id,"job.arrived"))record(b,actor.id(),"job.arrived",clock.instant());return b;
     }
     public record IssuedOtp(String code,Instant expiresAt){@Override public String toString(){return "IssuedOtp[REDACTED]";}}
@@ -82,7 +87,10 @@ public class HelperJobService {
         if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(actor,id,true);
         if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
+        if(strictLifecycle())requireReadiness(id);
         var sessions=jdbc.queryForList("SELECT start_otp_hash,otp_expires_at,otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
+        if(strictLifecycle()&&(sessions.isEmpty()||jdbc.queryForObject("SELECT assignment_generation FROM job_sessions WHERE booking_id=?",Integer.class,id)!=b.assignmentGeneration()))
+            throw new ApiException(HttpStatus.CONFLICT,"JOB_OTP_NOT_ISSUED","Confirm Customer readiness to issue the job code");
         if(sessions.isEmpty())return issueStartOtp(customer,id);
         if(lifecycle!=null&&lifecycle.enabled()&&jdbc.queryForObject("SELECT assignment_generation FROM job_sessions WHERE booking_id=?",Integer.class,id)!=b.assignmentGeneration())return issueStartOtp(customer,id);
         var session=sessions.getFirst();
@@ -95,16 +103,50 @@ public class HelperJobService {
     }
     /** Explicit issuance/regeneration boundary; callers must authenticate the owning Customer. */
     @Transactional public IssuedOtp issueStartOtp(Authentication customer,long id){
+        return issue(customer,id,false,null);
+    }
+    @Transactional public IssuedOtp regenerateStartOtp(Authentication customer,long id,Integer expectedGeneration){
+        return issue(customer,id,true,expectedGeneration);
+    }
+    @Transactional public IssuedOtp confirmReadiness(Authentication customer,long id,Integer expectedGeneration){
+        var actor=actors.operationalParticipant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
+        var b=bookings.owned(actor,id,true);
+        if(!strictLifecycle())throw new ApiException(HttpStatus.CONFLICT,"LIFECYCLE_NOT_ENABLED","Customer readiness is not activated");
+        requireExpectedGeneration(id,expectedGeneration);
+        if(!b.status().equals("EN_ROUTE")||!Boolean.TRUE.equals(jdbc.queryForObject("SELECT validated_arrived_at IS NOT NULL AND arrived_generation=assignment_generation FROM bookings WHERE id=?",Boolean.class,id)))
+            throw new ApiException(HttpStatus.CONFLICT,"VALIDATED_ARRIVAL_REQUIRED","The current Helper must first validate arrival");
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT customer_ready_at IS NOT NULL AND customer_ready_generation=assignment_generation FROM bookings WHERE id=?",Boolean.class,id))){
+            Instant now=clock.instant();jdbc.update("UPDATE bookings SET customer_ready_at=?,customer_ready_generation=assignment_generation WHERE id=?",at(now),id);
+            record(b,actor.id(),"customer.ready",now);
+        }
+        return issue(customer,id,false,expectedGeneration);
+    }
+    private IssuedOtp issue(Authentication customer,long id,boolean regenerate,Integer expectedGeneration){
         var actor=actors.operationalParticipant(customer,false);if(!actor.role().equals("CUSTOMER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(actor,id,true);if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
+        if(strictLifecycle()){
+            requireReadiness(id);
+            if(regenerate)requireExpectedGeneration(id,expectedGeneration);
+        }
         // Rotating a code never resets the booking's attempt budget or unlocks a locked session.
         var locked=jdbc.queryForList("SELECT otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
         boolean newGeneration=lifecycle!=null&&lifecycle.enabled()&&!locked.isEmpty()
             &&jdbc.queryForObject("SELECT assignment_generation FROM job_sessions WHERE booking_id=?",Integer.class,id)!=b.assignmentGeneration();
         if(!newGeneration&&!locked.isEmpty()&&(locked.getFirst().get("otp_locked_at")!=null||locked.getFirst().get("otp_verified_at")!=null))throw conflict();
+        Instant now=clock.instant();Instant window=now;int issuedCount=0;
+        if(strictLifecycle()&&!newGeneration&&!locked.isEmpty()){
+            if(!regenerate)return getOrIssueStartOtp(customer,id);
+            var state=jdbc.queryForMap("SELECT otp_last_issued_at,otp_issue_window_started_at,otp_issue_count FROM job_sessions WHERE booking_id=?",id);
+            Instant last=instant(state.get("otp_last_issued_at"));
+            if(last!=null&&now.isBefore(last.plus(policy.otp().regenerationCooldown())))
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"JOB_OTP_REGENERATION_COOLDOWN","Wait before explicitly regenerating the code");
+            Instant previousWindow=instant(state.get("otp_issue_window_started_at"));
+            if(previousWindow!=null&&now.isBefore(previousWindow.plus(policy.otp().issuanceWindow()))){window=previousWindow;issuedCount=((Number)state.get("otp_issue_count")).intValue();}
+            if(issuedCount>=policy.otp().maxIssuances())throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"JOB_OTP_ISSUANCE_LIMIT","The current issuance window is exhausted");
+        }
         otpGuard.check(actor.id(),id,true,b.assignmentGeneration());
         String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));
-        Instant expiry=clock.instant().plus(otpGuard.ttl()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        Instant expiry=now.plus(strictLifecycle()?policy.otp().validity():otpGuard.ttl()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         String verifier=passwords.encode(id+":"+code);
         // Unique verifier-bound cache keys preserve the old display copy on database rollback.
         // An orphaned encrypted copy is unreachable through committed session state and expires.
@@ -120,16 +162,18 @@ public class HelperJobService {
             INSERT INTO job_sessions(booking_id,start_otp_hash,otp_expires_at) VALUES (?,?,?)
             ON CONFLICT(booking_id) DO UPDATE SET start_otp_hash=excluded.start_otp_hash,otp_expires_at=excluded.otp_expires_at
             """,id,verifier,at(expiry));
+        if(strictLifecycle())jdbc.update("UPDATE job_sessions SET otp_last_issued_at=?,otp_issue_window_started_at=?,otp_issue_count=? WHERE booking_id=?",at(now),at(window),issuedCount+1,id);
         return new IssuedOtp(code,expiry);
     }
     public static class OtpRejected extends ApiException {
         public OtpRejected(){super(HttpStatus.CONFLICT,"JOB_OTP_REJECTED","Job code is invalid, expired, locked or already used");}
     }
     @Transactional(noRollbackFor=OtpRejected.class) public Booking start(Authentication auth,long id,String code){
-        var actor=helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
+        var actor=strictLifecycle()?actors.serviceStartHelper(auth):helper(auth);var b=bookings.owned(actor,id,true);Instant now=clock.instant();
         // A retry can recover the already-verified start; it cannot consume a code again or restart time.
         if(b.status().equals("STARTED")&&b.startedAt()!=null&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND otp_verified_at IS NOT NULL AND start_otp_hash IS NULL)",Boolean.class,id)))return b;
         if(!b.status().equals("EN_ROUTE")||!hasEvent(id,"job.arrived"))throw conflict();
+        if(strictLifecycle())requireReadiness(id);
         if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
         otpGuard.check(actor.id(),id,false,b.assignmentGeneration());
         var rows=jdbc.queryForList("SELECT * FROM job_sessions WHERE booking_id=? FOR UPDATE",id);
@@ -184,6 +228,16 @@ public class HelperJobService {
         record(b,actor.id(),"booking.cancelled",now);return bookings.find(id,false);
     }
     private boolean hasCancellationLedger(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE booking_id=?)",Boolean.class,id));}
+    private boolean strictLifecycle(){return lifecycle!=null&&lifecycle.enabled();}
+    private Instant instant(Object value){return value==null?null:((java.sql.Timestamp)value).toInstant();}
+    private void requireExpectedGeneration(long id,Integer generation){
+        if(generation==null)throw new ApiException(HttpStatus.BAD_REQUEST,"ASSIGNMENT_GENERATION_REQUIRED","The current assignment generation is required");
+        lifecycle.requireGeneration(id,generation);
+    }
+    private void requireReadiness(long id){
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT status='EN_ROUTE' AND validated_arrived_at IS NOT NULL AND arrived_generation=assignment_generation AND customer_ready_at IS NOT NULL AND customer_ready_generation=assignment_generation FROM bookings WHERE id=?",Boolean.class,id)))
+            throw new ApiException(HttpStatus.CONFLICT,"CUSTOMER_READINESS_REQUIRED","Validated arrival and owning Customer readiness are required");
+    }
     private boolean hasStartedSession(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND (otp_verified_at IS NOT NULL OR started_at IS NOT NULL OR ended_at IS NOT NULL))",Boolean.class,id));}
     private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.operationalParticipant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
     private boolean hasEvent(long id,String type){

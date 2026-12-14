@@ -61,13 +61,20 @@ public class CustomerBookingController {
             @PathVariable Long id
     ) {
         Long customerId = Long.valueOf(jwt.getSubject());
-        return ResponseEntity.ok(bookingService.getJobStartCode(authentication, customerId, id));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(bookingService.getJobStartCode(authentication, customerId, id));
     }
 
     @PostMapping("/{id}/start-code/regenerate")
-    public ResponseEntity<CustomerJobStartOtpResponse> regenerateStartCode(@AuthenticationPrincipal Jwt jwt,Authentication authentication,@PathVariable Long id) {
+    public ResponseEntity<CustomerJobStartOtpResponse> regenerateStartCode(@AuthenticationPrincipal Jwt jwt,Authentication authentication,@PathVariable Long id,@RequestBody(required=false) AssignmentGeneration request) {
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
-                .body(bookingService.regenerateJobStartCode(authentication,Long.valueOf(jwt.getSubject()),id));
+                .body(bookingService.regenerateJobStartCode(authentication,Long.valueOf(jwt.getSubject()),id,request==null?null:request.expectedGeneration()));
+    }
+    @com.fasterxml.jackson.databind.annotation.JsonNaming(com.fasterxml.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record AssignmentGeneration(Integer expectedGeneration){}
+    @PostMapping("/{id}/readiness")
+    public ResponseEntity<CustomerJobStartOtpResponse> readiness(@AuthenticationPrincipal Jwt jwt,Authentication authentication,@PathVariable Long id,@RequestBody AssignmentGeneration request){
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(bookingService.confirmReadiness(authentication,Long.valueOf(jwt.getSubject()),id,request.expectedGeneration()));
     }
 
     @GetMapping("/{id}/overtime-request")
