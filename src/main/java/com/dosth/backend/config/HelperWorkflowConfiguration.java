@@ -18,7 +18,7 @@ public class HelperWorkflowConfiguration {
     @Bean @DependsOnDatabaseInitialization
     @ConditionalOnProperty(name="helper.workflows.lifecycle.enabled",havingValue="true")
     public Object helperLifecycleSchemaGuard(JdbcTemplate jdbc){
-        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM flyway_schema_history WHERE version='14' AND success)",Boolean.class)))throw new IllegalStateException("Assignment lifecycle requires coordinated V14 migration");
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM flyway_schema_history WHERE version='15' AND success)",Boolean.class)))throw new IllegalStateException("Assignment and OTP lifecycle requires coordinated V14 and V15 migrations");
         return new Object();
     }
     @Bean @DependsOnDatabaseInitialization

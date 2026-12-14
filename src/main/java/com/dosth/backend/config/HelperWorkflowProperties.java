@@ -13,7 +13,18 @@ public record HelperWorkflowProperties(@DefaultValue("false") boolean enabled,
         @DefaultValue("0s") Duration offerTimeout,@DefaultValue("0s") Duration travelBuffer,
         @DefaultValue("0s") Duration scheduledLeadTime,@DefaultValue("0s") Duration overtimeTimeout,
         @DefaultValue("120") int maxOvertimeMinutes,@DefaultValue("5") int otpMaxAttempts,
-        @DefaultValue("false") boolean automaticDispatch,@DefaultValue Fanout fanout,@DefaultValue Lifecycle lifecycle) {
+        @DefaultValue("false") boolean automaticDispatch,@DefaultValue Fanout fanout,@DefaultValue Lifecycle lifecycle,@DefaultValue Otp otp) {
+    public record Otp(@DefaultValue("300s") Duration validity,@DefaultValue("60s") Duration regenerationCooldown,
+            @DefaultValue("900s") Duration issuanceWindow,@DefaultValue("4") int maxIssuances){
+        public Otp {
+            if(validity==null||validity.isNegative()||validity.isZero()||validity.compareTo(Duration.ofMinutes(15))>0
+                ||regenerationCooldown==null||regenerationCooldown.isNegative()||regenerationCooldown.isZero()
+                ||issuanceWindow==null||issuanceWindow.compareTo(validity)<0||issuanceWindow.compareTo(Duration.ofHours(1))>0
+                ||regenerationCooldown.compareTo(issuanceWindow)>0||maxIssuances<1||maxIssuances>10)
+                throw new IllegalArgumentException("Invalid bounded job-code validity and regeneration policy");
+        }
+        static Otp defaults(){return new Otp(Duration.ofMinutes(5),Duration.ofSeconds(60),Duration.ofMinutes(15),4);}
+    }
     public record Lifecycle(@DefaultValue("false") boolean enabled,@DefaultValue("false") boolean policyApproved,
             @DefaultValue("0") int maxReassignments,@DefaultValue("0s") Duration maxSearchDuration,
             @DefaultValue("0s") Duration delayWaiverThreshold,@DefaultValue("0") double arrivalRadiusMeters,
@@ -41,18 +52,19 @@ public record HelperWorkflowProperties(@DefaultValue("false") boolean enabled,
             double radiusExpansion,Duration offerTimeout,Duration travelBuffer,Duration scheduledLeadTime,Duration overtimeTimeout,
             int maxOvertimeMinutes,int otpMaxAttempts,boolean automaticDispatch){
         this(enabled,policyApproved,radiusMeters,batchSize,maxAttempts,radiusExpansion,offerTimeout,travelBuffer,
-            scheduledLeadTime,overtimeTimeout,maxOvertimeMinutes,otpMaxAttempts,automaticDispatch,new Fanout(false,250),Lifecycle.disabled());
+            scheduledLeadTime,overtimeTimeout,maxOvertimeMinutes,otpMaxAttempts,automaticDispatch,new Fanout(false,250),Lifecycle.disabled(),Otp.defaults());
     }
     public HelperWorkflowProperties(boolean enabled,boolean policyApproved,double radiusMeters,int batchSize,int maxAttempts,
             double radiusExpansion,Duration offerTimeout,Duration travelBuffer,Duration scheduledLeadTime,Duration overtimeTimeout,
             int maxOvertimeMinutes,int otpMaxAttempts,boolean automaticDispatch,Fanout fanout){
         this(enabled,policyApproved,radiusMeters,batchSize,maxAttempts,radiusExpansion,offerTimeout,travelBuffer,scheduledLeadTime,overtimeTimeout,
-            maxOvertimeMinutes,otpMaxAttempts,automaticDispatch,fanout,Lifecycle.disabled());
+            maxOvertimeMinutes,otpMaxAttempts,automaticDispatch,fanout,Lifecycle.disabled(),Otp.defaults());
     }
     @org.springframework.boot.context.properties.bind.ConstructorBinding
     public HelperWorkflowProperties {
         if(fanout==null)fanout=new Fanout(false,250);
         if(lifecycle==null)lifecycle=Lifecycle.disabled();
+        if(otp==null)otp=Otp.defaults();
         if(lifecycle.enabled()&&(!enabled||!policyApproved||!fanout.enabled()||otpMaxAttempts!=5))
             throw new IllegalArgumentException("Lifecycle activation requires approved workflows, fan-out and five OTP verification attempts");
         if(enabled&&(!policyApproved||!Double.isFinite(radiusMeters)||radiusMeters<=0||radiusMeters>100_000||batchSize<1||batchSize>100
