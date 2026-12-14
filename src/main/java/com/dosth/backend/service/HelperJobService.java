@@ -29,9 +29,11 @@ public class HelperJobService {
     private final PasswordEncoder passwords;
     private final Clock clock;
     private final HelperJobOtpGuard otpGuard;
+    private final HelperJobOtpVault otpVault;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingCancellationCleanup cancellationCleanup;
-    private final HelperJobOtpVault otpVault;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingAssignmentLifecycle lifecycle;
     private final BillService bills;
     private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
@@ -82,6 +84,7 @@ public class HelperJobService {
         if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
         var sessions=jdbc.queryForList("SELECT start_otp_hash,otp_expires_at,otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
         if(sessions.isEmpty())return issueStartOtp(customer,id);
+        if(lifecycle!=null&&lifecycle.enabled()&&jdbc.queryForObject("SELECT assignment_generation FROM job_sessions WHERE booking_id=?",Integer.class,id)!=b.assignmentGeneration())return issueStartOtp(customer,id);
         var session=sessions.getFirst();
         if(session.get("otp_locked_at")!=null||session.get("otp_verified_at")!=null||session.get("start_otp_hash")==null)throw conflict();
         Instant expiry=session.get("otp_expires_at")==null?Instant.EPOCH:((java.sql.Timestamp)session.get("otp_expires_at")).toInstant();
@@ -96,15 +99,24 @@ public class HelperJobService {
         var b=bookings.owned(actor,id,true);if(!Set.of("ASSIGNED","EN_ROUTE").contains(b.status()))throw conflict();
         // Rotating a code never resets the booking's attempt budget or unlocks a locked session.
         var locked=jdbc.queryForList("SELECT otp_locked_at,otp_verified_at FROM job_sessions WHERE booking_id=?",id);
-        if(!locked.isEmpty()&&(locked.getFirst().get("otp_locked_at")!=null||locked.getFirst().get("otp_verified_at")!=null))throw conflict();
-        otpGuard.check(actor.id(),id,true);
+        boolean newGeneration=lifecycle!=null&&lifecycle.enabled()&&!locked.isEmpty()
+            &&jdbc.queryForObject("SELECT assignment_generation FROM job_sessions WHERE booking_id=?",Integer.class,id)!=b.assignmentGeneration();
+        if(!newGeneration&&!locked.isEmpty()&&(locked.getFirst().get("otp_locked_at")!=null||locked.getFirst().get("otp_verified_at")!=null))throw conflict();
+        otpGuard.check(actor.id(),id,true,b.assignmentGeneration());
         String code=String.format(Locale.ROOT,"%06d",random.nextInt(1_000_000));
         Instant expiry=clock.instant().plus(otpGuard.ttl()).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         String verifier=passwords.encode(id+":"+code);
         // Unique verifier-bound cache keys preserve the old display copy on database rollback.
         // An orphaned encrypted copy is unreachable through committed session state and expires.
         otpVault.store(id,verifier,code,expiry);
-        jdbc.update("""
+        if(lifecycle!=null&&lifecycle.enabled())jdbc.update("""
+            INSERT INTO job_sessions(booking_id,start_otp_hash,otp_expires_at,assignment_generation) VALUES (?,?,?,?)
+            ON CONFLICT(booking_id) DO UPDATE SET start_otp_hash=excluded.start_otp_hash,otp_expires_at=excluded.otp_expires_at,
+                otp_attempt_count=CASE WHEN job_sessions.assignment_generation<>excluded.assignment_generation THEN 0 ELSE job_sessions.otp_attempt_count END,
+                otp_locked_at=CASE WHEN job_sessions.assignment_generation<>excluded.assignment_generation THEN NULL ELSE job_sessions.otp_locked_at END,
+                assignment_generation=excluded.assignment_generation
+            """,id,verifier,at(expiry),b.assignmentGeneration());
+        else jdbc.update("""
             INSERT INTO job_sessions(booking_id,start_otp_hash,otp_expires_at) VALUES (?,?,?)
             ON CONFLICT(booking_id) DO UPDATE SET start_otp_hash=excluded.start_otp_hash,otp_expires_at=excluded.otp_expires_at
             """,id,verifier,at(expiry));
@@ -119,9 +131,10 @@ public class HelperJobService {
         if(b.status().equals("STARTED")&&b.startedAt()!=null&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND otp_verified_at IS NOT NULL AND start_otp_hash IS NULL)",Boolean.class,id)))return b;
         if(!b.status().equals("EN_ROUTE")||!hasEvent(id,"job.arrived"))throw conflict();
         if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
-        otpGuard.check(actor.id(),id,false);
+        otpGuard.check(actor.id(),id,false,b.assignmentGeneration());
         var rows=jdbc.queryForList("SELECT * FROM job_sessions WHERE booking_id=? FOR UPDATE",id);
         if(rows.isEmpty())throw new OtpRejected();var s=rows.getFirst();
+        if(lifecycle!=null&&lifecycle.enabled()&&((Number)s.get("assignment_generation")).intValue()!=b.assignmentGeneration())throw new OtpRejected();
         if(s.get("otp_locked_at")!=null||s.get("otp_verified_at")!=null||s.get("started_at")!=null)throw new OtpRejected();
         Instant expiry=s.get("otp_expires_at")==null?Instant.EPOCH:((java.sql.Timestamp)s.get("otp_expires_at")).toInstant();
         String hash=(String)s.get("start_otp_hash");
@@ -151,11 +164,13 @@ public class HelperJobService {
         bookings.transition(id,"STARTED","COMPLETED",now);
         bills.finalizeTrackedBill(id);
         jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
+        if(lifecycle!=null&&lifecycle.enabled())jdbc.update("UPDATE booking_assignment_history SET status='COMPLETED',ended_at=? WHERE booking_id=? AND assignment_generation=?",at(now),id,b.assignmentGeneration());
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         record(b,actor.id(),"job.completed",now);return bookings.find(id,false);
     }
     /** Provisional review-only MVP policy: an assigned Helper may cancel before travel, without financial actions. */
     @Transactional public Booking cancel(Authentication auth,long id,String reason){
+        if(lifecycle!=null&&lifecycle.enabled()){lifecycle.cancel(auth,id,reason,null,"NORMAL");return bookings.find(id,false);}
         var actor=actors.participant(auth,true);var b=bookings.owned(actor,id,true);
         if(reason==null||reason.isBlank()||reason.length()>500)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REASON","A cancellation reason is required");
         if(b.status().equals("CANCELLED"))return b;
@@ -171,7 +186,10 @@ public class HelperJobService {
     private boolean hasCancellationLedger(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE booking_id=?)",Boolean.class,id));}
     private boolean hasStartedSession(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND (otp_verified_at IS NOT NULL OR started_at IS NOT NULL OR ended_at IS NOT NULL))",Boolean.class,id));}
     private HelperWorkflowActor.Actor helper(Authentication auth){var a=actors.operationalParticipant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();return a;}
-    private boolean hasEvent(long id,String type){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=?)",Boolean.class,id,type));}
+    private boolean hasEvent(long id,String type){
+        if(lifecycle!=null&&lifecycle.enabled())return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=? AND assignment_generation=?)",Boolean.class,id,type,lifecycle.generation(id)));
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_events WHERE booking_id=? AND event_type=?)",Boolean.class,id,type));
+    }
     private boolean hasFinancialRecord(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM billing_records WHERE booking_id=?) OR EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id,id));}
     private boolean hasPayments(long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,id));}
     private ApiException billingHold(){return new ApiException(HttpStatus.CONFLICT,"BILLING_POLICY_REVIEW_REQUIRED","Billing must be reconciled with actual approved service time before this transition");}

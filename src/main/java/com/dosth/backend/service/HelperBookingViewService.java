@@ -38,13 +38,14 @@ public class HelperBookingViewService {
     public View render(Authentication auth,Booking snapshot){
         var actor=actors.participant(auth,false);
         var b=bookings.owned(actor,snapshot.id(),false);
+        String generation=b.assignmentGeneration()==0?"":" AND assignment_generation="+b.assignmentGeneration();
         var timeline=jdbc.queryForObject("""
             SELECT b.created_at,b.assigned_at,
-            (SELECT min(occurred_at) FROM booking_events WHERE booking_id=b.id AND event_type='job.en_route') en_route,
-            (SELECT min(occurred_at) FROM booking_events WHERE booking_id=b.id AND event_type='job.arrived') arrived,
+            (SELECT min(occurred_at) FROM booking_events WHERE booking_id=b.id AND event_type='job.en_route'%s) en_route,
+            (SELECT min(occurred_at) FROM booking_events WHERE booking_id=b.id AND event_type='job.arrived'%s) arrived,
             (SELECT min(cancelled_at) FROM cancellations WHERE booking_id=b.id) cancelled
             FROM bookings b WHERE b.id=?
-            """,(r,n)->new Timeline(time(r.getObject(1,OffsetDateTime.class)),time(r.getObject(2,OffsetDateTime.class)),time(r.getObject(3,OffsetDateTime.class)),time(r.getObject(4,OffsetDateTime.class)),b.startedAt(),b.endedAt(),time(r.getObject(5,OffsetDateTime.class))),b.id());
+            """.formatted(generation,generation),(r,n)->new Timeline(time(r.getObject(1,OffsetDateTime.class)),time(r.getObject(2,OffsetDateTime.class)),time(r.getObject(3,OffsetDateTime.class)),time(r.getObject(4,OffsetDateTime.class)),b.startedAt(),b.endedAt(),time(r.getObject(5,OffsetDateTime.class))),b.id());
         Instant now=clock.instant();
         var overtime=jdbc.query("SELECT id,additional_minutes,CASE WHEN status='PENDING' AND expires_at<=? THEN 'EXPIRED' ELSE status END,expires_at FROM helper_overtime_requests WHERE booking_id=? ORDER BY id DESC",
             (r,n)->new OvertimeResult(r.getLong(1),b.id(),r.getInt(2),r.getString(3),time(r.getObject(4,OffsetDateTime.class))),now.atOffset(ZoneOffset.UTC),b.id());

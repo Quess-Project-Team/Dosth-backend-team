@@ -28,8 +28,11 @@ public class HelperJobOtpGuard {
     }
     public Duration ttl(){return Duration.ofSeconds(ttl);}
     public void check(long actor,long booking,boolean issuing){
+        check(actor,booking,issuing,0);
+    }
+    public void check(long actor,long booking,boolean issuing,int generation){
         final Long result;
-        try{result=redis.execute(LIMIT,List.of(prefix+"job-otp:"+(issuing?"issue:":"start:")+actor+":"+booking),Integer.toString(issuing?issueLimit:startLimit),Integer.toString(window));}
+        try{result=redis.execute(LIMIT,List.of(prefix+"job-otp:"+(issuing?"issue:":"start:")+actor+":"+booking+(generation==0?"":":"+generation)),Integer.toString(issuing?issueLimit:startLimit),Integer.toString(window));}
         catch(RuntimeException unavailable){throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_LIMIT_UNAVAILABLE","Job code verification is temporarily unavailable");}
         if(result==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"JOB_OTP_LIMIT_UNAVAILABLE","Job code verification is temporarily unavailable");
         if(result<0)throw new RateLimited((int)-result.longValue());

@@ -16,6 +16,8 @@ public class HelperWorkflowController {
     private final HelperDispatchService dispatch;private final HelperSchedulingService schedules;private final HelperJobService jobs;
     private final HelperOvertimeService overtime;private final HelperFeedbackService feedback;private final HelperDeviceService devices;
     private final HelperBookingViewService views;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingAssignmentLifecycle lifecycle;
     public HelperWorkflowController(HelperDispatchService dispatch,HelperSchedulingService schedules,HelperJobService jobs,
             HelperOvertimeService overtime,HelperFeedbackService feedback,HelperDeviceService devices,HelperBookingViewService views){this.dispatch=dispatch;this.schedules=schedules;this.jobs=jobs;this.overtime=overtime;this.feedback=feedback;this.devices=devices;this.views=views;}
     @GetMapping("/helpers/me/job-requests") public ResponseEntity<Page<Offer>> offers(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(defaultValue="false")boolean actionableOnly){return ok(dispatch.offers(a,page,size,actionableOnly));}
@@ -27,7 +29,22 @@ public class HelperWorkflowController {
             @RequestParam(required=false)@org.springframework.format.annotation.DateTimeFormat(iso=org.springframework.format.annotation.DateTimeFormat.ISO.DATE)java.time.LocalDate to,@RequestParam(defaultValue="UTC")String zone){return ok(views.render(a,jobs.list(a,page,size,state,status,from,to,zone)));}
     @PostMapping("/bookings/{id}/en-route") public ResponseEntity<HelperBookingViewService.View> enRoute(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.enRoute(a,id)));}
     @PostMapping("/bookings/{id}/arrived") public ResponseEntity<HelperBookingViewService.View> arrived(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.arrived(a,id)));}
-    @PostMapping("/bookings/{id}/cancel") public ResponseEntity<HelperBookingViewService.View> cancel(Authentication a,@PathVariable long id,@Valid @RequestBody Cancel r){return ok(views.render(a,jobs.cancel(a,id,r.reason())));}
+    @PostMapping("/bookings/{id}/cancel") public ResponseEntity<?> cancel(Authentication a,@PathVariable long id,@Valid @RequestBody Cancel r){
+        if(lifecycle!=null&&lifecycle.enabled()){
+            var result=lifecycle.cancel(a,id,r.reason(),null,"NORMAL");
+            if(a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("ROLE_HELPER")))return ok(result);
+            return ok(views.render(a,jobs.details(a,id)));
+        }
+        return ok(views.render(a,jobs.cancel(a,id,r.reason())));
+    }
+    @PostMapping("/bookings/{id}/assignment-cancellations") public ResponseEntity<?> cancelAssignment(Authentication a,@PathVariable long id,@Valid @RequestBody AssignmentCancellation r){
+        if(lifecycle==null)throw new com.dosth.backend.common.exception.ApiException(HttpStatus.SERVICE_UNAVAILABLE,"LIFECYCLE_NOT_ENABLED","The approved lifecycle is not activated");
+        return ok(lifecycle.cancel(a,id,r.reason(),r.expectedGeneration(),r.kind()));
+    }
+    @PostMapping("/bookings/{id}/support-termination-requests") public ResponseEntity<?> requestTermination(Authentication a,@PathVariable long id,@Valid @RequestBody AssignmentCancellation r){
+        if(lifecycle==null)throw new com.dosth.backend.common.exception.ApiException(HttpStatus.SERVICE_UNAVAILABLE,"LIFECYCLE_NOT_ENABLED","The approved lifecycle is not activated");
+        return ok(java.util.Map.of("booking_id",id,"status",lifecycle.requestSupportTermination(a,id,r.expectedGeneration(),r.reason())));
+    }
     @PostMapping("/bookings/{id}/start") public ResponseEntity<HelperBookingViewService.View> start(Authentication a,@PathVariable long id,@Valid @RequestBody Start r){return ok(views.render(a,jobs.start(a,id,r.code())));}
     @PostMapping("/bookings/{id}/complete") public ResponseEntity<HelperBookingViewService.View> complete(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.complete(a,id)));}
     @PostMapping("/bookings/{id}/overtime-requests") public ResponseEntity<OvertimeResult> overtime(Authentication a,@PathVariable long id,@Valid @RequestBody Overtime r){return ok(overtime.request(a,id,r.minutes()));}

@@ -13,6 +13,8 @@ import org.springframework.web.socket.handler.*;
 @Component
 @ConditionalOnProperty(name={"helper.workflows.enabled","helper.realtime.enabled"},havingValue="true")
 public class HelperRealtimeHandler extends TextWebSocketHandler {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingAssignmentLifecycle lifecycle;
     private record Client(long helper,JwtAuthenticationToken auth,WebSocketSession socket){}
     private final ConcurrentHashMap<String,Client> clients=new ConcurrentHashMap<>();
     private final HelperMobileActor actors;private final HelperNotificationAudience audience;private final ObjectMapper json;
@@ -34,6 +36,7 @@ public class HelperRealtimeHandler extends TextWebSocketHandler {
         for(var entry:clients.entrySet()){
             var c=entry.getValue();if(c.helper()!=event.recipientUserId())continue;
             try{
+                if(lifecycle!=null&&lifecycle.enabled()&&!audience.validGeneration(c.helper(),event.bookingId(),event.type(),event.assignmentGeneration()))continue;
                 if(!fresh(c.auth())||actors.requireOperationalHelper(c.auth(),false)!=c.helper()||!audience.allowed(c.helper(),event.bookingId(),event.type())){
                     clients.remove(entry.getKey());c.socket().close(CloseStatus.POLICY_VIOLATION);continue;
                 }

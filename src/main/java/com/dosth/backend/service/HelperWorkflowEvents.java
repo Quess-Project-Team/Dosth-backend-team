@@ -13,11 +13,19 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 @Service
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
 public class HelperWorkflowEvents {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperWorkflowProperties policy;
     private final JdbcTemplate jdbc;private final ObjectMapper json;
     public HelperWorkflowEvents(JdbcTemplate jdbc,ObjectMapper json){this.jdbc=jdbc;this.json=json;}
     public void emit(long booking,Long recipient,String type,Instant available){
+        int generation=policy!=null&&policy.lifecycle().enabled()?jdbc.queryForObject("SELECT assignment_generation FROM bookings WHERE id=?",Integer.class,booking):0;
+        emit(booking,recipient,type,available,generation);
+    }
+    public void emit(long booking,Long recipient,String type,Instant available,int generation){
         try{
-            String payload=json.writeValueAsString(Map.of("booking_id",booking,"recipient_user_id",recipient==null?0:recipient));
+            Map<String,Object> values=new java.util.LinkedHashMap<>();values.put("booking_id",booking);values.put("recipient_user_id",recipient==null?0:recipient);
+            if(policy!=null&&policy.lifecycle().enabled())values.put("assignment_generation",generation);
+            String payload=json.writeValueAsString(values);
             jdbc.update("""
                 INSERT INTO outbox(aggregate_type,aggregate_id,event_type,payload,available_at)
                 VALUES ('HELPER_MOBILE',?,?,?::jsonb,?)

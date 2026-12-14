@@ -19,6 +19,8 @@ public class HelperFanoutService {
     @org.springframework.beans.factory.annotation.Autowired private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     private final JdbcTemplate jdbc;private final HelperBookingRepository bookings;private final HelperNearbyService nearby;
     private final HelperSchedulingService schedules;private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private BookingAssignmentLifecycle lifecycle;
     public HelperFanoutService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperWorkflowEvents events,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){
         this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.events=events;this.policy=policy;this.clock=clock;
@@ -30,15 +32,24 @@ public class HelperFanoutService {
         if(b.scheduledAt()!=null&&b.scheduledAt().minus(policy.scheduledLeadTime()).isAfter(now)){
             events.emit(id,null,"dispatch.work",b.scheduledAt().minus(policy.scheduledLeadTime()));return;
         }
+        if(lifecycle!=null&&lifecycle.enabled()){
+            lifecycle.beginSearch(id,now);if(lifecycle.exhaustSearchIfDue(b,now))return;
+        }
         if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=? AND status='OPEN')",Boolean.class,id)))return;
-        int number=jdbc.queryForObject("SELECT COALESCE(max(attempt_number),0)+1 FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,id);
+        int number=policy.lifecycle().enabled()?jdbc.queryForObject("SELECT COALESCE(max(attempt_number),0)+1 FROM helper_dispatch_attempts WHERE booking_id=? AND assignment_generation=?",Integer.class,id,b.assignmentGeneration()):
+            jdbc.queryForObject("SELECT COALESCE(max(attempt_number),0)+1 FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,id);
         if(number>policy.maxAttempts()){
+            if(lifecycle!=null)lifecycle.stopSearch(id,now);
             bookings.transition(id,"SEARCHING","NO_HELPER",now);bookings.event(id,b.customerId(),"booking.no_helper",now);events.emit(id,b.customerId(),"booking.no_helper",now);return;
         }
         double radius=Math.min(100_000,policy.radiusMeters()*Math.pow(policy.radiusExpansion(),number-1));
         diagnostics.prefilter(jdbc,b.categoryId(),now.minus(mobileProperties.locationMaxAge()));
         long upper=jdbc.queryForObject("SELECT COALESCE(max(user_id),0) FROM helper_profiles",Long.class);
-        jdbc.update("""
+        if(policy.lifecycle().enabled())jdbc.update("""
+            INSERT INTO helper_dispatch_attempts(booking_id,attempt_number,radius_meters,status,expires_at,fanout_complete,fanout_upper_id,notification_complete,assignment_generation)
+            VALUES (?,?,?,'OPEN',?,false,?,false,?)
+            """,id,number,radius,at(now.plus(policy.offerTimeout())),upper,b.assignmentGeneration());
+        else jdbc.update("""
             INSERT INTO helper_dispatch_attempts(booking_id,attempt_number,radius_meters,status,expires_at,fanout_complete,fanout_upper_id,notification_complete)
             VALUES (?,?,?,'OPEN',?,false,?,false)
             """,id,number,radius,at(now.plus(policy.offerTimeout())),upper);
@@ -52,13 +63,11 @@ public class HelperFanoutService {
         var page=nearby.page(id,snapshot.categoryId(),snapshot.latitude(),snapshot.longitude(),((Number)s.get("radius_meters")).doubleValue(),cursor,upper,policy.fanout().pageSize(),ids->schedules.available(ids,snapshot,discovery));
         // Eligibility locks precede booking lock, matching acceptance's lock order.
         var b=bookings.find(id,true);if(!b.status().equals("SEARCHING"))return;
+        if(lifecycle!=null&&lifecycle.exhaustSearchIfDue(b,clock.instant()))return;
         var current=jdbc.queryForList("SELECT fanout_cursor FROM helper_dispatch_attempts WHERE id=? AND status='OPEN' AND NOT fanout_complete FOR UPDATE",attempt);
         if(current.isEmpty()||((Number)current.getFirst().get("fanout_cursor")).longValue()!=cursor)return;
         Instant now=clock.instant(),expiry=now.plus(policy.offerTimeout());
-        for(var c:page.candidates())if(schedules.available(c.helperId(),b,now))jdbc.update("""
-            INSERT INTO helper_job_offers(attempt_id,booking_id,helper_id,status,created_at,expires_at)
-            VALUES (?,?,?,'PENDING',?,?) ON CONFLICT(attempt_id,helper_id) DO NOTHING
-            """,attempt,id,c.helperId(),at(now),at(expiry));
+        for(var c:page.candidates())if(schedules.available(c.helperId(),b,now))storeOffer(attempt,b,c.helperId(),now,expiry);
         boolean complete=page.cursor()>=upper;
         jdbc.update("UPDATE helper_dispatch_attempts SET fanout_cursor=?,fanout_complete=?,fanout_updated_at=?,expires_at=?,opened_at=CASE WHEN ? THEN ? ELSE NULL END WHERE id=?",
             page.cursor(),complete,at(now),at(expiry),complete,at(now),attempt);
@@ -70,6 +79,16 @@ public class HelperFanoutService {
         events.emit(id,null,"dispatch.notify",now);
         boolean any=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE attempt_id=? AND status='PENDING')",Boolean.class,attempt));
         events.emit(id,null,"dispatch.timeout",any?expiry:now);
+    }
+    private void storeOffer(long attempt,com.dosth.backend.dto.HelperWorkflowDtos.Booking b,long helper,Instant now,Instant expiry){
+        if(policy.lifecycle().enabled())jdbc.update("""
+            INSERT INTO helper_job_offers(attempt_id,booking_id,helper_id,status,created_at,expires_at,assignment_generation)
+            VALUES (?,?,?,'PENDING',?,?,?) ON CONFLICT(attempt_id,helper_id) DO NOTHING
+            """,attempt,b.id(),helper,at(now),at(expiry),b.assignmentGeneration());
+        else jdbc.update("""
+            INSERT INTO helper_job_offers(attempt_id,booking_id,helper_id,status,created_at,expires_at)
+            VALUES (?,?,?,'PENDING',?,?) ON CONFLICT(attempt_id,helper_id) DO NOTHING
+            """,attempt,b.id(),helper,at(now),at(expiry));
     }
     @Transactional public void notifyPage(long id){
         var b=bookings.find(id,true);if(!b.status().equals("SEARCHING"))return;

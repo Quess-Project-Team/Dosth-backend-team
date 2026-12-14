@@ -84,6 +84,17 @@ public class HelperSchedulingService {
     }
     public void reserve(long helper,Booking booking,Instant now){
         if(!available(helper,booking,now))throw conflict();
+        if(policy.lifecycle().enabled()){
+            try{
+                int changed=jdbc.update("""
+                    INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end,assignment_generation)
+                    VALUES (?,?,?,?,?) ON CONFLICT(booking_id) DO UPDATE SET helper_id=excluded.helper_id,occupied_start=excluded.occupied_start,
+                        occupied_end=excluded.occupied_end,assignment_generation=excluded.assignment_generation,released_at=NULL
+                    WHERE helper_booking_reservations.released_at IS NOT NULL
+                    """,booking.id(),helper,at(start(booking,now)),at(end(booking,now)),booking.assignmentGeneration());
+                if(changed!=1)throw conflict();return;
+            }catch(DataIntegrityViolationException e){throw conflict();}
+        }
         try{jdbc.update("INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end) VALUES (?,?,?,?)",booking.id(),helper,at(start(booking,now)),at(end(booking,now)));}
         catch(DataIntegrityViolationException e){throw conflict();}
     }

@@ -37,6 +37,11 @@ public class HelperOutboxWorker {
     @Transactional public void consume(long id){
         var rows=jdbc.queryForList("SELECT aggregate_id,event_type,payload::text,created_at FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL FOR UPDATE",id);
         if(rows.isEmpty())return;var row=rows.getFirst();long booking=((Number)row.get("aggregate_id")).longValue();String type=(String)row.get("event_type");
+        int generation;
+        try{
+            var payload=json.readTree((String)row.get("payload"));generation=payload.path("assignment_generation").asInt(0);
+            if(!audience.validGeneration(payload.path("recipient_user_id").asLong(),booking,type,generation)){consumed(id);return;}
+        }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
         if(type.equals("dispatch.work")){dispatch.dispatch(booking);consumed(id);return;}
         if(type.equals("dispatch.timeout")){dispatch.timeout(booking);consumed(id);return;}
         if(type.equals("dispatch.fanout")||type.equals("dispatch.notify")){
@@ -51,7 +56,7 @@ public class HelperOutboxWorker {
                 INSERT INTO notifications(user_id,booking_id,event_type,channel,helper_outbox_id) VALUES (?,?,?,'PUSH',?)
                 ON CONFLICT(helper_outbox_id,user_id,channel) WHERE helper_outbox_id IS NOT NULL DO NOTHING
                 """,recipient,booking,type,id);
-            var handler=realtime.getIfAvailable();if(handler!=null)handler.deliver(new Event(id,recipient,booking,type,((java.sql.Timestamp)row.get("created_at")).toInstant()));
+            var handler=realtime.getIfAvailable();if(handler!=null)handler.deliver(new Event(id,recipient,booking,type,((java.sql.Timestamp)row.get("created_at")).toInstant(),generation));
             diagnostics.latency(HelperDispatchDiagnostics.Stage.NOTIFICATION_READY,((java.sql.Timestamp)row.get("created_at")).toInstant(),Instant.now());
             consumed(id);
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
