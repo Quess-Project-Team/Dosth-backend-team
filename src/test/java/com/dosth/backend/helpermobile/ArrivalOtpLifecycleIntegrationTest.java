@@ -17,6 +17,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real migrated PostgreSQL/PostGIS and Redis; no external location or messaging providers. */
 @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 class ArrivalOtpLifecycleIntegrationTest extends BookingReassignmentIntegrationTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean com.dosth.backend.service.HelperWorkflowActor raceActors;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean com.dosth.backend.repository.HelperBookingRepository raceBookings;
+    @org.junit.jupiter.api.RepeatedTest(10) void cancellationAndVerificationUseCompatibleLockOrder()throws Exception{
+        long h=arrive();var code=jobs.confirmReadiness(auth(customer,"CUSTOMER"),booking,0);
+        var bookingLocked=new CountDownLatch(1);var helperLocked=new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(call->{
+            Object result=call.callRealMethod();
+            if(Thread.currentThread().getName().equals("p8-cancel")){
+                bookingLocked.countDown();assertThat(helperLocked.await(10,TimeUnit.SECONDS)).isTrue();
+            }
+            return result;
+        }).when(raceBookings).find(booking,true);
+        org.mockito.Mockito.doAnswer(call->{
+            Object result=call.callRealMethod();
+            if(Thread.currentThread().getName().equals("p8-start"))helperLocked.countDown();
+            return result;
+        }).when(raceActors).serviceStartHelper(org.mockito.ArgumentMatchers.any());
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var cancel=pool.submit(()->{Thread.currentThread().setName("p8-cancel");try{lifecycle.cancel(auth(customer,"CUSTOMER"),booking,"Changed plans",0,"NORMAL");return true;}catch(ApiException e){return false;}});
+            assertThat(bookingLocked.await(10,TimeUnit.SECONDS)).isTrue();
+            var start=pool.submit(()->{Thread.currentThread().setName("p8-start");try{jobs.start(auth(h,"HELPER"),booking,code.code());return true;}catch(ApiException e){return false;}});
+            assertThat(List.of(cancel.get(20,TimeUnit.SECONDS),start.get(20,TimeUnit.SECONDS))).containsExactlyInAnyOrder(true,false);
+        }
+        assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?",String.class,booking)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NULL AND started_at IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,booking)).isTrue();
+    }
     @org.springframework.beans.factory.annotation.Autowired org.springframework.test.web.servlet.MockMvc http;
     @org.springframework.beans.factory.annotation.Autowired org.springframework.security.oauth2.jwt.JwtEncoder encoder;
     @org.springframework.beans.factory.annotation.Autowired org.springframework.core.env.Environment environment;
