@@ -32,14 +32,21 @@ public class HelperRealtimeHandler extends TextWebSocketHandler {
         clients.remove(session.getId());session.close(CloseStatus.POLICY_VIOLATION);
     }
     @Override public void afterConnectionClosed(WebSocketSession session,CloseStatus status){clients.remove(session.getId());}
+    @org.springframework.transaction.annotation.Transactional(propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void deliver(Event event){
         for(var entry:clients.entrySet()){
             var c=entry.getValue();if(c.helper()!=event.recipientUserId())continue;
             try{
-                if(lifecycle!=null&&lifecycle.enabled()&&!audience.validGeneration(c.helper(),event.bookingId(),event.type(),event.assignmentGeneration()))continue;
-                if(!fresh(c.auth())||actors.requireOperationalHelper(c.auth(),false)!=c.helper()||!audience.allowed(c.helper(),event.bookingId(),event.type())){
+                // Preserve account revalidation, but acquire its locks before the booking lock.
+                if(!fresh(c.auth())||actors.requireOperationalHelper(c.auth(),false)!=c.helper()){
                     clients.remove(entry.getKey());c.socket().close(CloseStatus.POLICY_VIOLATION);continue;
                 }
+                audience.lockDelivery(event.recipientUserId(),event.bookingId());
+                if(lifecycle!=null&&lifecycle.enabled()&&!audience.validGeneration(c.helper(),event.bookingId(),event.type(),event.assignmentGeneration()))continue;
+                if(!fresh(c.auth())||!audience.allowed(c.helper(),event.bookingId(),event.type())){
+                    clients.remove(entry.getKey());c.socket().close(CloseStatus.POLICY_VIOLATION);continue;
+                }
+                if(audience.obsolete(event.bookingId(),event.type()))continue;
                 if(c.socket().isOpen())c.socket().sendMessage(new TextMessage(json.writeValueAsString(event)));
             }catch(Exception e){clients.remove(entry.getKey());try{c.socket().close(CloseStatus.SERVER_ERROR);}catch(Exception ignored){}}
         }

@@ -17,9 +17,9 @@ public class BookingCancellationCleanup {
     public BookingCancellationCleanup(JdbcTemplate jdbc,ObjectProvider<HelperWorkflowEvents> events,ObjectProvider<HelperJobOtpVault> otpVault){this.jdbc=jdbc;this.events=events;this.otpVault=otpVault;}
     @Transactional(propagation=Propagation.MANDATORY)
     public void apply(long id,Instant now){
-        var recipients=jdbc.query("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING' RETURNING helper_id",(r,n)->r.getLong(1),at(now),id);
         var publisher=events.getIfAvailable();
-        if(publisher!=null)for(long helper:recipients)publisher.emit(id,helper,"dispatch.withdrawn",now);
+        if(publisher!=null)publisher.withdrawOffers(id,null,now);
+        else jdbc.update("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='CANCELLED' WHERE booking_id=? AND status='OPEN'",id);
         jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);

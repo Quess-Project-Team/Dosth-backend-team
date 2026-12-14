@@ -70,7 +70,7 @@ public final class HelperWorkflowDtos {
         }
         public Event(long eventId,long recipientUserId,long bookingId,String type,Instant occurredAt,int assignmentGeneration){
             this(eventId,recipientUserId,bookingId,type,occurredAt,Instant.now(),1,
-                type.startsWith("dispatch.")?"/api/v1/helpers/me/job-requests":"/api/v1/bookings/"+bookingId,
+                type.startsWith("dispatch.")||type.equals("assignment.cancelled")?"/api/v1/helpers/me/job-requests":"/api/v1/bookings/"+bookingId,
                 "AT_LEAST_ONCE_REST_AUTHORITATIVE",assignmentGeneration);
         }
     }

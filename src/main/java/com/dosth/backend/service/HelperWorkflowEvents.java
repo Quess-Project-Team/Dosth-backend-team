@@ -17,6 +17,24 @@ public class HelperWorkflowEvents {
     private com.dosth.backend.config.HelperWorkflowProperties policy;
     private final JdbcTemplate jdbc;private final ObjectMapper json;
     public HelperWorkflowEvents(JdbcTemplate jdbc,ObjectMapper json){this.jdbc=jdbc;this.json=json;}
+    /** One set-based statement keeps terminal round cleanup out of per-recipient Java loops. */
+    @org.springframework.transaction.annotation.Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void withdrawOffers(long booking,Long winner,Instant now){
+        boolean generations=policy!=null&&policy.lifecycle().enabled();
+        String generation=generations?"assignment_generation":"0 AS assignment_generation";
+        String envelope=generations?" || jsonb_build_object('assignment_generation',assignment_generation)":"";
+        jdbc.update("""
+            WITH withdrawn AS (
+                UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=?
+                WHERE booking_id=? AND status='PENDING' AND (?::bigint IS NULL OR helper_id<>?)
+                RETURNING helper_id,%s
+            )
+            INSERT INTO outbox(aggregate_type,aggregate_id,event_type,payload,available_at)
+            SELECT DISTINCT 'HELPER_MOBILE',?,'dispatch.withdrawn',
+                jsonb_build_object('booking_id',?::bigint,'recipient_user_id',helper_id)%s,?::timestamptz
+            FROM withdrawn
+            """.formatted(generation,envelope),at(now),booking,winner,winner,booking,booking,at(now));
+    }
     public void emit(long booking,Long recipient,String type,Instant available){
         int generation=policy!=null&&policy.lifecycle().enabled()?jdbc.queryForObject("SELECT assignment_generation FROM bookings WHERE id=?",Integer.class,booking):0;
         emit(booking,recipient,type,available,generation);

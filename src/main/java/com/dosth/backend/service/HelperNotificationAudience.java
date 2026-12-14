@@ -12,6 +12,14 @@ public class HelperNotificationAudience {
     private BookingAssignmentLifecycle lifecycle;
     private final JdbcTemplate jdbc;
     public HelperNotificationAudience(JdbcTemplate jdbc){this.jdbc=jdbc;}
+    /** Match actor-before-booking order; never acquire identity locks after a booking lock. */
+    public void lockDelivery(long user,long booking){
+        if(user>0){
+            jdbc.queryForList("SELECT h.user_id FROM helper_profiles h JOIN users u ON u.id=h.user_id WHERE u.id=? FOR SHARE OF h,u",user);
+            jdbc.queryForList("SELECT id FROM users WHERE id=? FOR SHARE",user);
+        }
+        jdbc.queryForList("SELECT id FROM bookings WHERE id=? FOR UPDATE",booking);
+    }
     public boolean allowed(long user,long booking,String type){
         if(type.equals("assignment.cancelled")&&lifecycle!=null&&lifecycle.enabled())return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM booking_assignment_history a JOIN users u ON u.id=a.helper_id
@@ -29,6 +37,22 @@ public class HelperNotificationAudience {
                 AND ((b.customer_id=u.id AND u.role='CUSTOMER') OR (b.helper_id=u.id AND u.role='HELPER'
                 AND EXISTS(SELECT 1 FROM helper_profiles h WHERE h.user_id=u.id AND h.approval_status='APPROVED'))))
             """,Boolean.class,user,booking));
+    }
+    /** Delivery relevance is separate from recipient authorization and never revokes a valid identity. */
+    public boolean obsolete(long booking,String type){
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM bookings b WHERE b.id=? AND NOT CASE ?
+                    WHEN 'booking.assigned' THEN b.status IN ('ASSIGNED','EN_ROUTE')
+                    WHEN 'booking.reassigning' THEN b.status='SEARCHING'
+                    WHEN 'booking.no_helper' THEN b.status='NO_HELPER'
+                    WHEN 'booking.cancelled' THEN b.status='CANCELLED'
+                    WHEN 'job.en_route' THEN b.status='EN_ROUTE'
+                    WHEN 'job.arrived' THEN b.status='EN_ROUTE'
+                    WHEN 'customer.ready' THEN b.status='EN_ROUTE'
+                    WHEN 'job.started' THEN b.status='STARTED'
+                    WHEN 'job.completed' THEN b.status IN ('COMPLETED','PAID')
+                    ELSE true END)
+            """,Boolean.class,booking,type));
     }
     public boolean validGeneration(long user,long booking,String type,int generation){
         if(lifecycle==null||!lifecycle.enabled())return true;

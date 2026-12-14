@@ -166,8 +166,7 @@ public class HelperDispatchService {
     private ApiException offerUnavailable(OwnedOffer offer,Instant now){return new ApiException(HttpStatus.CONFLICT,
         offer.status().equals("EXPIRED")||offer.status().equals("PENDING")&&!offer.expiresAt().isAfter(now)?"JOB_OFFER_EXPIRED":"JOB_OFFER_UNAVAILABLE","Job offer is no longer actionable");}
     public void withdraw(long booking,Long winner,Instant now){
-        var losers=jdbc.query("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING' AND (?::bigint IS NULL OR helper_id<>?) RETURNING helper_id",(r,n)->r.getLong(1),at(now),booking,winner,winner);
-        for(long loser:losers)events.emit(booking,loser,"dispatch.withdrawn",now);
+        events.withdrawOffers(booking,winner,now);
     }
     private void exhaust(Booking b,Instant now){bookings.transition(b.id(),"SEARCHING","NO_HELPER",now);jdbc.update("INSERT INTO booking_events(booking_id,event_type,occurred_at) VALUES (?,'booking.no_helper',?)",b.id(),at(now));events.emit(b.id(),b.customerId(),"booking.no_helper",now);}
 }
