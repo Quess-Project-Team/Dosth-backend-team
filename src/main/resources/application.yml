@@ -78,6 +78,15 @@ user-auth:
     max-attempts-per-username: 5
     max-attempts-per-ip: 100
 
+google:
+  maps:
+    enabled: ${GOOGLE_MAPS_ENABLED:false}
+    api-key: ${GOOGLE_MAPS_API_KEY:}
+    connect-timeout-ms: 1000
+    read-timeout-ms: 2000
+    daily-budget-per-api: 90
+    requests-per-user-per-minute: 20
+
 payment:
   gateway:
     provider: ${PAYMENT_GATEWAY_PROVIDER:mock}
