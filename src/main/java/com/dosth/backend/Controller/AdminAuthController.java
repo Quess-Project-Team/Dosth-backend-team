@@ -1,5 +1,7 @@
 package com.dosth.backend.Controller;
 
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.AdminChangePasswordRequest;
 import com.dosth.backend.dto.AdminLoginRequest;
 import com.dosth.backend.dto.AdminLoginResponse;
 import com.dosth.backend.dto.AdminLogoutRequest;
@@ -19,7 +21,10 @@ import jakarta.validation.Valid;
 import java.util.Locale;
 
 import com.dosth.backend.service.LoginAttemptLimiter;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -112,5 +117,32 @@ public class AdminAuthController {
         return ResponseEntity.ok(
                 adminAuthService.logout(request)
         );
+    }
+
+    // Step 8: Authenticated password change (allowed even when must_change_password = true).
+    @PostMapping("/change-password")
+    public ResponseEntity<AdminTokenResponse> changePassword(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody AdminChangePasswordRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        Long userId = parseAdminUserId(jwt);
+        String limiterKey = "pwchange:" + userId;
+        String clientIp = servletRequest.getRemoteAddr();
+        loginAttemptLimiter.consume(limiterKey, clientIp);
+        AdminTokenResponse response = adminAuthService.changePassword(userId, request);
+        loginAttemptLimiter.recordSuccess(limiterKey, clientIp);
+        return ResponseEntity.ok(response);
+    }
+
+    private Long parseAdminUserId(Jwt jwt) {
+        if (jwt == null || jwt.getSubject() == null || jwt.getSubject().isBlank()) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "ACCOUNT_INACTIVE", "Admin account is not active");
+        }
+        try {
+            return Long.valueOf(jwt.getSubject().trim());
+        } catch (NumberFormatException ex) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "ACCOUNT_INACTIVE", "Admin account is not active");
+        }
     }
 }

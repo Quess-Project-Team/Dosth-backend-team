@@ -302,4 +302,21 @@ class AdminCredentialProvisioningServiceTest {
             Arrays.fill(password, '\0');
         }
     }
+
+    @Test
+    @DisplayName("12. Provisioning enforces strict password complexity and username exclusion")
+    void testProvisionRejectsWeakAndUsernamePasswords() {
+        char[] missingSpecial = "WeakPass1234".toCharArray();
+        char[] containsUsername = "MyAdmin_User@1".toCharArray();
+        try {
+            assertThatThrownBy(() -> provisioningService.provision(10001L, "admin_user", missingSpecial))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> provisioningService.provision(10001L, "admin_user", containsUsername))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("username");
+        } finally {
+            Arrays.fill(missingSpecial, '\0');
+            Arrays.fill(containsUsername, '\0');
+        }
+    }
 }

@@ -80,6 +80,7 @@ class AdminProfileIntegrationTest {
                 .andExpect(jsonPath("$.accountStatus").value("ACTIVE"))
                 .andExpect(jsonPath("$.totpEnabled").value(false))
                 .andExpect(jsonPath("$.tokenExpiresAt").isNotEmpty())
+                .andExpect(jsonPath("$.mustChangePassword").value(false))
                 .andReturn();
 
         JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
@@ -93,8 +94,8 @@ class AdminProfileIntegrationTest {
     }
 
     @Test
-    @DisplayName("P1 - Suspended admin account receives 403 Forbidden")
-    void suspendedAdminReceivesForbidden() throws Exception {
+    @DisplayName("P1 - Suspended admin account receives 401 ACCOUNT_INACTIVE")
+    void suspendedAdminReceivesUnauthorized() throws Exception {
         String suspendedUsername = AdminTestSupport.nextUsername();
         long suspendedId = AdminTestSupport.createAdminUser(jdbcTemplate, suspendedUsername, "SUSPENDED");
         createdUserIds.add(suspendedId);
@@ -103,7 +104,7 @@ class AdminProfileIntegrationTest {
 
         mockMvc.perform(get("/api/v1/admin/auth/me")
                         .header("Authorization", "Bearer " + suspendedToken))
-                .andExpect(status().isForbidden())
+                .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
     }
 

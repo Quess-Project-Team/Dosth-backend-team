@@ -12,9 +12,12 @@ import org.springframework.data.repository.query.Param;
 public interface AdminCredentialRepository
         extends JpaRepository<AdminCredential, Long> {
 
-    Optional<AdminCredential> findByUsername(String username);
+    @Query("SELECT a FROM AdminCredential a WHERE a.username = :username AND a.deletedAt IS NULL")
+    Optional<AdminCredential> findByUsername(@Param("username") String username);
 
     Optional<AdminCredential> findByUser_Id(Long userId);
+
+    Optional<AdminCredential> findByUser_IdAndDeletedAtIsNull(Long userId);
 
     // Accept a new TOTP time-step during normal login.
     // Prevents reuse of an already accepted TOTP code.
@@ -27,6 +30,7 @@ public interface AdminCredentialRepository
         SET a.lastTotpStep = :step,
             a.updatedAt = :updatedAt
         WHERE a.id = :id
+          AND a.deletedAt IS NULL
           AND a.totpEnabled = TRUE
           AND (
               a.lastTotpStep IS NULL
@@ -49,6 +53,7 @@ public interface AdminCredentialRepository
         SET a.totpSecretEncrypted = :encryptedSecret,
             a.updatedAt = :updatedAt
         WHERE a.id = :id
+          AND a.deletedAt IS NULL
           AND a.totpEnabled = FALSE
           AND a.totpSecretEncrypted IS NULL
         """)
@@ -69,6 +74,7 @@ public interface AdminCredentialRepository
             a.lastTotpStep = :step,
             a.updatedAt = :updatedAt
         WHERE a.id = :id
+          AND a.deletedAt IS NULL
           AND a.totpEnabled = FALSE
           AND a.totpSecretEncrypted = :encryptedSecret
         """)

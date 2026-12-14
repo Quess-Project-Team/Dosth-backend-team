@@ -136,7 +136,9 @@ Build the jar, then run the provisioning runner in a real PowerShell window (it 
 java -jar target\dosth-backend-0.0.1-SNAPSHOT.jar --spring.main.web-application-type=none --admin.provision.enabled=true --user-id=10001
 ```
 
-Follow the prompts and remember the username and password you chose. The database must be running and your secrets must be loaded.
+Follow the prompts and remember the username and password you chose (passwords must be 8–72 characters with at least one uppercase letter, one lowercase letter, one digit, one special character, no spaces, and must not contain the username). Passwords are always entered at the masked console prompt, never as CLI arguments. The first admin of a fresh deployment is created with this terminal runner; once signed in, create additional admins from the admin panel (`POST /api/v1/admin/admins`, see [docs/ADMIN_MANAGEMENT_API.md](ADMIN_MANAGEMENT_API.md)). The database must be running and your secrets must be loaded.
+
+> **Deployment / migration note:** Deploy the backend first so Flyway migration `V16` runs; existing admins keep working unchanged (`must_change_password = false`, `token_version = 0`), and new admins will be created from the admin panel.
 
 ## 8. Try the admin login
 
@@ -213,14 +215,17 @@ All endpoints are `POST` under `/api/v1/admin/auth`:
 | `/login` | `username`, `password` | `challenge`, `nextStep`, `expiresInSeconds` |
 | `/totp/enroll` | `challenge` | `secret`, `otpAuthUri`, `nextStep` |
 | `/totp/enroll/verify` | `challenge`, `code` | `message`, `recoveryCodes` |
-| `/totp/verify` | `challenge`, `code` | `accessToken`, `refreshToken`, `tokenType`, `expiresIn` |
+| `/totp/verify` | `challenge`, `code` | `accessToken`, `refreshToken`, `tokenType`, `expiresIn`, `mustChangePassword` |
 | `/recovery/verify` | `challenge`, `recoveryCode` | tokens (as above) |
 | `/refresh` | `refreshToken` | new tokens (old refresh token is revoked) |
 | `/logout` | `refreshToken` | confirmation message |
+| `/change-password` *(authenticated `Bearer`)* | `username`, `currentPassword`, `newPassword`, `totpCode` | fresh tokens (`mustChangePassword: false`; bumps `token_version`, revokes prior refresh tokens); failed re-auth returns HTTP `400` (`INVALID_CREDENTIALS`), rate-limited to `429` (`Retry-After`) |
 
-Everything under `/api/v1/admin/**` other than these auth endpoints requires `Authorization: Bearer <accessToken>` and the ADMIN role.
+`GET /api/v1/admin/auth/me` (`Bearer <accessToken>`) returns admin profile fields including `mustChangePassword` (while `role` remains `"ADMIN"`).
 
-Limits: at most 5 login attempts per username and 20 per IP address in every 15 minutes (the 6th returns HTTP 429 with a `Retry-After` header). If Redis is down, login returns 503 instead of letting attempts through.
+Everything under `/api/v1/admin/**` other than the public auth endpoints requires `Authorization: Bearer <accessToken>` and the `ADMIN` role. Active admin tokens are re-checked per request: suspended/deactivated/deleted admins receive HTTP `401` (`ACCOUNT_INACTIVE`), revoked sessions (mismatched `tv` claim) receive HTTP `401` (`TOKEN_REVOKED`), and admins with `mustChangePassword = true` receive HTTP `403` (`PASSWORD_CHANGE_REQUIRED`) on all routes except `GET /api/v1/admin/auth/me`, `POST /api/v1/admin/auth/change-password`, and `POST /api/v1/admin/auth/logout`.
+
+Limits: at most 5 login or `/change-password` attempts per user/username and 20 per IP address in every 15 minutes (the 6th returns HTTP 429 with a `Retry-After` header). If Redis is down, both return 503 instead of letting attempts through.
 
 ## 9. Automated smoke test (local only)
 

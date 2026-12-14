@@ -27,4 +27,16 @@ public interface RefreshTokenRepository
             @Param("revokedAt") OffsetDateTime revokedAt,
             @Param("now") OffsetDateTime now
     );
+
+    @Modifying
+    @Query("""
+        UPDATE RefreshToken r
+        SET r.revokedAt = :revokedAt
+        WHERE r.user.id = :userId
+          AND r.revokedAt IS NULL
+        """)
+    int revokeAllActiveByUserId(
+            @Param("userId") Long userId,
+            @Param("revokedAt") OffsetDateTime revokedAt
+    );
 }

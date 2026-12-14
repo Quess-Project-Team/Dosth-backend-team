@@ -41,6 +41,15 @@ public final class AdminTestSupport {
     }
 
     public static long createAdminUser(JdbcTemplate jdbc, String username, String status) {
+        return createAdminUser(jdbc, username, status, false);
+    }
+
+    public static long createAdminUser(
+            JdbcTemplate jdbc,
+            String username,
+            String status,
+            boolean mustChangePassword
+    ) {
         String phone = nextPhoneNumber();
         Long userId = jdbc.queryForObject(
                 "INSERT INTO users (phone, role, status, created_at, updated_at) VALUES (?, CAST('ADMIN' AS user_role), CAST(? AS user_status), NOW(), NOW()) RETURNING id",
@@ -48,8 +57,12 @@ public final class AdminTestSupport {
         );
 
         jdbc.update(
-                "INSERT INTO admin_credentials (user_id, username, password_hash, totp_enabled, created_at, updated_at) VALUES (?, ?, 'dummy_hash', false, NOW(), NOW())",
-                userId, username
+                """
+                INSERT INTO admin_credentials (
+                    user_id, username, password_hash, totp_enabled, must_change_password, created_at, updated_at
+                ) VALUES (?, ?, 'dummy_hash', false, ?, NOW(), NOW())
+                """,
+                userId, username, mustChangePassword
         );
 
         return userId;
@@ -90,6 +103,31 @@ public final class AdminTestSupport {
                 .expiresAt(exp)
                 .claim("token_type", "access")
                 .claim("roles", List.of(role))
+                .build();
+
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+    }
+
+    public static String generateAdminToken(
+            JwtEncoder encoder,
+            String issuer,
+            String audience,
+            Long userId,
+            long tokenVersion
+    ) {
+        Instant now = Instant.now();
+        Instant exp = now.plusSeconds(900);
+
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(issuer)
+                .subject(userId.toString())
+                .audience(List.of(audience))
+                .issuedAt(now)
+                .expiresAt(exp)
+                .claim("token_type", "access")
+                .claim("roles", List.of("ADMIN"))
+                .claim("tv", tokenVersion)
                 .build();
 
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();

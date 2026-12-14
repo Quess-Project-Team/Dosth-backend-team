@@ -1,5 +1,7 @@
 package com.dosth.backend.service;
 
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.AdminChangePasswordRequest;
 import com.dosth.backend.dto.AdminLoginRequest;
 import com.dosth.backend.dto.AdminLoginResponse;
 import com.dosth.backend.dto.AdminLogoutRequest;
@@ -12,11 +14,13 @@ import com.dosth.backend.dto.AdminTotpEnrollmentResponse;
 import com.dosth.backend.dto.AdminTotpEnrollmentVerifyRequest;
 import com.dosth.backend.dto.AdminTotpEnrollmentVerifyResponse;
 import com.dosth.backend.dto.AdminTotpVerifyRequest;
+import com.dosth.backend.dto.ApiFieldError;
 import com.dosth.backend.entity.AdminCredential;
 import com.dosth.backend.entity.AdminMfaChallenge;
 import com.dosth.backend.entity.AdminRecoveryCode;
 import com.dosth.backend.repository.AdminCredentialRepository;
 import com.dosth.backend.repository.AdminRecoveryCodeRepository;
+import com.dosth.backend.repository.RefreshTokenRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,9 +32,11 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -57,6 +63,8 @@ public class AdminAuthService {
     private final TotpSecretEncryptionService encryptionService;
     private final AdminTokenService tokenService;
     private final AdminRecoveryCodeRepository recoveryCodeRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final AdminAuditLogService auditLogService;
     private final String dummyPasswordHash;
 
     public AdminAuthService(
@@ -68,6 +76,31 @@ public class AdminAuthService {
             AdminTokenService tokenService,
             AdminRecoveryCodeRepository recoveryCodeRepository
     ) {
+        this(
+                credentialRepository,
+                challengeService,
+                passwordEncoder,
+                totpService,
+                encryptionService,
+                tokenService,
+                recoveryCodeRepository,
+                null,
+                null
+        );
+    }
+
+    @Autowired
+    public AdminAuthService(
+            AdminCredentialRepository credentialRepository,
+            AdminMfaChallengeService challengeService,
+            PasswordEncoder passwordEncoder,
+            TotpService totpService,
+            TotpSecretEncryptionService encryptionService,
+            AdminTokenService tokenService,
+            AdminRecoveryCodeRepository recoveryCodeRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            AdminAuditLogService auditLogService
+    ) {
         this.credentialRepository = credentialRepository;
         this.challengeService = challengeService;
         this.passwordEncoder = passwordEncoder;
@@ -75,6 +108,8 @@ public class AdminAuthService {
         this.encryptionService = encryptionService;
         this.tokenService = tokenService;
         this.recoveryCodeRepository = recoveryCodeRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.auditLogService = auditLogService;
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -103,7 +138,7 @@ public class AdminAuthService {
             throw invalidCredentials();
         }
 
-        validateAdminUser(credential.getUser());
+        validateActiveAdmin(credential);
 
         String purpose;
         String nextStep;
@@ -150,7 +185,7 @@ public class AdminAuthService {
 
         AdminCredential credential = challenge.getAdminCredential();
 
-        validateAdminUser(credential.getUser());
+        validateActiveAdmin(credential);
 
         if (credential.isTotpEnabled()) {
             throw invalidChallenge();
@@ -217,7 +252,7 @@ public class AdminAuthService {
 
         AdminCredential credential = challenge.getAdminCredential();
 
-        validateAdminUser(credential.getUser());
+        validateActiveAdmin(credential);
 
         if (credential.isTotpEnabled()
                 || credential.getTotpSecretEncrypted() == null) {
@@ -290,39 +325,14 @@ public class AdminAuthService {
 
         AdminCredential credential = challenge.getAdminCredential();
 
-        validateAdminUser(credential.getUser());
+        validateActiveAdmin(credential);
 
         if (!credential.isTotpEnabled()
                 || credential.getTotpSecretEncrypted() == null) {
             throw invalidChallenge();
         }
 
-        String secret = encryptionService.decrypt(
-                credential.getTotpSecretEncrypted()
-        );
-
-        long matchingStep = totpService.getMatchingTimeStep(
-                secret,
-                request.code()
-        );
-
-        if (matchingStep < 0) {
-            challengeService.recordFailedAttempt(challenge.getId());
-
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED,
-                    "Invalid authenticator code"
-            );
-        }
-
-        // Atomic replay prevention: reject reuse of the same or older TOTP step.
-        int accepted = credentialRepository.acceptTotpStepIfNew(
-                credential.getId(),
-                matchingStep,
-                OffsetDateTime.now()
-        );
-
-        if (accepted != 1) {
+        if (matchAndAcceptTotpStep(credential, request.code(), OffsetDateTime.now()) < 0) {
             challengeService.recordFailedAttempt(challenge.getId());
 
             throw new ResponseStatusException(
@@ -356,7 +366,7 @@ public class AdminAuthService {
 
         AdminCredential credential = challenge.getAdminCredential();
 
-        validateAdminUser(credential.getUser());
+        validateActiveAdmin(credential);
 
         String codeHash = hashRecoveryCode(request.recoveryCode());
 
@@ -399,6 +409,108 @@ public class AdminAuthService {
 
         // Issue access token and refresh token only after successful recovery verification.
         return tokenService.issueTokens(credential.getUser());
+    }
+
+    // Change password for authenticated admin, requiring username + currentPassword + live TOTP re-auth.
+    @Transactional
+    public AdminTokenResponse changePassword(Long userId, AdminChangePasswordRequest request) {
+        if (userId == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "ACCOUNT_INACTIVE", "Admin account is not active");
+        }
+
+        AdminCredential credential = credentialRepository.findByUser_Id(userId)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED,
+                        "ACCOUNT_INACTIVE",
+                        "Admin account is not active"
+                ));
+
+        User user = credential.getUser();
+        if (credential.isDeleted()
+                || user == null
+                || user.getRole() != UserRole.ADMIN
+                || user.getStatus() != UserStatus.ACTIVE) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "ACCOUNT_INACTIVE", "Admin account is not active");
+        }
+
+        String normalizedUsername = request.username() != null
+                ? request.username().trim().toLowerCase(Locale.ROOT)
+                : "";
+        boolean usernameMatches = credential.getUsername().equals(normalizedUsername);
+        boolean passwordMatches = passwordEncoder.matches(request.currentPassword(), credential.getPasswordHash());
+        if (!usernameMatches || !passwordMatches) {
+            throw invalidChangePasswordCredentials();
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        if (!credential.isTotpEnabled()
+                || credential.getTotpSecretEncrypted() == null
+                || matchAndAcceptTotpStep(credential, request.totpCode(), now) < 0) {
+            throw invalidChangePasswordCredentials();
+        }
+
+        AuthInputNormalizer.validatePassword(request.newPassword(), credential.getUsername(), "newPassword");
+
+        if (request.newPassword().equals(request.currentPassword())) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Request validation failed",
+                    List.of(new ApiFieldError("newPassword", "New password must differ from current password"))
+            );
+        }
+
+        String newPasswordHash = passwordEncoder.encode(request.newPassword());
+        credential.rotatePassword(newPasswordHash, now);
+        credential = credentialRepository.saveAndFlush(credential);
+
+        if (refreshTokenRepository != null) {
+            refreshTokenRepository.revokeAllActiveByUserId(userId, now);
+        }
+
+        if (auditLogService != null) {
+            auditLogService.logAction(
+                    userId,
+                    "ADMIN_PASSWORD_CHANGED",
+                    "admin_credentials",
+                    credential.getId(),
+                    Map.of(
+                            "username", credential.getUsername(),
+                            "tokenVersion", credential.getTokenVersion()
+                    )
+            );
+        }
+
+        return tokenService.issueTokens(user, credential);
+    }
+
+    private long matchAndAcceptTotpStep(AdminCredential credential, String submittedCode, OffsetDateTime now) {
+        if (!credential.isTotpEnabled() || credential.getTotpSecretEncrypted() == null) {
+            return -1L;
+        }
+        String secret = encryptionService.decrypt(credential.getTotpSecretEncrypted());
+        long matchingStep = totpService.getMatchingTimeStep(secret, submittedCode);
+        if (matchingStep < 0) {
+            return -1L;
+        }
+        int accepted = credentialRepository.acceptTotpStepIfNew(
+                credential.getId(),
+                matchingStep,
+                now
+        );
+        if (accepted != 1) {
+            return -1L;
+        }
+        credential.recordLastTotpStep(matchingStep);
+        return matchingStep;
+    }
+
+    private ApiException invalidChangePasswordCredentials() {
+        return new ApiException(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_CREDENTIALS",
+                "Invalid username, password or authentication code"
+        );
     }
 
     // Refresh token rotation.
@@ -452,10 +564,13 @@ public class AdminAuthService {
         }
     }
 
-    // Validate Admin role and account status.
-    private void validateAdminUser(User user) {
+    // Validate Admin role, active status, and non-deleted credentials.
+    private void validateActiveAdmin(AdminCredential credential) {
 
-        if (user == null
+        User user = credential != null ? credential.getUser() : null;
+        if (credential == null
+                || credential.isDeleted()
+                || user == null
                 || user.getRole() != UserRole.ADMIN
                 || user.getStatus() != UserStatus.ACTIVE) {
             throw invalidCredentials();

@@ -26,7 +26,8 @@ public class AdminProfileService {
 
         String sql = """
             SELECT u.id, u.role::text as role, u.status::text as status,
-                   ac.username, ac.totp_enabled, ac.created_at, ac.updated_at
+                   ac.username, ac.totp_enabled, ac.created_at, ac.updated_at,
+                   ac.must_change_password, ac.deleted_at
             FROM users u
             JOIN admin_credentials ac ON ac.user_id = u.id
             WHERE u.id = ?
@@ -38,8 +39,8 @@ public class AdminProfileService {
             }
 
             String status = rs.getString("status");
-            if (!"ACTIVE".equalsIgnoreCase(status)) {
-                throw new ApiException(HttpStatus.FORBIDDEN, "ACCOUNT_INACTIVE", "Admin account is not active");
+            if (!"ACTIVE".equalsIgnoreCase(status) || rs.getTimestamp("deleted_at") != null) {
+                throw new ApiException(HttpStatus.UNAUTHORIZED, "ACCOUNT_INACTIVE", "Admin account is not active");
             }
 
             Instant exp = jwt.getExpiresAt();
@@ -53,7 +54,8 @@ public class AdminProfileService {
                     rs.getBoolean("totp_enabled"),
                     rs.getObject("created_at", OffsetDateTime.class),
                     rs.getObject("updated_at", OffsetDateTime.class),
-                    tokenExpiresAt
+                    tokenExpiresAt,
+                    rs.getBoolean("must_change_password")
             );
         }, userId);
     }

@@ -1,5 +1,6 @@
 package com.dosth.backend.service;
 
+import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.entity.AdminCredential;
 import com.dosth.backend.repository.AdminCredentialRepository;
 import java.nio.ByteBuffer;
@@ -75,6 +76,18 @@ public class AdminCredentialProvisioningService {
      * @throws IllegalArgumentException if inputs are invalid or target user does not exist
      * @throws IllegalStateException    if target user is inactive, not an admin, or credentials already exist
      */
+    /**
+     * Transactionally provisions credentials for an existing Admin user.
+     * Database constraint violations are allowed to propagate outside the transaction
+     * boundary to ensure complete rollback and safe translation by callers.
+     *
+     * @param userId      the database primary key of the target user
+     * @param rawUsername the desired admin username
+     * @param rawPassword the initial admin password characters
+     * @return the persisted AdminCredential entity
+     * @throws IllegalArgumentException if inputs are invalid or target user does not exist
+     * @throws IllegalStateException    if target user is inactive, not an admin, or credentials already exist
+     */
     @Transactional
     public AdminCredential provision(Long userId, String rawUsername, char[] rawPassword) {
         if (userId == null) {
@@ -82,7 +95,7 @@ public class AdminCredentialProvisioningService {
         }
 
         String normalizedUsername = normalizeAndValidateUsername(rawUsername);
-        validatePassword(rawPassword);
+        validatePassword(rawPassword, normalizedUsername);
 
         // 1. Target user verification
         User user = userRepository.findById(userId)
@@ -101,7 +114,7 @@ public class AdminCredentialProvisioningService {
             throw new IllegalStateException("Admin credentials already exist for user ID: " + userId);
         }
 
-        // 4. Reject duplicate username
+        // 4. Reject duplicate active username
         if (credentialRepository.findByUsername(normalizedUsername).isPresent()) {
             throw new IllegalStateException("Username is already taken: " + normalizedUsername);
         }
@@ -143,10 +156,15 @@ public class AdminCredentialProvisioningService {
     }
 
     /**
-     * Validates raw password constraints, enforcing the 8-character minimum and BCrypt's 72-byte UTF-8 limit.
+     * Validates raw password constraints, enforcing length, BCrypt's 72-byte UTF-8 limit,
+     * and the strict character composition / username exclusion policy.
      * Temporary byte arrays are wiped immediately after measurement.
      */
     public void validatePassword(char[] rawPassword) {
+        validatePassword(rawPassword, null);
+    }
+
+    public void validatePassword(char[] rawPassword, String normalizedUsername) {
         if (rawPassword == null || rawPassword.length == 0) {
             throw new IllegalArgumentException("Password cannot be blank");
         }
@@ -170,6 +188,15 @@ public class AdminCredentialProvisioningService {
                     "Password exceeds BCrypt maximum length of " + BCRYPT_MAX_BYTES
                             + " UTF-8 bytes (actual: " + utf8ByteLength + " bytes)"
             );
+        }
+
+        try {
+            AuthInputNormalizer.validatePassword(new String(rawPassword), normalizedUsername);
+        } catch (ApiException ex) {
+            String message = (ex.getFieldErrors() != null && !ex.getFieldErrors().isEmpty())
+                    ? ex.getFieldErrors().get(0).message()
+                    : ex.getMessage();
+            throw new IllegalArgumentException(message);
         }
     }
 }

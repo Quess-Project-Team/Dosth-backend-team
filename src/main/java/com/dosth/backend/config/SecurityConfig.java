@@ -1,20 +1,25 @@
 package com.dosth.backend.config;
 
+import com.dosth.backend.security.AdminSessionValidationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
+import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -61,10 +66,39 @@ public class SecurityConfig {
     }
 
     @Bean
+    public AdminSessionValidationFilter adminSessionValidationFilter(
+            ObjectProvider<DataSource> dataSourceProvider,
+            ObjectProvider<JdbcTemplate> jdbcTemplateProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider,
+            @Value("${jwt.audience:dosth-admin}") String adminAudience) {
+        ObjectMapper objectMapper = objectMapperProvider.getIfAvailable(
+                () -> new ObjectMapper().findAndRegisterModules()
+        );
+        SecurityErrorResponseWriter errorWriter = new SecurityErrorResponseWriter(objectMapper);
+        JdbcTemplate jdbcTemplate = dataSourceProvider.getIfAvailable() != null
+                ? jdbcTemplateProvider.getIfAvailable()
+                : null;
+        return new AdminSessionValidationFilter(
+                jdbcTemplate,
+                errorWriter,
+                adminAudience
+        );
+    }
+
+    @Bean
+    public FilterRegistrationBean<AdminSessionValidationFilter> adminSessionValidationFilterRegistration(
+            AdminSessionValidationFilter filter) {
+        FilterRegistrationBean<AdminSessionValidationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
             UrlBasedCorsConfigurationSource corsConfigurationSource,
-            ObjectProvider<ObjectMapper> objectMapperProvider) throws Exception {
+            ObjectProvider<ObjectMapper> objectMapperProvider,
+            ObjectProvider<AdminSessionValidationFilter> adminSessionValidationFilterProvider) throws Exception {
 
         ObjectMapper objectMapper = objectMapperProvider.getIfAvailable(
                 () -> new ObjectMapper().findAndRegisterModules()
@@ -109,8 +143,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/bookings/*/bill").hasAnyRole("CUSTOMER", "HELPER", "ADMIN")
                 .requestMatchers("/api/v1/helpers/me/earnings").hasRole("HELPER")
 
-                // Admin profile endpoint
+                // Admin profile & password change endpoints
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/me").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/admin/auth/change-password").hasRole("ADMIN")
 
                 // Public catalog and discovery (explicit paths; /api/v1/helpers/events is excluded –
                 // it is a WebSocket endpoint owned by HelperWorkflowConfiguration's security chain)
@@ -170,6 +205,12 @@ public class SecurityConfig {
                         jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())
                     )
             );
+
+        AdminSessionValidationFilter sessionValidationFilter =
+                adminSessionValidationFilterProvider.getIfAvailable();
+        if (sessionValidationFilter != null) {
+            http.addFilterAfter(sessionValidationFilter, BearerTokenAuthenticationFilter.class);
+        }
 
         return http.build();
     }

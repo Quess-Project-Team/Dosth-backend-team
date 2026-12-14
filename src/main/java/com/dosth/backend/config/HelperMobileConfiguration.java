@@ -1,7 +1,9 @@
 package com.dosth.backend.config;
 
+import com.dosth.backend.security.AdminSessionValidationFilter;
 import com.dosth.backend.service.HelperEarningsAccess;
 import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -11,6 +13,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -48,7 +51,8 @@ public class HelperMobileConfiguration {
     @Bean @Order(3)
     @ConditionalOnWebApplication(type=ConditionalOnWebApplication.Type.SERVLET)
     public SecurityFilterChain helperBillSecurity(HttpSecurity http,JwtAuthenticationConverter converter,HelperEarningsAccess access,HelperApiSecurity errors,
-            UrlBasedCorsConfigurationSource corsConfigurationSource)throws Exception{
+            UrlBasedCorsConfigurationSource corsConfigurationSource,
+            ObjectProvider<AdminSessionValidationFilter> adminSessionValidationFilterProvider)throws Exception{
         http.securityMatcher("/api/v1/bookings/{id}/bill").csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable)
             .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -58,6 +62,11 @@ public class HelperMobileConfiguration {
                 return new AuthorizationDecision(helper?access.allowed(auth):other);
             })).exceptionHandling(e->e.authenticationEntryPoint(errors).accessDeniedHandler(errors))
             .oauth2ResourceServer(o->o.authenticationEntryPoint(errors).accessDeniedHandler(errors).jwt(j->j.jwtAuthenticationConverter(converter)));
+        AdminSessionValidationFilter sessionValidationFilter =
+                adminSessionValidationFilterProvider.getIfAvailable();
+        if (sessionValidationFilter != null) {
+            http.addFilterAfter(sessionValidationFilter, BearerTokenAuthenticationFilter.class);
+        }
         return http.build();
     }
 }
