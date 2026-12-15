@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 abstract class HelperReadModelTestSupport {
+    private static final String SCHEMA = "helper_read_" + UUID.randomUUID().toString().replace("-", "");
     static String requireTestDatabaseUrl(String url){
         if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
             throw new IllegalStateException("Dedicated Helper test database required; use scripts/test-helper-mobile.ps1");
@@ -29,7 +30,12 @@ abstract class HelperReadModelTestSupport {
     }
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry registry){
         String url=requireTestDatabaseUrl(System.getenv("DOSTH_HELPER_MOBILE_TEST_URL"));
-        registry.add("spring.datasource.url",()->url);
+        // Choose the schema before Hikari/Flyway initialization. Never reuse a historical
+        // test database's public migration history or reconfigure an already-started pool.
+        registry.add("spring.datasource.url",()->url + "?currentSchema=" + SCHEMA + ",public");
+        registry.add("spring.flyway.schemas",()->SCHEMA);
+        registry.add("spring.flyway.default-schema",()->SCHEMA);
+        registry.add("spring.flyway.init-sqls",()->List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         registry.add("spring.data.redis.database",()->15);
         registry.add("helper.workflows.enabled",()->false);
     }
