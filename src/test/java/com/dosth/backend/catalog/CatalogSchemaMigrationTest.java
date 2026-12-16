@@ -21,9 +21,14 @@ class CatalogSchemaMigrationTest {
         if (target != null) config.target(target);
         return config.load();
     }
-    @Test void cleanInitializationEnforcesMetadataAndOrderingConstraintsProvisionally() {
-        String schema=schema(); flyway(schema,"classpath:db/migration",null).migrate();
+    @Test void cleanInitializationEnforcesMetadataAndOrderingConstraints() {
+        String schema=schema(); var chain=flyway(schema,"classpath:db/migration",null);
+        assertThat(chain.migrate().migrationsExecuted).isEqualTo(18); chain.validate();
+        assertThat(chain.migrate().migrationsExecuted).isZero();
         var db=new JdbcTemplate(data(schema));
+        assertThat(db.queryForList("SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",String.class)).containsExactly(java.util.stream.IntStream.rangeClosed(1,18).mapToObj(Integer::toString).toArray(String[]::new));
+        assertThat(db.queryForObject("SELECT count(*) FROM legal_documents",Integer.class)).isEqualTo(4);
+        System.out.println("REAL_MIGRATION_CHECKSUMS="+db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version IN ('17','18') AND success ORDER BY installed_rank"));
         long category=db.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Catalog "+UUID.randomUUID());
         assertThat(db.queryForObject("SELECT display_order FROM categories WHERE id=?",Integer.class,category)).isZero();
         assertThatThrownBy(()->db.update("UPDATE categories SET display_order=-1 WHERE id=?",category)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
@@ -35,7 +40,7 @@ class CatalogSchemaMigrationTest {
         assertThatThrownBy(()->db.update("UPDATE tasks SET display_order=-1 WHERE id=?",task)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         assertThatThrownBy(()->db.update("UPDATE tasks SET image_sha256=? WHERE id=?","a".repeat(64),task)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
-    @Test void upgradePreservesExistingCatalogAndBookingIdentityProvisionally() {
+    @Test void upgradePreservesExistingCatalogAndBookingIdentity() {
         String schema=schema();flyway(schema,"classpath:db/migration","16").migrate();var db=new JdbcTemplate(data(schema));
         long category=db.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Upgrade "+UUID.randomUUID());
         long task=db.queryForObject("INSERT INTO tasks(category_id,name) VALUES (?,'Preserved task') RETURNING id",Long.class,category);
@@ -45,7 +50,14 @@ class CatalogSchemaMigrationTest {
                 estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot,estimate_amount)
             VALUES (?,?,'INSTANT','SEARCHING','Isolated schema fixture',ST_SetSRID(ST_MakePoint(85,20),4326)::geography,1,300,1,10,300) RETURNING id
             """,Long.class,user,category);
-        flyway(schema,"classpath:db/migration",null).migrate();
+        assertThat(flyway(schema,"classpath:db/migration","17").migrate().migrationsExecuted).isEqualTo(1);
+        db.update("UPDATE legal_documents SET content='Preserved legal content',version=2 WHERE audience='CUSTOMER' AND doc_type='TERMS'");
+        var legal=db.queryForList("SELECT * FROM legal_documents ORDER BY id");
+        var priorChecksums=db.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank");
+        var finalChain=flyway(schema,"classpath:db/migration",null);
+        assertThat(finalChain.migrate().migrationsExecuted).isEqualTo(1); finalChain.validate();
+        assertThat(db.queryForList("SELECT * FROM legal_documents ORDER BY id")).isEqualTo(legal);
+        assertThat(db.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE success AND version::int<=17 ORDER BY installed_rank")).isEqualTo(priorChecksums);
         assertThat(db.queryForObject("SELECT category_id FROM bookings WHERE id=?",Long.class,booking)).isEqualTo(category);
         assertThat(db.queryForObject("SELECT category_id FROM tasks WHERE id=?",Long.class,task)).isEqualTo(category);
         assertThat(db.queryForObject("SELECT display_order FROM tasks WHERE id=?",Integer.class,task)).isZero();
@@ -54,7 +66,7 @@ class CatalogSchemaMigrationTest {
     @Test void productionSequenceRefusesV18WhenRealV17IsAbsent() throws Exception {
         Path isolated=Files.createTempDirectory("catalog-no-v17-");
         try(var paths=Files.list(Path.of("src/main/resources/db/migration"))) {
-            for(Path path:paths.filter(p->p.getFileName().toString().endsWith(".sql")).toList())Files.copy(path,isolated.resolve(path.getFileName()));
+            for(Path path:paths.filter(p->p.getFileName().toString().endsWith(".sql")&&!p.getFileName().toString().startsWith("V17__")).toList())Files.copy(path,isolated.resolve(path.getFileName()));
         }
         String schema=schema();
         assertThatThrownBy(()->flyway(schema,"filesystem:"+isolated.toAbsolutePath(),null).migrate())
