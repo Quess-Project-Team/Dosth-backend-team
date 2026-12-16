@@ -11,6 +11,7 @@ import com.dosth.backend.dto.CategoryImpactDto;
 import com.dosth.backend.dto.CategoryRateHistoryDto;
 import com.dosth.backend.dto.CategoryRateSummaryDto;
 import com.dosth.backend.validation.CategoryNameValidator;
+import com.dosth.backend.catalog.CatalogMediaUrls;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
@@ -82,7 +83,8 @@ public class AdminCategoryService {
             params.add("%" + sanitized + "%");
         }
 
-        String sortColumn = switch (sortBy != null ? sortBy.toLowerCase() : "name") {
+        String sortColumn = switch (sortBy != null ? sortBy.toLowerCase() : "displayorder") {
+            case "displayorder", "display_order" -> "c.display_order";
             case "createdat", "created_at" -> "c.created_at";
             case "id" -> "c.id";
             default -> "c.name";
@@ -95,7 +97,7 @@ public class AdminCategoryService {
         long total = totalElements != null ? totalElements : 0L;
 
         String listSql = """
-            SELECT c.id, c.name, c.description, c.active, c.created_at, c.updated_at,
+            SELECT c.id, c.name, c.description, c.active, c.created_at, c.updated_at, c.image_sha256, c.display_order,
                    cr.id as rate_id, cr.hourly_rate, cr.minimum_hours, cr.commission_percent, cr.effective_from,
                    COALESCE(hc_agg.helper_count, 0) as helper_count,
                    COALESCE(b_agg.booking_count, 0) as booking_count
@@ -150,7 +152,9 @@ public class AdminCategoryService {
                     currentRate,
                     rs.getLong("helper_count"),
                     rs.getLong("booking_count"),
-                    null
+                    null,
+                    CatalogMediaUrls.category(rs.getLong("id"), rs.getString("image_sha256")),
+                    rs.getInt("display_order")
             );
         }, queryParams.toArray());
 
@@ -175,20 +179,21 @@ public class AdminCategoryService {
         }
 
         boolean active = request.active() == null || request.active();
+        int displayOrder = displayOrder(request.displayOrder(), 0);
         String description = request.description() != null && !request.description().isBlank() ? request.description().trim() : null;
 
         Long categoryId = jdbcTemplate.queryForObject("""
-            INSERT INTO categories (name, description, active, created_at, updated_at)
-            VALUES (?, ?, ?, NOW(), NOW())
+            INSERT INTO categories (name, description, active, display_order, created_at, updated_at)
+            VALUES (?, ?, ?, ?, NOW(), NOW())
             RETURNING id
-            """, Long.class, trimmedName, description, active);
+            """, Long.class, trimmedName, description, active, displayOrder);
 
         auditLogService.logAction(
                 adminUserId,
                 "CATEGORY_CREATED",
                 "categories",
                 categoryId,
-                Map.of("name", trimmedName, "active", active)
+                Map.of("name", trimmedName, "active", active, "displayOrder", displayOrder)
         );
 
         return getCategoryById(categoryId, null);
@@ -200,7 +205,7 @@ public class AdminCategoryService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "At least one field must be provided for update");
         }
 
-        String selectSql = "SELECT id, name, description, active, created_at, updated_at FROM categories WHERE id = ? FOR UPDATE";
+        String selectSql = "SELECT id, name, description, active, created_at, updated_at, display_order FROM categories WHERE id = ? FOR UPDATE";
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(selectSql, categoryId);
         if (rows.isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found");
@@ -210,6 +215,7 @@ public class AdminCategoryService {
         String oldName = (String) current.get("name");
         String oldDesc = (String) current.get("description");
         boolean oldActive = (Boolean) current.get("active");
+        int oldDisplayOrder = ((Number) current.getOrDefault("display_order", 0)).intValue();
 
         String newName = oldName;
         if (request.name() != null) {
@@ -230,22 +236,25 @@ public class AdminCategoryService {
 
         String newDesc = request.description() != null ? request.description().trim() : oldDesc;
         boolean newActive = request.active() != null ? request.active() : oldActive;
+        int newDisplayOrder = displayOrder(request.displayOrder(), oldDisplayOrder);
 
         jdbcTemplate.update("""
             UPDATE categories
-            SET name = ?, description = ?, active = ?, updated_at = NOW()
+            SET name = ?, description = ?, active = ?, display_order = ?, updated_at = NOW()
             WHERE id = ?
-            """, newName, newDesc, newActive, categoryId);
+            """, newName, newDesc, newActive, newDisplayOrder, categoryId);
 
         Map<String, Object> oldMap = new HashMap<>();
         oldMap.put("name", oldName);
         oldMap.put("description", oldDesc);
         oldMap.put("active", oldActive);
+        oldMap.put("displayOrder", oldDisplayOrder);
 
         Map<String, Object> newMap = new HashMap<>();
         newMap.put("name", newName);
         newMap.put("description", newDesc);
         newMap.put("active", newActive);
+        newMap.put("displayOrder", newDisplayOrder);
 
         auditLogService.logAction(
                 adminUserId,
@@ -517,7 +526,7 @@ public class AdminCategoryService {
 
     private AdminCategoryResponse getCategoryById(Long categoryId, CategoryImpactDto impact) {
         String sql = """
-            SELECT c.id, c.name, c.description, c.active, c.created_at, c.updated_at,
+            SELECT c.id, c.name, c.description, c.active, c.created_at, c.updated_at, c.image_sha256, c.display_order,
                    cr.id as rate_id, cr.hourly_rate, cr.minimum_hours, cr.commission_percent, cr.effective_from,
                    COALESCE(hc_agg.helper_count, 0) as helper_count,
                    COALESCE(b_agg.booking_count, 0) as booking_count
@@ -568,9 +577,16 @@ public class AdminCategoryService {
                     currentRate,
                     rs.getLong("helper_count"),
                     rs.getLong("booking_count"),
-                    impact
+                    impact,
+                    CatalogMediaUrls.category(rs.getLong("id"), rs.getString("image_sha256")),
+                    rs.getInt("display_order")
             );
         }, categoryId);
+    }
+
+    private int displayOrder(Integer value, int fallback) {
+        if (value != null && value < 0) throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "displayOrder must be nonnegative");
+        return value == null ? fallback : value;
     }
 
     private String escapeLike(String input) {

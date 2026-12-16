@@ -44,7 +44,7 @@ public class AdminCategoryController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false, defaultValue = "all") String active,
             @RequestParam(required = false) String q,
-            @RequestParam(required = false, defaultValue = "name") String sortBy,
+            @RequestParam(required = false, defaultValue = "displayOrder") String sortBy,
             @RequestParam(required = false, defaultValue = "ASC") String direction
     ) {
         return ResponseEntity.ok(adminCategoryService.listCategories(page, size, active, q, sortBy, direction));

@@ -2,6 +2,7 @@ package com.dosth.backend.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Min;
 
 public record AdminCreateCategoryRequest(
         @NotBlank(message = "Category name is required")
@@ -10,6 +11,10 @@ public record AdminCreateCategoryRequest(
 
         String description,
 
-        Boolean active
+        Boolean active,
+        @Min(0) Integer displayOrder
 ) {
+    public AdminCreateCategoryRequest(String name, String description, Boolean active) {
+        this(name, description, active, null);
+    }
 }
