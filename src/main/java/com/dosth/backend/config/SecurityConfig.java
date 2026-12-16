@@ -36,8 +36,8 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
-        configuration.setExposedHeaders(List.of("X-Request-ID", "X-Server-Time", "Retry-After", "Content-Disposition"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "If-None-Match"));
+        configuration.setExposedHeaders(List.of("X-Request-ID", "X-Server-Time", "Retry-After", "Content-Disposition", "ETag"));
         configuration.setAllowCredentials(false);
         configuration.setMaxAge(600L);
 
@@ -161,6 +161,10 @@ public class SecurityConfig {
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/v1/locations/validate"
+                ).permitAll()
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/v1/public/legal/**"
                 ).permitAll()
 
                 // Customer mobile authenticated endpoints
