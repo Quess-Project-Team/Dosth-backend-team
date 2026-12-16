@@ -1,3 +1,7 @@
+catalog:
+  storage:
+    root: ${DOSTH_CATALOG_UPLOAD_DIR:uploads/catalog}
+
 spring:
   servlet:
     multipart:
