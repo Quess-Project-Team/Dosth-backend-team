@@ -5,6 +5,7 @@ import com.dosth.backend.dto.CustomerMobileDtos.CategoryFormConfigResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryItemResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.TaskItemResponse;
 import com.dosth.backend.repository.CustomerCatalogRepository;
+import java.util.Comparator;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,14 @@ import java.util.List;
 @Service
 public class CustomerCatalogService {
 
+    private static final Comparator<CategoryItemResponse> CATEGORY_ORDER =
+            Comparator.comparingInt(CategoryItemResponse::displayOrder)
+                    .thenComparing(CategoryItemResponse::id, Comparator.nullsLast(Long::compareTo));
+
+    private static final Comparator<TaskItemResponse> TASK_ORDER =
+            Comparator.comparingInt(TaskItemResponse::displayOrder)
+                    .thenComparing(TaskItemResponse::id, Comparator.nullsLast(Long::compareTo));
+
     private final CustomerCatalogRepository catalogRepository;
 
     public CustomerCatalogService(CustomerCatalogRepository catalogRepository) {
@@ -22,7 +31,9 @@ public class CustomerCatalogService {
 
     @Transactional(readOnly = true)
     public List<CategoryItemResponse> listCategories() {
-        return catalogRepository.listActiveCategories();
+        return catalogRepository.listActiveCategories().stream()
+                .sorted(CATEGORY_ORDER)
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -34,7 +45,9 @@ public class CustomerCatalogService {
         catalogRepository.findCategoryById(categoryId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found"));
 
-        return catalogRepository.listTasksForCategory(categoryId);
+        return catalogRepository.listTasksForCategory(categoryId).stream()
+                .sorted(TASK_ORDER)
+                .toList();
     }
 
     @Transactional(readOnly = true)

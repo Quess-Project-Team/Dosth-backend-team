@@ -1,5 +1,6 @@
 package com.dosth.backend.repository;
 
+import com.dosth.backend.catalog.CatalogMediaUrls;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryFormConfigResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryItemResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.TaskItemResponse;
@@ -7,6 +8,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.HashSet;
@@ -27,6 +30,7 @@ public class CustomerCatalogRepository {
     public List<CategoryItemResponse> listActiveCategories() {
         String sql = """
             SELECT c.id, c.name, c.description, c.active,
+                   c.image_sha256, c.display_order,
                    COALESCE(r.hourly_rate, 299.00) AS starting_hourly_rate,
                    COALESCE(r.minimum_hours, 1.00) AS minimum_hours
             FROM categories c
@@ -40,22 +44,16 @@ public class CustomerCatalogRepository {
                 LIMIT 1
             ) r ON true
             WHERE c.active = true
-            ORDER BY c.id ASC
+            ORDER BY c.display_order ASC, c.id ASC
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> new CategoryItemResponse(
-                rs.getLong("id"),
-                rs.getString("name"),
-                rs.getString("description"),
-                rs.getBoolean("active"),
-                rs.getBigDecimal("starting_hourly_rate"),
-                rs.getBigDecimal("minimum_hours")
-        ));
+        return jdbc.query(sql, (rs, rowNum) -> mapCategoryItem(rs));
     }
 
     public Optional<CategoryItemResponse> findCategoryById(Long categoryId) {
         String sql = """
             SELECT c.id, c.name, c.description, c.active,
+                   c.image_sha256, c.display_order,
                    COALESCE(r.hourly_rate, 299.00) AS starting_hourly_rate,
                    COALESCE(r.minimum_hours, 1.00) AS minimum_hours
             FROM categories c
@@ -71,31 +69,46 @@ public class CustomerCatalogRepository {
             WHERE c.id = ?
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> new CategoryItemResponse(
-                rs.getLong("id"),
-                rs.getString("name"),
-                rs.getString("description"),
-                rs.getBoolean("active"),
-                rs.getBigDecimal("starting_hourly_rate"),
-                rs.getBigDecimal("minimum_hours")
-        ), categoryId).stream().findFirst();
+        return jdbc.query(sql, (rs, rowNum) -> mapCategoryItem(rs), categoryId).stream().findFirst();
     }
 
     public List<TaskItemResponse> listTasksForCategory(Long categoryId) {
         String sql = """
-            SELECT t.id, t.category_id, t.name, t.description, t.active
+            SELECT t.id, t.category_id, t.name, t.description, t.active,
+                   t.image_sha256, t.display_order
             FROM tasks t
             WHERE t.category_id = ? AND t.active = true
-            ORDER BY t.id ASC
+            ORDER BY t.display_order ASC, t.id ASC
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> new TaskItemResponse(
-                rs.getLong("id"),
+        return jdbc.query(sql, (rs, rowNum) -> mapTaskItem(rs), categoryId);
+    }
+
+    private CategoryItemResponse mapCategoryItem(ResultSet rs) throws SQLException {
+        long id = rs.getLong("id");
+        return new CategoryItemResponse(
+                id,
+                rs.getString("name"),
+                rs.getString("description"),
+                rs.getBoolean("active"),
+                rs.getBigDecimal("starting_hourly_rate"),
+                rs.getBigDecimal("minimum_hours"),
+                CatalogMediaUrls.category(id, rs.getString("image_sha256")),
+                rs.getInt("display_order")
+        );
+    }
+
+    private TaskItemResponse mapTaskItem(ResultSet rs) throws SQLException {
+        long id = rs.getLong("id");
+        return new TaskItemResponse(
+                id,
                 rs.getLong("category_id"),
                 rs.getString("name"),
                 rs.getString("description"),
-                rs.getBoolean("active")
-        ), categoryId);
+                rs.getBoolean("active"),
+                CatalogMediaUrls.task(id, rs.getString("image_sha256")),
+                rs.getInt("display_order")
+        );
     }
 
     /** Lock the selected active tasks until the caller's booking transaction commits. */
