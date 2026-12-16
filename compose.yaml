@@ -59,9 +59,11 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_TOTP_ENCRYPTION_KEY: ${ADMIN_TOTP_ENCRYPTION_KEY}
       DOSTH_KYC_UPLOAD_DIR: /app/uploads/kyc
+      DOSTH_CATALOG_UPLOAD_DIR: /app/uploads/catalog
       DOSTH_CORS_ALLOWED_ORIGINS: ${DOSTH_CORS_ALLOWED_ORIGINS:-}
     volumes:
       - ./uploads/kyc:/app/uploads/kyc
+      - ./uploads/catalog:/app/uploads/catalog
     depends_on:
       db:
         condition: service_healthy
