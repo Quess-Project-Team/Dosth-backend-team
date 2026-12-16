@@ -62,7 +62,7 @@ class BookingLifecycleMigrationUpgradeTest {
                 :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";
         var ds=new DriverManagerDataSource(url,environment.getProperty("spring.datasource.username"),environment.getProperty("spring.datasource.password"));
         var flyway=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load();
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(18);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(19);
         flyway.validate();
         assertThat(flyway.migrate().migrationsExecuted).isZero();
         var jdbc=new JdbcTemplate(ds);

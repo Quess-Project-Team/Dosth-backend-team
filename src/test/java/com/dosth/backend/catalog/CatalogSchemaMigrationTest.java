@@ -45,10 +45,10 @@ class CatalogSchemaMigrationTest {
     }
     @Test void cleanInitializationEnforcesMetadataAndOrderingConstraints() {
         String schema=schema(); var chain=flyway(schema,"classpath:db/migration",null);
-        assertThat(chain.migrate().migrationsExecuted).isEqualTo(18); chain.validate();
+        assertThat(chain.migrate().migrationsExecuted).isEqualTo(19); chain.validate();
         assertThat(chain.migrate().migrationsExecuted).isZero();
         var db=new JdbcTemplate(data(schema));
-        assertThat(db.queryForList("SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",String.class)).containsExactly(java.util.stream.IntStream.rangeClosed(1,18).mapToObj(Integer::toString).toArray(String[]::new));
+        assertThat(db.queryForList("SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",String.class)).containsExactly(java.util.stream.IntStream.rangeClosed(1,19).mapToObj(Integer::toString).toArray(String[]::new));
         assertThat(db.queryForObject("SELECT count(*) FROM legal_documents",Integer.class)).isEqualTo(4);
         System.out.println("REAL_MIGRATION_CHECKSUMS="+db.queryForList("SELECT version,script,checksum FROM flyway_schema_history WHERE version IN ('17','18') AND success ORDER BY installed_rank"));
         long category=db.queryForObject("INSERT INTO categories(name) VALUES (?) RETURNING id",Long.class,"Catalog "+UUID.randomUUID());
@@ -77,7 +77,7 @@ class CatalogSchemaMigrationTest {
         var legal=db.queryForList("SELECT * FROM legal_documents ORDER BY id");
         var priorChecksums=db.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank");
         var finalChain=flyway(schema,"classpath:db/migration",null);
-        assertThat(finalChain.migrate().migrationsExecuted).isEqualTo(1); finalChain.validate();
+        assertThat(finalChain.migrate().migrationsExecuted).isEqualTo(2); finalChain.validate();
         assertThat(db.queryForList("SELECT * FROM legal_documents ORDER BY id")).isEqualTo(legal);
         assertThat(db.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE success AND version::int<=17 ORDER BY installed_rank")).isEqualTo(priorChecksums);
         assertThat(db.queryForObject("SELECT category_id FROM bookings WHERE id=?",Long.class,booking)).isEqualTo(category);
