@@ -1,5 +1,6 @@
 package com.dosth.backend.repository;
 
+import com.dosth.backend.catalog.CatalogMediaUrls;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryFormConfigResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryItemResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.TaskItemResponse;
@@ -29,6 +30,7 @@ public class CustomerCatalogRepository {
     public List<CategoryItemResponse> listActiveCategories() {
         String sql = """
             SELECT c.id, c.name, c.description, c.active,
+                   c.image_sha256, c.display_order,
                    COALESCE(r.hourly_rate, 299.00) AS starting_hourly_rate,
                    COALESCE(r.minimum_hours, 1.00) AS minimum_hours
             FROM categories c
@@ -42,16 +44,16 @@ public class CustomerCatalogRepository {
                 LIMIT 1
             ) r ON true
             WHERE c.active = true
-            ORDER BY c.id ASC
+            ORDER BY c.display_order ASC, c.id ASC
             """;
 
-        // TODO(V18): select c.image_object_key, c.image_sha256, c.display_order and order by c.display_order ASC, c.id ASC
         return jdbc.query(sql, (rs, rowNum) -> mapCategoryItem(rs));
     }
 
     public Optional<CategoryItemResponse> findCategoryById(Long categoryId) {
         String sql = """
             SELECT c.id, c.name, c.description, c.active,
+                   c.image_sha256, c.display_order,
                    COALESCE(r.hourly_rate, 299.00) AS starting_hourly_rate,
                    COALESCE(r.minimum_hours, 1.00) AS minimum_hours
             FROM categories c
@@ -72,40 +74,40 @@ public class CustomerCatalogRepository {
 
     public List<TaskItemResponse> listTasksForCategory(Long categoryId) {
         String sql = """
-            SELECT t.id, t.category_id, t.name, t.description, t.active
+            SELECT t.id, t.category_id, t.name, t.description, t.active,
+                   t.image_sha256, t.display_order
             FROM tasks t
             WHERE t.category_id = ? AND t.active = true
-            ORDER BY t.id ASC
+            ORDER BY t.display_order ASC, t.id ASC
             """;
 
-        // TODO(V18): select t.image_object_key, t.image_sha256, t.display_order and order by t.display_order ASC, t.id ASC
         return jdbc.query(sql, (rs, rowNum) -> mapTaskItem(rs), categoryId);
     }
 
     private CategoryItemResponse mapCategoryItem(ResultSet rs) throws SQLException {
-        // TODO(V18): resolve imageUrl via Omm's CatalogMediaUrls using image_object_key + version token, and read display_order
+        long id = rs.getLong("id");
         return new CategoryItemResponse(
-                rs.getLong("id"),
+                id,
                 rs.getString("name"),
                 rs.getString("description"),
                 rs.getBoolean("active"),
                 rs.getBigDecimal("starting_hourly_rate"),
                 rs.getBigDecimal("minimum_hours"),
-                null,
-                0
+                CatalogMediaUrls.category(id, rs.getString("image_sha256")),
+                rs.getInt("display_order")
         );
     }
 
     private TaskItemResponse mapTaskItem(ResultSet rs) throws SQLException {
-        // TODO(V18): resolve imageUrl via Omm's CatalogMediaUrls using image_object_key + version token, and read display_order
+        long id = rs.getLong("id");
         return new TaskItemResponse(
-                rs.getLong("id"),
+                id,
                 rs.getLong("category_id"),
                 rs.getString("name"),
                 rs.getString("description"),
                 rs.getBoolean("active"),
-                null,
-                0
+                CatalogMediaUrls.task(id, rs.getString("image_sha256")),
+                rs.getInt("display_order")
         );
     }
 
