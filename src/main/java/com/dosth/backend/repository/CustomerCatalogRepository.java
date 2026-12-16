@@ -7,6 +7,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.HashSet;
@@ -43,14 +45,8 @@ public class CustomerCatalogRepository {
             ORDER BY c.id ASC
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> new CategoryItemResponse(
-                rs.getLong("id"),
-                rs.getString("name"),
-                rs.getString("description"),
-                rs.getBoolean("active"),
-                rs.getBigDecimal("starting_hourly_rate"),
-                rs.getBigDecimal("minimum_hours")
-        ));
+        // TODO(V18): select c.image_object_key, c.image_sha256, c.display_order and order by c.display_order ASC, c.id ASC
+        return jdbc.query(sql, (rs, rowNum) -> mapCategoryItem(rs));
     }
 
     public Optional<CategoryItemResponse> findCategoryById(Long categoryId) {
@@ -71,14 +67,7 @@ public class CustomerCatalogRepository {
             WHERE c.id = ?
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> new CategoryItemResponse(
-                rs.getLong("id"),
-                rs.getString("name"),
-                rs.getString("description"),
-                rs.getBoolean("active"),
-                rs.getBigDecimal("starting_hourly_rate"),
-                rs.getBigDecimal("minimum_hours")
-        ), categoryId).stream().findFirst();
+        return jdbc.query(sql, (rs, rowNum) -> mapCategoryItem(rs), categoryId).stream().findFirst();
     }
 
     public List<TaskItemResponse> listTasksForCategory(Long categoryId) {
@@ -89,13 +78,35 @@ public class CustomerCatalogRepository {
             ORDER BY t.id ASC
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> new TaskItemResponse(
+        // TODO(V18): select t.image_object_key, t.image_sha256, t.display_order and order by t.display_order ASC, t.id ASC
+        return jdbc.query(sql, (rs, rowNum) -> mapTaskItem(rs), categoryId);
+    }
+
+    private CategoryItemResponse mapCategoryItem(ResultSet rs) throws SQLException {
+        // TODO(V18): resolve imageUrl via Omm's CatalogMediaUrls using image_object_key + version token, and read display_order
+        return new CategoryItemResponse(
+                rs.getLong("id"),
+                rs.getString("name"),
+                rs.getString("description"),
+                rs.getBoolean("active"),
+                rs.getBigDecimal("starting_hourly_rate"),
+                rs.getBigDecimal("minimum_hours"),
+                null,
+                0
+        );
+    }
+
+    private TaskItemResponse mapTaskItem(ResultSet rs) throws SQLException {
+        // TODO(V18): resolve imageUrl via Omm's CatalogMediaUrls using image_object_key + version token, and read display_order
+        return new TaskItemResponse(
                 rs.getLong("id"),
                 rs.getLong("category_id"),
                 rs.getString("name"),
                 rs.getString("description"),
-                rs.getBoolean("active")
-        ), categoryId);
+                rs.getBoolean("active"),
+                null,
+                0
+        );
     }
 
     /** Lock the selected active tasks until the caller's booking transaction commits. */

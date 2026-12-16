@@ -62,16 +62,41 @@ public final class CustomerMobileDtos {
             String description,
             boolean active,
             BigDecimal startingHourlyRate,
-            BigDecimal minimumHours
-    ) {}
+            BigDecimal minimumHours,
+            String imageUrl,
+            int displayOrder
+    ) {
+        public CategoryItemResponse(
+                Long id,
+                String name,
+                String description,
+                boolean active,
+                BigDecimal startingHourlyRate,
+                BigDecimal minimumHours
+        ) {
+            this(id, name, description, active, startingHourlyRate, minimumHours, null, 0);
+        }
+    }
 
     public record TaskItemResponse(
             Long id,
             Long categoryId,
             String name,
             String description,
-            boolean active
-    ) {}
+            boolean active,
+            String imageUrl,
+            int displayOrder
+    ) {
+        public TaskItemResponse(
+                Long id,
+                Long categoryId,
+                String name,
+                String description,
+                boolean active
+        ) {
+            this(id, categoryId, name, description, active, null, 0);
+        }
+    }
 
     public record CategoryFormConfigResponse(
             Long categoryId,
