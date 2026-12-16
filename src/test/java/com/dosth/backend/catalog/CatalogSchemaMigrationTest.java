@@ -5,16 +5,38 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import static org.assertj.core.api.Assertions.*;
 
+@SpringBootTest
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL", matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class CatalogSchemaMigrationTest {
+    @Autowired Environment environment;
+    @DynamicPropertySource static void isolated(DynamicPropertyRegistry registry) {
+        String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
+            throw new IllegalStateException("Dedicated catalog test database required");
+        String contextSchema="catalog_context_"+UUID.randomUUID().toString().replace("-", "");
+        registry.add("spring.datasource.url",()->url+"?currentSchema="+contextSchema+",public");
+        registry.add("spring.flyway.schemas",()->contextSchema);
+        registry.add("spring.flyway.default-schema",()->contextSchema);
+        registry.add("spring.flyway.init-sqls",()->java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
+        registry.add("helper.workflows.enabled",()->false);
+    }
     private String schema() { return "catalog_schema_" + UUID.randomUUID().toString().replace("-", ""); }
     private DriverManagerDataSource data(String schema) {
-        return new DriverManagerDataSource(System.getenv("DOSTH_HELPER_MOBILE_TEST_URL") + "?currentSchema=" + schema + ",public",
-                System.getenv("SPRING_DATASOURCE_USERNAME"), System.getenv("SPRING_DATASOURCE_PASSWORD"));
+        String original=environment.getRequiredProperty("spring.datasource.url");
+        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+(?:\\?.*)?");
+        String url=original.contains("currentSchema=")?original.replaceAll("currentSchema=[^&]+","currentSchema="+schema+",public")
+                :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";
+        return new DriverManagerDataSource(url,environment.getRequiredProperty("spring.datasource.username"),
+                environment.getRequiredProperty("spring.datasource.password"));
     }
     private Flyway flyway(String schema, String location, String target) {
         var config = Flyway.configure().dataSource(data(schema)).schemas(schema).defaultSchema(schema).locations(location);
