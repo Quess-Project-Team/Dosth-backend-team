@@ -39,7 +39,7 @@ public class ServiceConfigurationValidator {
    var single=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode().add(f);fieldValidation.validate(single,supplied);
   }
   switch(model){
-   case "HOURLY" -> {constraint(d.path("duration"));money(d.path("hourlyRateMinor"));}
+   case "HOURLY" -> {constraint(d.path("duration"));require(!d.hasNonNull("hourlyRateMinor"),"Hourly rates are managed through existing category rate history");}
    case "FIXED" -> money(d.path("priceMinor"));
    case "QUANTITY" -> {constraint(d.path("quantity"));money(d.path("unitPriceMinor"));}
    case "PACKAGE" -> {
