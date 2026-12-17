@@ -170,6 +170,10 @@ public class SecurityConfig {
                     "/api/v1/public/legal/**"
                 ).permitAll()
 
+                // Public promotional reads; all mutation and preview routes retain the Admin guard.
+                .requestMatchers(HttpMethod.GET,"/api/v1/promotions/banners","/api/v1/promotions/banners/*/image").permitAll()
+                .requestMatchers(HttpMethod.HEAD,"/api/v1/promotions/banners","/api/v1/promotions/banners/*/image").permitAll()
+
                 // Customer mobile authenticated endpoints
                 .requestMatchers(
                     "/api/v1/customers/**",
