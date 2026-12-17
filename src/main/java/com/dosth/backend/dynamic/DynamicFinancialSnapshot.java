@@ -17,7 +17,7 @@ public class DynamicFinancialSnapshot {
  public DynamicFinancialSnapshot(JdbcTemplate db,ObjectMapper json){this.db=db;this.json=json;}
  private Optional<JsonNode> receipt(long booking){
   // Legacy migration test schemas intentionally stop before the dynamic tables exist.
-  if(!Boolean.TRUE.equals(db.queryForObject("SELECT to_regclass('dynamic_booking_confirmations') IS NOT NULL",Boolean.class)))return Optional.empty();
+  if(!Boolean.TRUE.equals(db.queryForObject("SELECT to_regclass(quote_ident(current_schema())||'.dynamic_booking_confirmations') IS NOT NULL",Boolean.class)))return Optional.empty();
   var rows=db.queryForList("SELECT c.financial_snapshot,q.pricing_model FROM dynamic_booking_confirmations c JOIN dynamic_booking_quotes q ON q.id=c.quote_id WHERE c.booking_id=?",booking);
   if(rows.isEmpty())return Optional.empty();
   try{var snapshot=json.readTree(rows.getFirst().get("financial_snapshot").toString());if("HOURLY".equals(rows.getFirst().get("pricing_model"))&&!snapshot.path("context_snapshot").hasNonNull("offerSnapshot"))return Optional.empty();return Optional.of(snapshot);}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid immutable financial snapshot",e);}

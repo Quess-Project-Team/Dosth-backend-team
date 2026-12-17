@@ -13,17 +13,18 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class HelperBookingRepository {
     private static final String SELECT="""
-        SELECT b.*,c.name AS category_name,ST_Y(b.service_location::geometry) AS latitude,
+        SELECT NULL::jsonb AS dynamic_pricing,b.*,c.name AS category_name,ST_Y(b.service_location::geometry) AS latitude,
         ST_X(b.service_location::geometry) AS longitude,s.started_at,s.ended_at
         FROM bookings b JOIN categories c ON c.id=b.category_id LEFT JOIN job_sessions s ON s.booking_id=b.id
         """;
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dosth.backend.dynamic.DynamicBookingDetails dynamic;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.dosth.backend.config.HelperWorkflowProperties policy;
     public HelperBookingRepository(JdbcTemplate jdbc){this.jdbc=jdbc;}
     public Booking find(long id,boolean lock){
         if(id<=0)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_BOOKING","A positive booking ID is required");
-        return jdbc.query(SELECT+" WHERE b.id=?"+(lock?" FOR UPDATE OF b":""),this::map,id).stream().findFirst()
+        return jdbc.query(select()+" WHERE b.id=?"+(lock?" FOR UPDATE OF b":""),this::map,id).stream().findFirst()
             .orElseThrow(()->new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking is unavailable"));
     }
     public Booking owned(Actor actor,long id,boolean lock){
@@ -43,7 +44,7 @@ public class HelperBookingRepository {
         var args=new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("owner",actor.id()).addValue("status",status).addValue("start",range.start()).addValue("end",range.endExclusive()).addValue("size",size).addValue("offset",(long)page*size);
         var named=new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
         long count=named.queryForObject("SELECT count(*) FROM bookings b"+where,args,Long.class);
-        var rows=named.query(SELECT+where+" ORDER BY b.created_at DESC,b.id DESC LIMIT :size OFFSET :offset",args,this::map);
+        var rows=named.query(select()+where+" ORDER BY b.created_at DESC,b.id DESC LIMIT :size OFFSET :offset",args,this::map);
         return new Page<>(rows,page,size,count,"BOOKING_CREATED_AT",range.zone().getId(),range.from(),range.to());
     }
     public void transition(long id,String from,String to,Instant now){
@@ -57,8 +58,9 @@ public class HelperBookingRepository {
     }
     public static OffsetDateTime at(Instant instant){return instant.atOffset(ZoneOffset.UTC);}
     public static ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"BOOKING_CONFLICT","Booking is no longer in the required state");}
+    private String select(){return dynamic==null?SELECT:SELECT.replace("NULL::jsonb AS dynamic_pricing",dynamic.projection()+" AS dynamic_pricing");}
     private Booking map(ResultSet r,int n)throws SQLException{
-        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"),policy!=null&&policy.lifecycle().enabled()?r.getInt("assignment_generation"):0);
+        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"),policy!=null&&policy.lifecycle().enabled()?r.getInt("assignment_generation"):0,dynamic==null?null:dynamic.parse(r.getString("dynamic_pricing")));
     }
     private Instant time(ResultSet r,String field)throws SQLException{var t=r.getObject(field,OffsetDateTime.class);return t==null?null:t.toInstant();}
     private static class HelperAccess{static ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking is unavailable");}}
