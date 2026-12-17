@@ -7,6 +7,8 @@ import java.math.BigDecimal;
 import java.util.*;
 @Component
 public class ServiceConfigurationValidator {
+ private final DynamicFieldValidation fieldValidation;
+ public ServiceConfigurationValidator(DynamicFieldValidation fieldValidation){this.fieldValidation=fieldValidation;}
  public void validate(String model,JsonNode d){
   require(d!=null&&d.isObject(),"definition must be an object");
   require(model!=null&&Set.of("HOURLY","FIXED","QUANTITY","PACKAGE").contains(model),"Invalid pricingModel");
@@ -17,17 +19,24 @@ public class ServiceConfigurationValidator {
    require(f.isObject()&&f.path("id").isTextual()&&f.path("id").asText().matches("[A-Za-z][A-Za-z0-9_]{0,63}")&&ids.add(f.path("id").asText()),"Invalid or duplicate field id");
    require(f.path("label").isTextual()&&!f.path("label").asText().isBlank()&&f.path("label").asText().length()<=200,"Invalid field label");
    require(f.path("required").isBoolean(),"required must be boolean");
+   for(String key:List.of("description","placeholder"))if(f.hasNonNull(key))require(f.path(key).isTextual()&&f.path(key).asText().length()<=4000,"Invalid field text metadata");
+   if(f.hasNonNull("displayOrder"))require(f.path("displayOrder").isIntegralNumber()&&f.path("displayOrder").canConvertToInt()&&f.path("displayOrder").asInt()>=0,"Invalid field display order");
+
    String type=f.path("type").asText();require(Set.of("TEXT","TEXTAREA","NUMBER","SELECT","MULTI_SELECT","BOOLEAN").contains(type),"Invalid field type");
    if(type.equals("SELECT")||type.equals("MULTI_SELECT")){
     require(f.path("options").isArray()&&!f.path("options").isEmpty()&&f.path("options").size()<=100,"Select options required");Set<String> values=new HashSet<>();
     for(JsonNode o:f.path("options"))require(o.path("value").isTextual()&&!o.path("value").asText().isBlank()&&values.add(o.path("value").asText())&&o.path("label").isTextual()&&!o.path("label").asText().isBlank(),"Invalid or duplicate option");
    }
-   if(f.has("maxLength"))require(f.path("maxLength").canConvertToInt()&&f.path("maxLength").asInt()>0&&f.path("maxLength").asInt()<=10000,"Invalid maxLength");
+   if(f.has("maxLength"))require(f.path("maxLength").isIntegralNumber()&&f.path("maxLength").canConvertToInt()&&f.path("maxLength").asInt()>0&&f.path("maxLength").asInt()<=10000,"Invalid maxLength");
    if(type.equals("NUMBER")){
     for(String key:List.of("minimum","maximum","step"))if(f.has(key))require(f.path(key).isNumber(),"Invalid numeric field constraint");
     if(f.has("step"))require(f.path("step").decimalValue().signum()>0,"Field step must be positive");
     if(f.has("minimum")&&f.has("maximum"))require(f.path("minimum").decimalValue().compareTo(f.path("maximum").decimalValue())<=0,"Invalid numeric field range");
    }
+  }
+  for(JsonNode f:d.path("fields"))if(f.has("defaultValue")){
+   var supplied=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();supplied.set(f.path("id").asText(),f.get("defaultValue"));
+   var single=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode().add(f);fieldValidation.validate(single,supplied);
   }
   switch(model){
    case "HOURLY" -> {constraint(d.path("duration"));money(d.path("hourlyRateMinor"));}
