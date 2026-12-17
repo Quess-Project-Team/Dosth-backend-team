@@ -98,12 +98,12 @@ class ArrivalOtpLifecycleIntegrationTest extends BookingReassignmentIntegrationT
         assertThat(jobs.start(auth(h,"HELPER"),booking,code.code()).startedAt()).isNotNull();
         assertThat(jdbc.queryForObject("SELECT otp_verified_at=started_at AND start_otp_hash IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,booking)).isTrue();
     }
-    @ParameterizedTest @ValueSource(strings={"radius","accuracy","stale","missing","future"})
+    @ParameterizedTest @ValueSource(strings={"unavailable","radius","accuracy","stale","no_presence","future"})
     void helperSelfDeclaredArrivalDoesNotRequireGpsOrPresence(String failure)throws Exception{
         long h=assign();jobs.enRoute(auth(h,"HELPER"),booking);Instant now=Instant.now().plusSeconds(1);time(now,h);
-        mobile.updateLocation(auth(h,"HELPER"),new LocationRequest(failure.equals("radius")?20.01:20d,85d,failure.equals("accuracy")?51d:5d,now));
+        if(!failure.equals("unavailable"))mobile.updateLocation(auth(h,"HELPER"),new LocationRequest(failure.equals("radius")?20.01:20d,85d,failure.equals("accuracy")?51d:5d,now));
         if(failure.equals("stale"))time(now.plusSeconds(61),h);
-        if(failure.equals("missing"))presence.offline(h);
+        if(failure.equals("no_presence"))presence.offline(h);
         if(failure.equals("future"))time(now.minusSeconds(1),h);
         assertThat(jobs.arrived(auth(h,"HELPER"),booking).status()).isEqualTo("EN_ROUTE");
         assertThat(jdbc.queryForObject("SELECT validated_arrived_at IS NOT NULL AND arrived_generation=assignment_generation FROM bookings WHERE id=?",Boolean.class,booking)).isTrue();
