@@ -1,11 +1,17 @@
 package com.dosth.backend.helpermobile;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import static org.assertj.core.api.Assertions.*;
@@ -54,7 +60,7 @@ class BookingLifecycleMigrationUpgradeTest {
         assertThat(jdbc.queryForObject("SELECT otp_issue_count FROM job_sessions WHERE booking_id=?",Integer.class,booking)).isZero();
         assertThat(jdbc.queryForObject("SELECT fanout_complete FROM helper_dispatch_attempts WHERE booking_id=?",Boolean.class,booking)).isTrue();
     }
-    @Test void initializesFreshSchemaThroughV15AndValidatesWithoutRepair(){
+    @Test void initializesFreshSchemaAndValidatesWithoutRepair() throws Exception {
         String original=environment.getRequiredProperty("spring.datasource.url");
         assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+.*");
         String schema="booking_fresh_"+UUID.randomUUID().toString().replace("-","");
@@ -62,11 +68,27 @@ class BookingLifecycleMigrationUpgradeTest {
                 :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";
         var ds=new DriverManagerDataSource(url,environment.getProperty("spring.datasource.username"),environment.getProperty("spring.datasource.password"));
         var flyway=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load();
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(18);
+        // Count derived dynamically from classpath:db/migration/V*__*.sql migration files.
+        int expectedMigrationCount=expectedMigrationVersions().size();
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(expectedMigrationCount);
         flyway.validate();
         assertThat(flyway.migrate().migrationsExecuted).isZero();
         var jdbc=new JdbcTemplate(ds);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('13','14','15')",Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='job_sessions' AND column_name IN ('otp_last_issued_at','otp_issue_window_started_at','otp_issue_count')",Integer.class,schema)).isEqualTo(3);
+    }
+
+    private static List<String> expectedMigrationVersions() throws Exception {
+        Resource[] resources=new PathMatchingResourcePatternResolver().getResources("classpath:db/migration/V*__*.sql");
+        return Arrays.stream(resources)
+                .map(Resource::getFilename)
+                .filter(Objects::nonNull)
+                .filter(name->name.startsWith("V")&&name.contains("__"))
+                .map(name->name.substring(1,name.indexOf("__")).replace('_','.'))
+                .map(MigrationVersion::fromVersion)
+                .distinct()
+                .sorted()
+                .map(MigrationVersion::getVersion)
+                .toList();
     }
 }
