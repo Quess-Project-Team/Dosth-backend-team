@@ -29,7 +29,7 @@ public class ServiceConfigurationValidator {
    }
    if(f.has("maxLength"))require(f.path("maxLength").isIntegralNumber()&&f.path("maxLength").canConvertToInt()&&f.path("maxLength").asInt()>0&&f.path("maxLength").asInt()<=10000,"Invalid maxLength");
    if(type.equals("NUMBER")){
-    for(String key:List.of("minimum","maximum","step"))if(f.has(key))require(f.path(key).isNumber(),"Invalid numeric field constraint");
+    for(String key:List.of("minimum","maximum","step"))if(f.has(key))require(boundedNumber(f.path(key)),"Invalid numeric field constraint");
     if(f.has("step"))require(f.path("step").decimalValue().signum()>0,"Field step must be positive");
     if(f.has("minimum")&&f.has("maximum"))require(f.path("minimum").decimalValue().compareTo(f.path("maximum").decimalValue())<=0,"Invalid numeric field range");
    }
@@ -38,7 +38,7 @@ public class ServiceConfigurationValidator {
    var supplied=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();supplied.set(f.path("id").asText(),f.get("defaultValue"));
    var single=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode().add(f);fieldValidation.validate(single,supplied);
   }
-  if(d.hasNonNull("executionDurationHours"))require(!model.equals("HOURLY")&&d.path("executionDurationHours").isNumber()&&d.path("executionDurationHours").decimalValue().compareTo(new BigDecimal("0.5"))>=0&&d.path("executionDurationHours").decimalValue().compareTo(new BigDecimal("24"))<=0&&d.path("executionDurationHours").decimalValue().remainder(new BigDecimal("0.5")).signum()==0,"Invalid non-hourly execution duration");
+  if(d.hasNonNull("executionDurationHours"))require(!model.equals("HOURLY")&&boundedNumber(d.path("executionDurationHours"))&&d.path("executionDurationHours").decimalValue().compareTo(new BigDecimal("0.5"))>=0&&d.path("executionDurationHours").decimalValue().compareTo(new BigDecimal("24"))<=0&&d.path("executionDurationHours").decimalValue().remainder(new BigDecimal("0.5")).signum()==0,"Invalid non-hourly execution duration");
   switch(model){
    case "HOURLY" -> {constraint(d.path("duration"));require(!d.hasNonNull("hourlyRateMinor"),"Hourly rates are managed through existing category rate history");}
    case "FIXED" -> money(d.path("priceMinor"));
@@ -52,9 +52,22 @@ public class ServiceConfigurationValidator {
    }
   }
  }
+
+ private static boolean boundedNumber(JsonNode n) {
+    if (n == null || !n.isNumber()) {
+        return false;
+    }
+    try {
+        BigDecimal value = n.decimalValue();
+        return value.precision() <= 32
+            && Math.abs((long) value.scale()) <= 32;
+    } catch (NumberFormatException | ArithmeticException ex) {
+        return false;
+    }
+ }
  private void money(JsonNode n){require(n.isIntegralNumber()&&n.canConvertToLong()&&n.longValue()>=0&&n.longValue()<=9007199254740991L,"Money must be nonnegative safe integer minor units");}
  private void constraint(JsonNode n){
-  require(n.isObject(),"Numeric constraints required");for(String k:List.of("minimum","maximum","step","defaultValue"))require(n.path(k).isNumber(),"Numeric constraint value required");
+  require(n.isObject(),"Numeric constraints required");for(String k:List.of("minimum","maximum","step","defaultValue"))require(boundedNumber(n.path(k)),"Bounded numeric constraint value required");
   BigDecimal min=n.path("minimum").decimalValue(),max=n.path("maximum").decimalValue(),step=n.path("step").decimalValue(),value=n.path("defaultValue").decimalValue();
   require(min.signum()>=0&&max.compareTo(min)>=0&&step.signum()>0&&value.compareTo(min)>=0&&value.compareTo(max)<=0,"Invalid numeric constraint range");
   require(max.subtract(min).remainder(step).signum()==0&&value.subtract(min).remainder(step).signum()==0,"Constraint values must align to step");

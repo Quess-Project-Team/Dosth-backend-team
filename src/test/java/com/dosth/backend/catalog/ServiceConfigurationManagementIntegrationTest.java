@@ -41,4 +41,8 @@ class ServiceConfigurationManagementIntegrationTest extends CatalogApiTestSuppor
   long c=category(true),t=task(c,true);var original=draft(0);service.draft(admin,c,t,new ServiceConfigurationManagement.Draft(original.pricingModel(),original.definition(),true,false,java.time.Instant.now().minusSeconds(120),java.time.Instant.now().minusSeconds(60),0));long revision=db.queryForObject("SELECT r.id FROM service_configuration_revisions r JOIN service_configurations s ON s.id=r.configuration_id WHERE s.task_id=?",Long.class,t);
   assertThatThrownBy(()->service.publish(admin,c,t,revision,1)).isInstanceOf(com.dosth.backend.common.exception.ApiException.class).hasMessageContaining("Expired");assertThat(db.queryForObject("SELECT state FROM service_configuration_revisions WHERE id=?",String.class,revision)).isEqualTo("DRAFT");assertThat(db.queryForObject("SELECT active FROM service_configurations WHERE task_id=?",Boolean.class,t)).isFalse();
  }
+ @Test void extremeNumericConstraintsAndReservedIdentifiersAreRejected() throws Exception{
+  long c=category(true),t=task(c,true);
+  for(String definition:new String[]{"{\"currency\":\"INR\",\"fields\":[],\"duration\":{\"minimum\":0,\"maximum\":1e100000,\"step\":0.5,\"defaultValue\":1,\"unitLabel\":\"hours\"}}","{\"currency\":\"INR\",\"fields\":[{\"id\":\"constructor\",\"label\":\"Unsafe\",\"type\":\"TEXT\",\"required\":false}],\"duration\":{\"minimum\":1,\"maximum\":4,\"step\":0.5,\"defaultValue\":1,\"unitLabel\":\"hours\"}}"})assertThatThrownBy(()->service.draft(admin,c,t,new ServiceConfigurationManagement.Draft("HOURLY",json.readTree(definition),true,false,null,null,0))).isInstanceOf(com.dosth.backend.common.exception.ApiException.class);
+ }
 }
