@@ -64,11 +64,16 @@ public class HelperJobService {
         var actor=helper(auth);var b=bookings.owned(actor,id,true);if(!b.status().equals("EN_ROUTE"))throw conflict();
         if(hasArrivalForCurrentGeneration(id))return b;
         Instant now=clock.instant();
-        int changed=jdbc.update("UPDATE bookings SET validated_arrived_at=?,arrived_generation=assignment_generation WHERE id=? AND status='EN_ROUTE' AND assignment_generation=?",at(now),id,b.assignmentGeneration());
-        if(changed!=1)throw conflict();
+        if(strictLifecycle()){
+            int changed=jdbc.update("UPDATE bookings SET validated_arrived_at=?,arrived_generation=assignment_generation WHERE id=? AND status='EN_ROUTE' AND assignment_generation=?",at(now),id,b.assignmentGeneration());
+            if(changed!=1)throw conflict();
+        }
         record(b,actor.id(),"job.arrived",ARRIVAL_PAYLOAD,now);
         // Issuance is tied to this verified Helper-owned transition. The Customer-only read API remains the sole code disclosure path.
-        if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND assignment_generation=?)",Boolean.class,id,b.assignmentGeneration())))
+        boolean currentSession=strictLifecycle()
+            ?Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND assignment_generation=?)",Boolean.class,id,b.assignmentGeneration()))
+            :Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=?)",Boolean.class,id));
+        if(!currentSession)
             issue(new HelperWorkflowActor.Actor(b.customerId(),"CUSTOMER"),b,null,false,null);
         return bookings.find(id,false);
     }
@@ -243,6 +248,7 @@ public class HelperJobService {
             throw new ApiException(HttpStatus.CONFLICT,"HELPER_ARRIVAL_REQUIRED","The assigned Helper must confirm arrival before the Customer can retrieve a job code");
     }
     private boolean hasArrivalForCurrentGeneration(long id){
+        if(!strictLifecycle())return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings b JOIN booking_events e ON e.booking_id=b.id WHERE b.id=? AND b.status='EN_ROUTE' AND e.event_type='job.arrived')",Boolean.class,id));
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings b JOIN booking_events e ON e.booking_id=b.id WHERE b.id=? AND b.status='EN_ROUTE' AND b.validated_arrived_at IS NOT NULL AND b.arrived_generation=b.assignment_generation AND e.event_type='job.arrived' AND e.assignment_generation=b.assignment_generation)",Boolean.class,id));
     }
     private void record(Booking b,long actor,String type,String payload,Instant now){
