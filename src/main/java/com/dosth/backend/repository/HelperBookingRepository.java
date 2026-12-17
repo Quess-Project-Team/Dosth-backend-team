@@ -56,6 +56,11 @@ public class HelperBookingRepository {
         else jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at) VALUES (?,?,?,?)",booking,actor,type,at(now));
         jdbc.update("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES (?,?,'BOOKING',?)",actor,"HELPER_"+type,booking);
     }
+    public void event(long booking,long actor,String type,String payloadJson,Instant now){
+        if(policy!=null&&policy.lifecycle().enabled())jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,payload,occurred_at,assignment_generation) SELECT id,?,?,?::jsonb,?,assignment_generation FROM bookings WHERE id=?",actor,type,payloadJson,at(now),booking);
+        else jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,payload,occurred_at) VALUES (?,?,?,?::jsonb,?)",booking,actor,type,payloadJson,at(now));
+        jdbc.update("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES (?,?,'BOOKING',?)",actor,"HELPER_"+type,booking);
+    }
     public static OffsetDateTime at(Instant instant){return instant.atOffset(ZoneOffset.UTC);}
     public static ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"BOOKING_CONFLICT","Booking is no longer in the required state");}
     private String select(){return dynamic==null?SELECT:SELECT.replace("NULL::jsonb AS dynamic_pricing",dynamic.projection()+" AS dynamic_pricing");}

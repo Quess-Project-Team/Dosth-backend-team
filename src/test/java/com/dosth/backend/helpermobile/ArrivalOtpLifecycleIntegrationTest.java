@@ -53,16 +53,17 @@ class ArrivalOtpLifecycleIntegrationTest extends BookingReassignmentIntegrationT
         return encoder.encode(org.springframework.security.oauth2.jwt.JwtEncoderParameters.from(
             org.springframework.security.oauth2.jwt.JwsHeader.with(org.springframework.security.oauth2.jose.jws.MacAlgorithm.HS256).build(),claims)).getTokenValue();
     }
-    @Test void readinessHttpContractPreservesCustomerOnlyCodeVisibilityAndExplicitRegeneration()throws Exception{
+    @Test void arrivalIssuesCustomerOnlyCodeWithoutSeparateReadinessAndPreservesExplicitRegeneration()throws Exception{
         long h=arrive();String customerToken=token(customer,"CUSTOMER"),helperToken=token(h,"HELPER");
         String path="/api/v1/bookings/"+booking;
         http.perform(post(path+"/readiness").header("Authorization","Bearer "+helperToken).contentType("application/json").content("{\"expected_generation\":0}")).andExpect(status().isForbidden());
-        http.perform(post(path+"/readiness").header("Authorization","Bearer "+customerToken).contentType("application/json").content("{\"expected_generation\":1}")).andExpect(status().isConflict());
-        var ready=http.perform(post(path+"/readiness").header("Authorization","Bearer "+customerToken).contentType("application/json").content("{\"expected_generation\":0}"))
+        var ready=http.perform(get(path+"/start-code").header("Authorization","Bearer "+customerToken))
             .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store")).andExpect(jsonPath("$.code").isString()).andReturn();
         String code=new com.fasterxml.jackson.databind.ObjectMapper().readTree(ready.getResponse().getContentAsString()).get("code").asText();
         http.perform(get(path+"/start-code").header("Authorization","Bearer "+customerToken)).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(code));
         http.perform(get(path+"/start-code").header("Authorization","Bearer "+helperToken)).andExpect(status().isForbidden());
+        http.perform(post(path+"/readiness").header("Authorization","Bearer "+customerToken).contentType("application/json").content("{\"expected_generation\":0}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(code));
         http.perform(post(path+"/start-code/regenerate").header("Authorization","Bearer "+customerToken).contentType("application/json").content("{\"expected_generation\":0}"))
             .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("JOB_OTP_REGENERATION_COOLDOWN"));
     }
@@ -98,14 +99,22 @@ class ArrivalOtpLifecycleIntegrationTest extends BookingReassignmentIntegrationT
         assertThat(jdbc.queryForObject("SELECT otp_verified_at=started_at AND start_otp_hash IS NULL FROM job_sessions WHERE booking_id=?",Boolean.class,booking)).isTrue();
     }
     @ParameterizedTest @ValueSource(strings={"radius","accuracy","stale","missing","future"})
-    void arrivalRejectsUnreliableCoordinates(String failure)throws Exception{
+    void helperSelfDeclaredArrivalDoesNotRequireGpsOrPresence(String failure)throws Exception{
         long h=assign();jobs.enRoute(auth(h,"HELPER"),booking);Instant now=Instant.now().plusSeconds(1);time(now,h);
         mobile.updateLocation(auth(h,"HELPER"),new LocationRequest(failure.equals("radius")?20.01:20d,85d,failure.equals("accuracy")?51d:5d,now));
         if(failure.equals("stale"))time(now.plusSeconds(61),h);
         if(failure.equals("missing"))presence.offline(h);
         if(failure.equals("future"))time(now.minusSeconds(1),h);
-        assertThatThrownBy(()->jobs.arrived(auth(h,"HELPER"),booking)).isInstanceOf(ApiException.class);
+        assertThat(jobs.arrived(auth(h,"HELPER"),booking).status()).isEqualTo("EN_ROUTE");
+        assertThat(jdbc.queryForObject("SELECT validated_arrived_at IS NOT NULL AND arrived_generation=assignment_generation FROM bookings WHERE id=?",Boolean.class,booking)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT payload->>'arrival_mode'='HELPER_SELF_DECLARED' AND payload->>'gps_verified'='false' FROM booking_events WHERE booking_id=? AND event_type='job.arrived' ORDER BY occurred_at DESC LIMIT 1",Boolean.class,booking)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,booking)).isEqualTo(1);
+    }
+    @Test void onlyAssignedHelperCanSelfDeclareArrival()throws Exception{
+        long h=assign();jobs.enRoute(auth(h,"HELPER"),booking);
+        assertThatThrownBy(()->jobs.arrived(auth(user("HELPER"),"HELPER"),booking)).isInstanceOf(ApiException.class);
         assertThat(jdbc.queryForObject("SELECT validated_arrived_at FROM bookings WHERE id=?",java.sql.Timestamp.class,booking)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='job.arrived'",Integer.class,booking)).isZero();
     }
     @Test void arrivalRetryPreservesServerTimestamp()throws Exception{
         long h=arrive();var arrived=jdbc.queryForObject("SELECT validated_arrived_at FROM bookings WHERE id=?",java.sql.Timestamp.class,booking);
