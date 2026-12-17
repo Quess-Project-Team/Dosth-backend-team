@@ -20,7 +20,7 @@ public class OfferManagement {
  private static final Set<String> FIELDS=Set.of("title","description","terms","active","displayOrder","startsAt","endsAt","discount","currency","minimumSubtotalMinor","perCustomerLimit","globalLimit","eligibilityRules","financialPolicy","expectedVersion");
  public OfferManagement(JdbcTemplate db,ObjectMapper json,AdminAuditLogService audit){this.db=db;this.json=json;this.audit=audit;}
  private ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"OFFER_NOT_FOUND","Offer not found");}
- Map<String,Object> row(UUID id){return db.queryForList("SELECT o.id,o.active,o.lock_version,v.* FROM booking_offers o JOIN booking_offer_versions v ON v.id=o.current_version_id WHERE o.id=?",id).stream().findFirst().orElseThrow(this::missing);}
+ Map<String,Object> row(UUID id){return db.queryForList("SELECT o.active,o.lock_version,v.* FROM booking_offers o JOIN booking_offer_versions v ON v.id=o.current_version_id WHERE o.id=?",id).stream().findFirst().orElseThrow(this::missing);}
  private JsonNode tree(Object value){try{return json.readTree(value.toString());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored offer",e);}}
  private String timestamp(Object value){return value==null?null:((java.sql.Timestamp)value).toInstant().truncatedTo(ChronoUnit.MILLIS).toString();}
  ObjectNode view(Map<String,Object> row,boolean admin){

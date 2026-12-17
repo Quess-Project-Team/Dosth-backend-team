@@ -16,8 +16,8 @@ import static com.dosth.backend.dynamic.ServiceConfigurationValidator.require;
 public class BookingQuoteService {
  public record Request(JsonNode bookingDraft,String bookingMode,String addressText,BigDecimal latitude,BigDecimal longitude,Instant scheduledAt,String offerId){}
  public record Quote(String quoteId,int schemaVersion,long categoryId,long taskId,String pricingModel,String bookingMode,Instant createdAt,Instant expiresAt,DynamicPricingEngine.Price breakdown,Object appliedOffer){}
- private final DynamicBookingClock time;private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final DynamicPricingEngine pricing;private final DynamicFieldValidation fields;private final CustomerCatalogRepository catalog;
- public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time){this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;}
+ private final com.dosth.backend.promotions.PromotionalDiscounts discounts;private final DynamicBookingClock time;private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final DynamicPricingEngine pricing;private final DynamicFieldValidation fields;private final CustomerCatalogRepository catalog;
+ public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts){this.discounts=discounts;this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;}
  private ApiException unavailable(){return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"QUOTE_POLICY_UNAPPROVED","Quote policy is not approved or configured");}
  private ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"SERVICE_CONFIGURATION_NOT_FOUND","Published configuration unavailable");}
  @Transactional(isolation=Isolation.REPEATABLE_READ) public Quote create(long customer,Request request){
@@ -31,7 +31,6 @@ public class BookingQuoteService {
   require(request.latitude()!=null&&request.longitude()!=null&&request.latitude().abs().compareTo(new BigDecimal("90"))<=0&&request.longitude().abs().compareTo(new BigDecimal("180"))<=0,"Valid coordinates required");
   require(request.latitude().precision()<=32&&Math.abs((long)request.latitude().scale())<=32&&request.longitude().precision()<=32&&Math.abs((long)request.longitude().scale())<=32,"Coordinate precision exceeded");
   require(request.bookingMode()!=null&&Set.of("INSTANT","SCHEDULED").contains(request.bookingMode()),"Booking mode required");
-  if(request.offerId()!=null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"OFFERS_UNAVAILABLE","Offer integration is not enabled");
   Instant now=time.now(),expiry;try{expiry=now.plus(ttl).truncatedTo(java.time.temporal.ChronoUnit.MICROS);if(!expiry.isAfter(now))throw unavailable();}catch(DateTimeException|ArithmeticException e){throw unavailable();}
   if(request.bookingMode().equals("SCHEDULED")){
    if(!env.getProperty("dynamic.booking.scheduling-policy-approved",Boolean.class,false))throw unavailable();
@@ -46,9 +45,10 @@ public class BookingQuoteService {
   String model=(String)row.get("pricing_model");var price=pricing.price(category,model,definition,normalized);require(price.totalMinor()<=999999999999L,"Amount exceeds booking and billing storage capacity");
   var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);ObjectNode rateSnapshot=json.valueToTree(rate);
   var rateVersions=db.queryForList("SELECT id,effective_from FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);if(!rateVersions.isEmpty())rateSnapshot.set("rateVersion",json.valueToTree(rateVersions.getFirst()));
-  UUID id=UUID.randomUUID();ObjectNode context=json.valueToTree(request);context.set("bookingDraft",normalized);
+  com.dosth.backend.promotions.PromotionalDiscounts.Selection promotion=null;if(request.offerId()!=null){promotion=discounts.apply(customer,request.offerId(),request,model,normalized,price,rate.commissionPercent());price=promotion.price();}
+  UUID id=UUID.randomUUID();ObjectNode context=json.valueToTree(request);context.set("bookingDraft",normalized);if(promotion!=null){context.set("offerSnapshot",promotion.snapshot());context.set("appliedOffer",promotion.applied());}
   db.update("INSERT INTO dynamic_booking_quotes(id,customer_id,configuration_id,revision_id,pricing_model,booking_mode,context_snapshot,configuration_snapshot,rate_snapshot,breakdown,created_at,expires_at) VALUES (?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::timestamptz,?::timestamptz)",id,customer,row.get("configuration_id"),row.get("id"),model,request.bookingMode(),context.toString(),definition.toString(),rateSnapshot.toString(),json.valueToTree(price).toString(),now.toString(),expiry.toString());
-  return new Quote(id.toString(),schema,category,task,model,request.bookingMode(),now,expiry,price,null);
+  return new Quote(id.toString(),schema,category,task,model,request.bookingMode(),now,expiry,price,promotion==null?null:promotion.applied());
  }
  @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public Quote read(long customer,UUID id){
   if(!env.getProperty("dynamic.booking.quote-policy-approved",Boolean.class,false))throw unavailable();
@@ -65,7 +65,8 @@ public class BookingQuoteService {
    var versions=db.queryForList("SELECT id FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);
    boolean sameVersion=versions.isEmpty()?!savedRate.has("rateVersion"):savedRate.has("rateVersion")&&savedRate.path("rateVersion").path("id").asLong()==((Number)versions.getFirst().get("id")).longValue();
    if(!sameVersion||savedRate.path("hourlyRate").decimalValue().compareTo(rate.hourlyRate())!=0||savedRate.path("minimumHours").decimalValue().compareTo(rate.minimumHours())!=0||savedRate.path("commissionPercent").decimalValue().compareTo(rate.commissionPercent())!=0)throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Rate changed; create a fresh quote");
-   return new Quote(id.toString(),((Number)q.get("schema_version")).intValue(),category,task,(String)q.get("pricing_model"),(String)q.get("booking_mode"),((java.sql.Timestamp)q.get("created_at")).toInstant(),expiry,json.treeToValue(json.readTree(q.get("breakdown").toString()),DynamicPricingEngine.Price.class),null);
+   if(context.hasNonNull("offerSnapshot")){var request=new Request(draft,q.get("booking_mode").toString(),context.path("addressText").asText(),context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null,context.path("offerId").asText());discounts.verify(customer,context.path("offerSnapshot"),request,q.get("pricing_model").toString(),draft,savedRate.path("commissionPercent").decimalValue());}
+   return new Quote(id.toString(),((Number)q.get("schema_version")).intValue(),category,task,(String)q.get("pricing_model"),(String)q.get("booking_mode"),((java.sql.Timestamp)q.get("created_at")).toInstant(),expiry,json.treeToValue(json.readTree(q.get("breakdown").toString()),DynamicPricingEngine.Price.class),context.hasNonNull("appliedOffer")?context.path("appliedOffer"):null);
   }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored quote snapshot",e);}
  }
 }

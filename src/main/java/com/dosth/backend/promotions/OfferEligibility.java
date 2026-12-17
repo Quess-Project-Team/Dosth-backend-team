@@ -31,17 +31,23 @@ public class OfferEligibility {
   }
   var results=new ArrayList<ObjectNode>();Instant now=Instant.now();
   for(var row:db.queryForList("SELECT o.active,o.lock_version,v.* FROM booking_offers o JOIN booking_offer_versions v ON v.id=o.current_version_id WHERE o.active ORDER BY v.display_order,o.id")){
+   var decision=decide(customer,row,context,quote==null?null:quote.pricingModel(),draft,quote==null?null:quote.breakdown());String status=decision.status(),reason=decision.reason();
+   var result=json.createObjectNode();result.set("offer",offers.view(row,false));result.put("status",status);result.put("reason",reason);results.add(result);
+  }
+  return results;
+ }
+ public record Decision(String status,String reason){}
+ public Decision decide(long customer,Map<String,Object> row,Context context,String model,JsonNode draft,com.dosth.backend.dynamic.DynamicPricingEngine.Price price){
+  Instant now=Instant.now();
    String status="ELIGIBLE",reason=null;JsonNode rules=tree(row.get("eligibility_rules"));
    if(row.get("starts_at")!=null&&((java.sql.Timestamp)row.get("starts_at")).toInstant().isAfter(now)||row.get("ends_at")!=null&&!((java.sql.Timestamp)row.get("ends_at")).toInstant().isAfter(now)){status="INELIGIBLE";reason="Offer is outside its availability window";}
-   var values=json.createObjectNode().put("categoryIds",context.categoryId()).put("taskIds",context.taskId()).put("bookingModes",context.bookingMode());if(quote!=null)values.put("pricingModels",quote.pricingModel());if(draft.hasNonNull("packageId"))values.set("packageIds",draft.path("packageId"));
+   var values=json.createObjectNode().put("categoryIds",context.categoryId()).put("taskIds",context.taskId()).put("bookingModes",context.bookingMode());if(model!=null)values.put("pricingModels",model);if(draft.hasNonNull("packageId"))values.set("packageIds",draft.path("packageId"));
    for(String field:List.of("categoryIds","taskIds","bookingModes","pricingModels","packageIds")){String decision=membership(rules,field,values.path(field));if("INELIGIBLE".equals(decision)){status=decision;reason="Booking does not match offer rules";}else if("UNKNOWN".equals(decision)&&!status.equals("INELIGIBLE")){status=decision;reason="Authoritative booking selection required";}}
    for(String name:List.of("DurationHours","Quantity")){String decision=bounds(rules,name,draft.path(name.equals("DurationHours")?"durationHours":"quantity"));if("INELIGIBLE".equals(decision)){status=decision;reason="Booking selection is outside offer bounds";}else if("UNKNOWN".equals(decision)&&!status.equals("INELIGIBLE")){status=decision;reason="Authoritative booking selection required";}}
    long used=db.queryForObject("SELECT count(*) FROM booking_offer_redemptions WHERE offer_id=? AND state='CONSUMED'",Long.class,row.get("offer_id")),own=db.queryForObject("SELECT count(*) FROM booking_offer_redemptions WHERE offer_id=? AND customer_id=? AND state='CONSUMED'",Long.class,row.get("offer_id"),customer);
    if(row.get("global_limit")!=null&&used>=((Number)row.get("global_limit")).longValue()||row.get("per_customer_limit")!=null&&own>=((Number)row.get("per_customer_limit")).longValue()){status="INELIGIBLE";reason="Redemption limit reached";}
-   if(quote==null){if(!status.equals("INELIGIBLE")){status="UNKNOWN";reason="Supply an owned authoritative quoteId to verify financial eligibility";}}
-   else if(!quote.breakdown().currency().equals(row.get("currency").toString().trim())||quote.breakdown().subtotalMinor()<((Number)row.get("minimum_subtotal_minor")).longValue()||quote.breakdown().subtotalMinor()==0){status="INELIGIBLE";reason="Currency or minimum booking value does not match";}
-   var result=json.createObjectNode();result.set("offer",offers.view(row,false));result.put("status",status);result.put("reason",reason);results.add(result);
-  }
-  return results;
+   if(price==null){if(!status.equals("INELIGIBLE")){status="UNKNOWN";reason="Supply an owned authoritative quoteId to verify financial eligibility";}}
+   else if(!price.currency().equals(row.get("currency").toString().trim())||price.subtotalMinor()<((Number)row.get("minimum_subtotal_minor")).longValue()||price.subtotalMinor()==0){status="INELIGIBLE";reason="Currency or minimum booking value does not match";}
+  return new Decision(status,reason);
  }
 }

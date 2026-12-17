@@ -35,6 +35,7 @@ public class BookingConfirmationService {
    db.queryForList("SELECT id FROM categories WHERE id=? FOR SHARE",category);db.queryForList("SELECT id FROM tasks WHERE id=? AND category_id=? FOR SHARE",task,category);db.queryForList("SELECT id FROM service_configurations WHERE id=? FOR SHARE",initial.getFirst().get("configuration_id"));
    var row=db.queryForList("SELECT * FROM dynamic_booking_quotes WHERE id=? AND customer_id=? FOR UPDATE",request.quoteId(),customer).getFirst();
    var quote=quotes.read(customer,request.quoteId());
+   if(context.hasNonNull("offerSnapshot"))throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"PROMOTIONAL_CONFIRMATION_UNAVAILABLE","Discount redemption and financial finalization are not enabled");
    JsonNode definition=json.readTree(row.get("configuration_snapshot").toString());var current=pricing.price(category,quote.pricingModel(),definition,draft);
    if(!current.equals(quote.breakdown()))throw conflict("QUOTE_STALE","Financial policy changed; request a fresh quote");
    Instant scheduled=context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null;
