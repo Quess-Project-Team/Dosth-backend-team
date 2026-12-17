@@ -16,7 +16,7 @@ public class ServiceConfigurationValidator {
   require(d.path("fields").isArray()&&d.path("fields").size()<=100,"fields must be a bounded array");
   Set<String> ids=new HashSet<>();
   for(JsonNode f:d.path("fields")){
-   require(f.isObject()&&f.path("id").isTextual()&&f.path("id").asText().matches("[A-Za-z][A-Za-z0-9_]{0,63}")&&ids.add(f.path("id").asText()),"Invalid or duplicate field id");
+   require(f.isObject()&&f.path("id").isTextual()&&f.path("id").asText().matches("[A-Za-z][A-Za-z0-9_]{0,63}")&&!Set.of("constructor","prototype","__proto__").contains(f.path("id").asText())&&ids.add(f.path("id").asText()),"Invalid or duplicate field id");
    require(f.path("label").isTextual()&&!f.path("label").asText().isBlank()&&f.path("label").asText().length()<=200,"Invalid field label");
    require(f.path("required").isBoolean(),"required must be boolean");
    for(String key:List.of("description","placeholder"))if(f.hasNonNull(key))require(f.path(key).isTextual()&&f.path(key).asText().length()<=4000,"Invalid field text metadata");
@@ -46,8 +46,8 @@ public class ServiceConfigurationValidator {
    case "PACKAGE" -> {
     require(d.path("packages").isArray()&&!d.path("packages").isEmpty()&&d.path("packages").size()<=100,"Packages required");Set<String> packageIds=new HashSet<>();
     for(JsonNode p:d.path("packages")){
-     require(p.path("id").isTextual()&&!p.path("id").asText().isBlank()&&packageIds.add(p.path("id").asText()),"Invalid package id");
-     require(p.path("name").isTextual()&&!p.path("name").asText().isBlank()&&p.path("active").isBoolean(),"Invalid package");money(p.path("priceMinor"));
+     require(p.path("id").isTextual()&&!p.path("id").asText().isBlank()&&p.path("id").asText().equals(p.path("id").asText().trim())&&p.path("id").asText().length()<=100&&!Set.of("constructor","prototype","__proto__").contains(p.path("id").asText())&&packageIds.add(p.path("id").asText()),"Invalid package id");
+     require(p.path("name").isTextual()&&!p.path("name").asText().isBlank()&&p.path("name").asText().length()<=200&&p.path("active").isBoolean(),"Invalid package");money(p.path("priceMinor"));if(p.hasNonNull("description"))require(p.path("description").isTextual()&&p.path("description").asText().length()<=4000,"Invalid package description");if(p.hasNonNull("displayOrder"))require(p.path("displayOrder").isIntegralNumber()&&p.path("displayOrder").canConvertToInt()&&p.path("displayOrder").asInt()>=0,"Invalid package ordering");
     }
    }
   }

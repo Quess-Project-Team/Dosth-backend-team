@@ -10,7 +10,7 @@ public class AdminServiceConfigurationController extends DynamicJsonController {
  private final ServiceConfigurationManagement service;
  public AdminServiceConfigurationController(ServiceConfigurationManagement service){this.service=service;}
  public record Version(long expectedVersion){}
- @GetMapping public List<Map<String,Object>> list(){return service.list();}
+ @GetMapping public Map<String,Object> list(@RequestParam(required=false) Long categoryId,@RequestParam(required=false) Long taskId,@RequestParam(required=false) Boolean active,@RequestParam(required=false) Boolean published,@RequestParam(required=false) String pricingModel,@RequestParam(required=false) String search,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,@RequestParam(defaultValue="id,asc") String sort){return service.list(categoryId,taskId,active,published,pricingModel,search,page,size,sort);}
  @GetMapping("/{category}/{task}") public Map<String,Object> read(@PathVariable long category,@PathVariable long task){return service.read(category,task);}
  @PostMapping("/{category}/{task}/drafts") public ResponseEntity<?> create(@AuthenticationPrincipal Jwt admin,@PathVariable long category,@PathVariable long task,@RequestBody ServiceConfigurationManagement.Draft draft){return ResponseEntity.status(HttpStatus.CREATED).body(service.draft(Long.parseLong(admin.getSubject()),category,task,draft));}
  @PutMapping("/{category}/{task}/drafts/{revision}") public Map<String,Object> update(@AuthenticationPrincipal Jwt admin,@PathVariable long category,@PathVariable long task,@PathVariable long revision,@RequestBody ServiceConfigurationManagement.Draft draft){return service.update(Long.parseLong(admin.getSubject()),category,task,revision,draft);}
