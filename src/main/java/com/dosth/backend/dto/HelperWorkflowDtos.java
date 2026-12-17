@@ -18,7 +18,10 @@ public final class HelperWorkflowDtos {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,
             String status,String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,
-            BigDecimal hourlyRate,Instant startedAt,Instant endedAt,int assignmentGeneration){
+            BigDecimal hourlyRate,Instant startedAt,Instant endedAt,int assignmentGeneration,JsonNode dynamicPricing){
+        public Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,
+            String status,String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,
+            BigDecimal hourlyRate,Instant startedAt,Instant endedAt,int assignmentGeneration){this(id,customerId,helperId,categoryId,category,bookingType,status,address,latitude,longitude,scheduledAt,estimatedHours,hourlyRate,startedAt,endedAt,assignmentGeneration,null);}
         public Booking(long id,long customerId,Long helperId,long categoryId,String category,String bookingType,String status,
                 String address,double latitude,double longitude,Instant scheduledAt,BigDecimal estimatedHours,BigDecimal hourlyRate,
                 Instant startedAt,Instant endedAt){this(id,customerId,helperId,categoryId,category,bookingType,status,address,latitude,longitude,scheduledAt,estimatedHours,hourlyRate,startedAt,endedAt,0);}

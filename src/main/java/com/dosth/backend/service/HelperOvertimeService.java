@@ -17,6 +17,7 @@ import static com.dosth.backend.repository.HelperBookingRepository.*;
 @Service
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
 public class HelperOvertimeService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dosth.backend.dynamic.DynamicFinancialSnapshot dynamic;
     private final JdbcTemplate jdbc;private final HelperWorkflowActor actors;private final HelperBookingRepository bookings;
     private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
     public HelperOvertimeService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingRepository bookings,
@@ -24,6 +25,7 @@ public class HelperOvertimeService {
     @Transactional public OvertimeResult request(Authentication auth,long booking,int minutes){
         var a=actors.operationalParticipant(auth,true);if(!a.role().equals("HELPER"))throw HelperWorkflowActor.denied();
         var b=bookings.owned(a,booking,true);Instant now=clock.instant();
+        if(dynamic!=null)dynamic.requireHourlyOvertime(booking);
         if(!b.status().equals("STARTED"))throw new ApiException(HttpStatus.CONFLICT,"OVERTIME_INVALID_STATE","Overtime requires a started job");
         if(minutes<30||minutes%30!=0||minutes>policy.maxOvertimeMinutes())throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_OVERTIME_MINUTES","Use a permitted multiple of 30 minutes");
         jdbc.update("UPDATE helper_overtime_requests SET status='EXPIRED',decided_at=? WHERE booking_id=? AND status='PENDING' AND expires_at<=?",at(now),booking,at(now));

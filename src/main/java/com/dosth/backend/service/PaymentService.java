@@ -47,6 +47,8 @@ public class PaymentService {
     );
 
     private final JdbcTemplate jdbcTemplate;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.dynamic.DynamicFinancialSnapshot dynamicFinancial;
     private final BillService billService;
     private final PaymentGateway paymentGateway;
     private final PaymentProperties properties;
@@ -350,6 +352,8 @@ public class PaymentService {
                 actualTax
         );
 
+        if(dynamicFinancial!=null)split=dynamicFinancial.adjustSplit(row.bookingId(),split);
+
         // Conditional update of payments (ensure exactly one SUCCESS transition)
         int updated = jdbcTemplate.update("""
             UPDATE payments
@@ -578,6 +582,7 @@ public class PaymentService {
                     null,
                     null
             );
+            if(dynamicFinancial!=null)preview=dynamicFinancial.adjustSplit(bookingId,preview);
             splitResponse = new PaymentSplitResponse(
                     preview.commission(),
                     preview.gatewayFee(),

@@ -31,6 +31,7 @@ public class CatalogOrphanReconciler {
                 if(!attrs.isRegularFile()||attrs.isSymbolicLink()||!attrs.lastModifiedTime().toInstant().isBefore(cutoff))continue;
                 String key=cursor.kind.folder+"/"+name;
                 boolean referenced=Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM categories WHERE image_object_key=? UNION ALL SELECT 1 FROM tasks WHERE image_object_key=?)",Boolean.class,key,key));
+                if(!referenced&&Boolean.TRUE.equals(db.queryForObject("SELECT to_regclass('promotional_banners') IS NOT NULL",Boolean.class)))referenced=Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM promotional_banners WHERE image_object_key=?)",Boolean.class,key));
                 if(!referenced){try{store.delete(lease,key);removed++;}catch(NoSuchFileException ignored){}}
             }
             return removed;

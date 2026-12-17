@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class BillService {
 
     private final JdbcTemplate jdbcTemplate;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.dynamic.DynamicFinancialSnapshot dynamic;
 
     public BillService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
@@ -90,6 +92,8 @@ public class BillService {
         }
 
         BillingData data = dataList.get(0);
+        var dynamicBill=dynamic==null?Optional.<BillingRecordDto>empty():dynamic.bill(bookingId,data.actualMinutes(),data.hourlyRate(),data.minHours(),data.commPercent());
+        if(dynamicBill.isPresent())return persistDynamic(dynamicBill.get());
         BillCalculator.CalculatedBill calc = BillCalculator.calculate(
                 data.actualMinutes(),
                 data.hourlyRate(),
@@ -131,6 +135,8 @@ public class BillService {
         var b=rows.getFirst();
         if(java.util.Set.of("COMPLETED","PAID","DISPUTED").contains(b.get("status").toString()))return getOrCreateBill(bookingId);
         int minutes=((BigDecimal)b.get("estimated_hours")).multiply(BigDecimal.valueOf(60)).setScale(0,RoundingMode.HALF_UP).intValueExact();
+        var preview=dynamic==null?Optional.<BillingRecordDto>empty():dynamic.bill(bookingId,minutes,(BigDecimal)b.get("hourly_rate_snapshot"),(BigDecimal)b.get("minimum_hours_snapshot"),(BigDecimal)b.get("commission_percent_snapshot"));
+        if(preview.isPresent())return preview.get();
         var calc=BillCalculator.calculate(minutes,(BigDecimal)b.get("hourly_rate_snapshot"),(BigDecimal)b.get("minimum_hours_snapshot"),(BigDecimal)b.get("commission_percent_snapshot"));
         return new BillingRecordDto(null,bookingId,calc.actualMinutes(),calc.billableMinutes(),calc.hourlyRate(),calc.minimumHours(),calc.subtotal(),calc.commissionPercent(),calc.commissionAmount(),calc.totalAmount(),java.time.Instant.now());
     }
@@ -148,6 +154,15 @@ public class BillService {
         var start=((java.sql.Timestamp)b.get("started_at")).toInstant();var end=((java.sql.Timestamp)b.get("ended_at")).toInstant();
         if(end.isBefore(start))throw notReady();
         int minutes=Math.toIntExact(java.time.Duration.between(start,end).toMinutes());
+        var fixed=dynamic==null?Optional.<BillingRecordDto>empty():dynamic.bill(bookingId,minutes,(BigDecimal)b.get("hourly_rate_snapshot"),(BigDecimal)b.get("minimum_hours_snapshot"),(BigDecimal)b.get("commission_percent_snapshot"));
+        if(fixed.isPresent()){
+            var oldFixed=findBillByBookingId(bookingId);
+            if(oldFixed.isPresent()){
+                if(oldFixed.get().totalAmount().compareTo(fixed.get().totalAmount())==0&&oldFixed.get().commissionAmount().compareTo(fixed.get().commissionAmount())==0&&oldFixed.get().actualMinutes()==minutes)return oldFixed.get();
+                throw new ApiException(HttpStatus.CONFLICT,"BILL_RECONCILIATION_REQUIRED","An existing fixed-price bill requires reconciliation");
+            }
+            return persistDynamic(fixed.get());
+        }
         var calc=BillCalculator.calculate(minutes,(BigDecimal)b.get("hourly_rate_snapshot"),(BigDecimal)b.get("minimum_hours_snapshot"),(BigDecimal)b.get("commission_percent_snapshot"));
         var old=findBillByBookingId(bookingId);
         if(Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT EXISTS(SELECT 1 FROM payments WHERE booking_id=?)",Boolean.class,bookingId))){
@@ -165,6 +180,10 @@ public class BillService {
     public String durationBasis(BillingRecordDto bill){
         if(bill.id()==null)return "ESTIMATED_PREVIEW";
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND started_at IS NOT NULL AND ended_at>=started_at AND floor(extract(epoch FROM ended_at-started_at)/60)=?)",Boolean.class,bill.bookingId(),bill.actualMinutes()))?"SERVER_JOB_SESSION":"RECORDED_LEGACY_UNVERIFIED";
+    }
+    private BillingRecordDto persistDynamic(BillingRecordDto bill){
+        jdbcTemplate.update("INSERT INTO billing_records(booking_id,actual_minutes,billable_minutes,hourly_rate_snapshot,minimum_hours_snapshot,subtotal_amount,commission_percent_snapshot,commission_amount,total_amount,calculated_at) VALUES (?,?,?,?,?,?,?,?,?,now()) ON CONFLICT(booking_id) DO NOTHING",bill.bookingId(),bill.actualMinutes(),bill.billableMinutes(),bill.hourlyRateSnapshot(),bill.minimumHoursSnapshot(),bill.subtotalAmount(),bill.commissionPercentSnapshot(),bill.commissionAmount(),bill.totalAmount());
+        return findBillByBookingId(bill.bookingId()).orElseThrow();
     }
     private void lockBooking(Long bookingId){if(jdbcTemplate.queryForList("SELECT id FROM bookings WHERE id=? FOR UPDATE",bookingId).isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking not found");}
     private ApiException notReady(){return new ApiException(HttpStatus.CONFLICT,"BILL_NOT_READY","A final bill requires authoritative completed-session timestamps");}
