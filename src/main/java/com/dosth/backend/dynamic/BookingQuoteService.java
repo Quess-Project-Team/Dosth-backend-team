@@ -27,7 +27,7 @@ public class BookingQuoteService {
   require(request!=null&&request.bookingDraft()!=null&&request.bookingDraft().isObject(),"Booking draft required");JsonNode draft=request.bookingDraft();
   require(draft.path("categoryId").isIntegralNumber()&&draft.path("categoryId").canConvertToLong()&&draft.path("categoryId").asLong()>0&&draft.path("taskId").isIntegralNumber()&&draft.path("taskId").canConvertToLong()&&draft.path("taskId").asLong()>0,"Valid category and task required");
   long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
-  require(request.addressText()!=null&&!request.addressText().isBlank()&&request.addressText().length()<=2000,"Service address required");
+  require(request.addressText()!=null&&!request.addressText().isBlank()&&request.addressText().length()<=500,"Service address required");
   require(request.latitude()!=null&&request.longitude()!=null&&request.latitude().abs().compareTo(new BigDecimal("90"))<=0&&request.longitude().abs().compareTo(new BigDecimal("180"))<=0,"Valid coordinates required");
   require(request.latitude().precision()<=32&&Math.abs((long)request.latitude().scale())<=32&&request.longitude().precision()<=32&&Math.abs((long)request.longitude().scale())<=32,"Coordinate precision exceeded");
   require(request.bookingMode()!=null&&Set.of("INSTANT","SCHEDULED").contains(request.bookingMode()),"Booking mode required");
