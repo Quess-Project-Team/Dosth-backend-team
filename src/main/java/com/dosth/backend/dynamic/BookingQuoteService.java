@@ -1,0 +1,52 @@
+package com.dosth.backend.dynamic;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.repository.CustomerCatalogRepository;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.*;
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+import static com.dosth.backend.dynamic.ServiceConfigurationValidator.require;
+@Service
+public class BookingQuoteService {
+ public record Request(JsonNode bookingDraft,String bookingMode,String addressText,BigDecimal latitude,BigDecimal longitude,Instant scheduledAt,String offerId){}
+ public record Quote(String quoteId,int schemaVersion,long categoryId,long taskId,String pricingModel,String bookingMode,Instant createdAt,Instant expiresAt,DynamicPricingEngine.Price breakdown,Object appliedOffer){}
+ private final DynamicBookingClock time;private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final DynamicPricingEngine pricing;private final DynamicFieldValidation fields;private final CustomerCatalogRepository catalog;
+ public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time){this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;}
+ private ApiException unavailable(){return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"QUOTE_POLICY_UNAPPROVED","Quote policy is not approved or configured");}
+ private ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"SERVICE_CONFIGURATION_NOT_FOUND","Published configuration unavailable");}
+ @Transactional(isolation=Isolation.REPEATABLE_READ) public Quote create(long customer,Request request){
+  if(!env.getProperty("dynamic.booking.quote-policy-approved",Boolean.class,false))throw unavailable();
+  String ttlValue=env.getProperty("dynamic.booking.quote-ttl");if(ttlValue==null)throw unavailable();Duration ttl;try{ttl=Duration.parse(ttlValue);if(ttl.isZero()||ttl.isNegative())throw unavailable();}catch(IllegalArgumentException e){throw unavailable();}
+  if(db.queryForList("SELECT id FROM users WHERE id=? AND role='CUSTOMER' AND status='ACTIVE' FOR SHARE",Long.class,customer).isEmpty())throw new ApiException(HttpStatus.FORBIDDEN,"ACTIVE_CUSTOMER_REQUIRED","Active Customer required");
+  require(request!=null&&request.bookingDraft()!=null&&request.bookingDraft().isObject(),"Booking draft required");JsonNode draft=request.bookingDraft();
+  require(draft.path("categoryId").isIntegralNumber()&&draft.path("categoryId").canConvertToLong()&&draft.path("categoryId").asLong()>0&&draft.path("taskId").isIntegralNumber()&&draft.path("taskId").canConvertToLong()&&draft.path("taskId").asLong()>0,"Valid category and task required");
+  long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
+  require(request.addressText()!=null&&!request.addressText().isBlank()&&request.addressText().length()<=2000,"Service address required");
+  require(request.latitude()!=null&&request.longitude()!=null&&request.latitude().abs().compareTo(new BigDecimal("90"))<=0&&request.longitude().abs().compareTo(new BigDecimal("180"))<=0,"Valid coordinates required");
+  require(request.bookingMode()!=null&&Set.of("INSTANT","SCHEDULED").contains(request.bookingMode()),"Booking mode required");
+  if(request.offerId()!=null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"OFFERS_UNAVAILABLE","Offer integration is not enabled");
+  Instant now=time.now(),expiry;try{expiry=now.plus(ttl).truncatedTo(java.time.temporal.ChronoUnit.MICROS);if(!expiry.isAfter(now))throw unavailable();}catch(DateTimeException|ArithmeticException e){throw unavailable();}
+  if(request.bookingMode().equals("SCHEDULED")){
+   if(!env.getProperty("dynamic.booking.scheduling-policy-approved",Boolean.class,false))throw unavailable();
+   String horizonValue=env.getProperty("dynamic.booking.scheduling-horizon");if(horizonValue==null)throw unavailable();Duration horizon;try{horizon=Duration.parse(horizonValue);}catch(IllegalArgumentException e){throw unavailable();}
+   require(!horizon.isNegative()&&!horizon.isZero()&&request.scheduledAt()!=null&&request.scheduledAt().isAfter(now)&&!request.scheduledAt().isAfter(now.plus(horizon)),"Invalid scheduled time");
+  }else require(request.scheduledAt()==null,"Instant booking must not include scheduledAt");
+  var rows=db.queryForList("SELECT s.id AS configuration_id,r.* FROM service_configurations s JOIN service_configuration_revisions r ON r.id=s.published_revision_id AND r.configuration_id=s.id JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id WHERE c.id=? AND t.id=? AND c.active AND t.active AND s.active AND r.state='PUBLISHED' AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)",category,task,now.toString(),now.toString());
+  if(rows.isEmpty())throw missing();var row=rows.getFirst();int schema=((Number)row.get("schema_version")).intValue();require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
+  require(Boolean.TRUE.equals(row.get(request.bookingMode().equals("INSTANT")?"supports_instant":"supports_scheduled")),"Booking mode unavailable for this service");
+  JsonNode definition;try{definition=json.readTree(row.get("definition").toString());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored configuration",e);}
+  ObjectNode normalized=((ObjectNode)draft).deepCopy();normalized.set("fieldValues",fields.validate(definition.path("fields"),draft.path("fieldValues")));
+  String model=(String)row.get("pricing_model");var price=pricing.price(category,model,definition,normalized);
+  var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);ObjectNode rateSnapshot=json.valueToTree(rate);
+  var rateVersions=db.queryForList("SELECT id,effective_from FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);if(!rateVersions.isEmpty())rateSnapshot.set("rateVersion",json.valueToTree(rateVersions.getFirst()));
+  UUID id=UUID.randomUUID();ObjectNode context=json.valueToTree(request);context.set("bookingDraft",normalized);
+  db.update("INSERT INTO dynamic_booking_quotes(id,customer_id,configuration_id,revision_id,pricing_model,booking_mode,context_snapshot,configuration_snapshot,rate_snapshot,breakdown,created_at,expires_at) VALUES (?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::timestamptz,?::timestamptz)",id,customer,row.get("configuration_id"),row.get("id"),model,request.bookingMode(),context.toString(),definition.toString(),rateSnapshot.toString(),json.valueToTree(price).toString(),now.toString(),expiry.toString());
+  return new Quote(id.toString(),schema,category,task,model,request.bookingMode(),now,expiry,price,null);
+ }
+}
