@@ -6,7 +6,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.http.*;
 import com.dosth.backend.common.exception.ApiException;
 @RestController
-public class BookingConfirmationController {
+public class BookingConfirmationController extends DynamicJsonController {
  private final BookingConfirmationService service;
  public BookingConfirmationController(BookingConfirmationService service){this.service=service;}
  @PostMapping("/api/v1/bookings/confirm") public ResponseEntity<BookingConfirmationService.Result> confirm(@AuthenticationPrincipal Jwt customer,Authentication auth,@RequestBody BookingConfirmationService.Request request){

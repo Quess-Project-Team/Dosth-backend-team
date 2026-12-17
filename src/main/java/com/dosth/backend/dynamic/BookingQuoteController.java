@@ -7,7 +7,7 @@ import org.springframework.http.*;
 import com.dosth.backend.common.exception.ApiException;
 @RestController
 @RequestMapping("/api/v1/bookings")
-public class BookingQuoteController {
+public class BookingQuoteController extends DynamicJsonController {
  private final BookingQuoteService service;
  public BookingQuoteController(BookingQuoteService service){this.service=service;}
  @PostMapping("/quote") public ResponseEntity<BookingQuoteService.Quote> quote(@AuthenticationPrincipal Jwt customer,Authentication auth,@RequestBody BookingQuoteService.Request request){

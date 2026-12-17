@@ -6,7 +6,7 @@ import org.springframework.http.*;
 import java.util.*;
 @RestController
 @RequestMapping("/api/v1/admin/service-configurations")
-public class AdminServiceConfigurationController {
+public class AdminServiceConfigurationController extends DynamicJsonController {
  private final ServiceConfigurationManagement service;
  public AdminServiceConfigurationController(ServiceConfigurationManagement service){this.service=service;}
  public record Version(long expectedVersion){}
