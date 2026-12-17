@@ -43,7 +43,7 @@ public class BookingQuoteService {
   require(Boolean.TRUE.equals(row.get(request.bookingMode().equals("INSTANT")?"supports_instant":"supports_scheduled")),"Booking mode unavailable for this service");
   JsonNode definition;try{definition=json.readTree(row.get("definition").toString());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored configuration",e);}
   ObjectNode normalized=json.createObjectNode();for(String key:List.of("categoryId","taskId","schemaVersion","durationHours","quantity","packageId"))if(draft.has(key))normalized.set(key,draft.get(key).deepCopy());normalized.set("fieldValues",fields.validate(definition.path("fields"),draft.path("fieldValues")));
-  String model=(String)row.get("pricing_model");var price=pricing.price(category,model,definition,normalized);
+  String model=(String)row.get("pricing_model");var price=pricing.price(category,model,definition,normalized);require(price.totalMinor()<=999999999999L,"Amount exceeds booking and billing storage capacity");
   var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);ObjectNode rateSnapshot=json.valueToTree(rate);
   var rateVersions=db.queryForList("SELECT id,effective_from FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);if(!rateVersions.isEmpty())rateSnapshot.set("rateVersion",json.valueToTree(rateVersions.getFirst()));
   UUID id=UUID.randomUUID();ObjectNode context=json.valueToTree(request);context.set("bookingDraft",normalized);

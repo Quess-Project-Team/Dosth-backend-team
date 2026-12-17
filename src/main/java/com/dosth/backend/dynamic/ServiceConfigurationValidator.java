@@ -38,6 +38,7 @@ public class ServiceConfigurationValidator {
    var supplied=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();supplied.set(f.path("id").asText(),f.get("defaultValue"));
    var single=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode().add(f);fieldValidation.validate(single,supplied);
   }
+  if(d.hasNonNull("executionDurationHours"))require(!model.equals("HOURLY")&&d.path("executionDurationHours").isNumber()&&d.path("executionDurationHours").decimalValue().compareTo(new BigDecimal("0.5"))>=0&&d.path("executionDurationHours").decimalValue().compareTo(new BigDecimal("24"))<=0&&d.path("executionDurationHours").decimalValue().remainder(new BigDecimal("0.5")).signum()==0,"Invalid non-hourly execution duration");
   switch(model){
    case "HOURLY" -> {constraint(d.path("duration"));require(!d.hasNonNull("hourlyRateMinor"),"Hourly rates are managed through existing category rate history");}
    case "FIXED" -> money(d.path("priceMinor"));
