@@ -41,7 +41,7 @@ class PromotionalBannerIntegrationTest extends CatalogApiTestSupport {
   api.perform(get("/api/v1/promotions/banners").param("placement","UNKNOWN")).andExpect(status().isBadRequest());
  }
  @Test void mediaPreviewVersioningConditionalRequestsAndRevocation() throws Exception {
-  UUID id=banner("Media synthetic",false,0);var upload=api.perform(multipart("/api/v1/admin/promotions/banners/"+id+"/image").file(png(0xff0000)).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andReturn();String url=json.readTree(upload.getResponse().getContentAsString()).path("imageUrl").asText();
+  UUID id=banner("Media synthetic",false,0);var upload=api.perform(multipart("/api/v1/admin/promotions/banners/"+id+"/image").file(png(0xff0000)).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andReturn();String url=json.readTree(upload.getResponse().getContentAsString()).path("imageUrl").asText();System.out.println("R23_MOBILE_BANNER="+banners.read(id));
   api.perform(get("/api/v1/admin/promotions/banners/"+id+"/image").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"));api.perform(get(url)).andExpect(status().isNotFound());
   banners.save(admin,id,json.readTree("{\"expectedVersion\":1,\"active\":true}"));var first=api.perform(get(url)).andExpect(status().isOk()).andExpect(header().string("X-Content-Type-Options","nosniff")).andReturn();String etag=first.getResponse().getHeader("ETag");
   api.perform(head(url)).andExpect(status().isOk()).andExpect(content().bytes(new byte[0]));api.perform(get(url).header("If-None-Match",etag)).andExpect(status().isNotModified());

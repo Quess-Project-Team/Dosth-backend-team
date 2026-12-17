@@ -13,7 +13,7 @@ class CustomerServiceConfigurationIntegrationTest extends CatalogApiTestSupport 
  }
  @Test void publicContractDoesNotExposePrivatePrices() throws Exception{
   long c=category(true),t=task(c,true);publish(c,t);
-  api.perform(get(path(c,t))).andExpect(status().isOk()).andExpect(jsonPath("$.schemaVersion").value(1)).andExpect(jsonPath("$.categoryId").value(c)).andExpect(jsonPath("$.taskId").value(t)).andExpect(jsonPath("$.pricingModel").value("FIXED")).andExpect(jsonPath("$.fields").isArray()).andExpect(jsonPath("$.priceMinor").doesNotExist()).andExpect(jsonPath("$.created_by").doesNotExist());
+  var response=api.perform(get(path(c,t))).andExpect(status().isOk()).andExpect(jsonPath("$.schemaVersion").value(1)).andExpect(jsonPath("$.categoryId").value(c)).andExpect(jsonPath("$.taskId").value(t)).andExpect(jsonPath("$.pricingModel").value("FIXED")).andExpect(jsonPath("$.fields").isArray()).andExpect(jsonPath("$.priceMinor").doesNotExist()).andExpect(jsonPath("$.created_by").doesNotExist()).andReturn();System.out.println("R23_MOBILE_CONFIG="+response.getResponse().getContentAsString());
  }
  @Test void inactiveAndWrongParentAreUnavailable() throws Exception{
   long c=category(true),t=task(c,true),other=category(true);publish(c,t);
