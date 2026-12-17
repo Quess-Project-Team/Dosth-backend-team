@@ -66,7 +66,7 @@ class AdminHelperCurrentAccountAuthorizationIntegrationTest {
                 .andExpect(jsonPath("$.approval_status").value("PENDING_APPROVAL"))
                 .andExpect(jsonPath("$.account_status").value("ACTIVE"))
                 .andReturn().getResponse().getContentAsString());
-        assertThat(detail.size()).isEqualTo(12);
+        assertThat(detail.size()).isEqualTo(15);
         assertThat(StreamSupport.stream(directory.path("data").spliterator(), false)
                 .filter(row -> row.path("user_id").asLong() == helpers.pendingId()).findFirst().orElseThrow())
                 .isEqualTo(detail);
