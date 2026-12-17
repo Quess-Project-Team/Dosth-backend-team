@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 /** Read-only building blocks. Callers establish offer/booking ownership before invoking. */
 @Service
 public class HelperBookingReadSupport {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dosth.backend.dynamic.DynamicFinancialSnapshot dynamic;
     private final JdbcTemplate jdbc;private final PaymentProperties payment;
     public HelperBookingReadSupport(JdbcTemplate jdbc,PaymentProperties payment){this.jdbc=jdbc;this.payment=payment;}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -25,6 +26,11 @@ public class HelperBookingReadSupport {
     public PricePreview estimate(long booking){return jdbc.queryForObject("SELECT estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot FROM bookings WHERE id=?",
         (r,n)->{
             int minutes=r.getBigDecimal(1).multiply(BigDecimal.valueOf(60)).setScale(0,RoundingMode.HALF_UP).intValueExact();
+            var captured=dynamic==null?java.util.Optional.<com.dosth.backend.dto.BillingRecordDto>empty():dynamic.bill(booking,minutes,r.getBigDecimal(2),r.getBigDecimal(3),r.getBigDecimal(4));
+            if(captured.isPresent()){
+                var bill=captured.get();var split=dynamic.adjustSplit(booking,PaymentSplitCalculator.calculate(bill.totalAmount(),bill.commissionPercentSnapshot(),payment.getFee().getEstimatePercent(),payment.getFee().getGstPercentOnFee(),null,null));
+                return new PricePreview("CAPTURED_QUOTE_NOT_POSTED",payment.getGateway().getCurrency(),minutes,bill.billableMinutes(),bill.hourlyRateSnapshot(),bill.minimumHoursSnapshot(),bill.totalAmount(),split.commission(),split.gatewayFee(),split.gatewayTax(),split.helperEarning());
+            }
             var bill=BillCalculator.calculate(minutes,r.getBigDecimal(2),r.getBigDecimal(3),r.getBigDecimal(4));
             var split=bill.totalAmount().signum()==0?null:PaymentSplitCalculator.calculate(bill.totalAmount(),bill.commissionPercent(),payment.getFee().getEstimatePercent(),payment.getFee().getGstPercentOnFee(),null,null);
             return new PricePreview("ESTIMATED_NOT_POSTED",payment.getGateway().getCurrency(),minutes,bill.billableMinutes(),bill.hourlyRate(),bill.minimumHours(),bill.totalAmount(),

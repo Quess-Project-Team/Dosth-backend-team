@@ -189,8 +189,31 @@ public final class CustomerMobileDtos {
             BigDecimal estimateAmount,
             OffsetDateTime startedAt,
             OffsetDateTime endedAt,
-            OffsetDateTime createdAt
-    ) {}
+            OffsetDateTime createdAt,
+            com.fasterxml.jackson.databind.JsonNode dynamicPricing
+    ) {
+        public CustomerBookingDetailResponse(Long id,
+            Long customerId,
+            Long helperId,
+            String helperName,
+            String helperPhone,
+            Long categoryId,
+            String categoryName,
+            String bookingType,
+            String status,
+            String addressText,
+            Double latitude,
+            Double longitude,
+            OffsetDateTime scheduledAt,
+            BigDecimal estimatedHours,
+            BigDecimal hourlyRate,
+            BigDecimal estimateAmount,
+            OffsetDateTime startedAt,
+            OffsetDateTime endedAt,
+            OffsetDateTime createdAt){
+            this(id,customerId,helperId,helperName,helperPhone,categoryId,categoryName,bookingType,status,addressText,latitude,longitude,scheduledAt,estimatedHours,hourlyRate,estimateAmount,startedAt,endedAt,createdAt,null);
+        }
+    }
 
     public record BookingCancellationRequest(
             @NotBlank @Size(max = 500) String reason

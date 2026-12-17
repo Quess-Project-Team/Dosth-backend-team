@@ -23,7 +23,7 @@ import java.util.*;
 public class CustomerBookingRepository {
 
     private static final String SELECT_BASE = """
-        SELECT b.id, b.customer_id, b.helper_id, hp.full_name AS helper_name, u_helper.phone AS helper_phone,
+        SELECT NULL::jsonb AS dynamic_pricing,b.id, b.customer_id, b.helper_id, hp.full_name AS helper_name, u_helper.phone AS helper_phone,
                b.category_id, c.name AS category_name, b.booking_type::text AS booking_type,
                b.status::text AS status, b.address_text,
                ST_Y(b.service_location::geometry) AS latitude,
@@ -38,6 +38,7 @@ public class CustomerBookingRepository {
         """;
 
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dosth.backend.dynamic.DynamicBookingDetails dynamic;
     private final com.dosth.backend.service.BookingCancellationCleanup cancellationCleanup;
 
     public CustomerBookingRepository(JdbcTemplate jdbc,com.dosth.backend.service.BookingCancellationCleanup cancellationCleanup) {
@@ -119,7 +120,7 @@ public class CustomerBookingRepository {
     }
 
     public Optional<CustomerBookingDetailResponse> findById(long bookingId) {
-        String sql = SELECT_BASE + " WHERE b.id = ?";
+        String sql = select() + " WHERE b.id = ?";
         return jdbc.query(sql, this::mapBookingDetail, bookingId).stream().findFirst();
     }
 
@@ -145,7 +146,7 @@ public class CustomerBookingRepository {
         Long totalElements = jdbc.queryForObject(countSql, Long.class, params.toArray());
         long total = totalElements != null ? totalElements : 0;
 
-        String selectSql = SELECT_BASE + filter + " ORDER BY b.created_at DESC, b.id DESC LIMIT ? OFFSET ?";
+        String selectSql = select() + filter + " ORDER BY b.created_at DESC, b.id DESC LIMIT ? OFFSET ?";
         params.add(size);
         params.add((long) page * size);
 
@@ -296,6 +297,8 @@ public class CustomerBookingRepository {
             """, helperId, helperId);
     }
 
+    private String select(){return dynamic==null?SELECT_BASE:SELECT_BASE.replace("NULL::jsonb AS dynamic_pricing",dynamic.projection()+" AS dynamic_pricing");}
+
     private CustomerBookingDetailResponse mapBookingDetail(ResultSet rs, int rowNum) throws SQLException {
         return new CustomerBookingDetailResponse(
                 rs.getLong("id"),
@@ -316,7 +319,8 @@ public class CustomerBookingRepository {
                 rs.getBigDecimal("estimate_amount"),
                 toOffsetDateTime(rs.getTimestamp("started_at")),
                 toOffsetDateTime(rs.getTimestamp("ended_at")),
-                toOffsetDateTime(rs.getTimestamp("created_at"))
+                toOffsetDateTime(rs.getTimestamp("created_at")),
+                dynamic==null?null:dynamic.parse(rs.getString("dynamic_pricing"))
         );
     }
 

@@ -22,7 +22,7 @@ import org.springframework.web.multipart.MultipartFile;
 /** Immutable, normalized blobs. Secure directory handles prevent following attacker-controlled paths. */
 @Component
 public class CatalogImageStore {
-    public enum Kind { CATEGORY("categories"), TASK("tasks"); final String folder; Kind(String folder){this.folder=folder;} }
+    public enum Kind { CATEGORY("categories"), TASK("tasks"), BANNER("banners"); final String folder; Kind(String folder){this.folder=folder;} }
     public record Normalized(byte[] bytes,String mediaType,String sha256) {}
     public record Stored(String key,String mediaType,long sizeBytes,String sha256) {}
     private static final Map<Path,ReentrantLock> LOCKS=new ConcurrentHashMap<>();
@@ -130,8 +130,8 @@ public class CatalogImageStore {
     }
     private record Key(Kind kind,Path name){}
     private Key key(String value) {
-        if(value==null||!value.matches("(categories|tasks)/[0-9a-f]{32}\\.png"))throw notFound();
-        return new Key(value.startsWith("categories/")?Kind.CATEGORY:Kind.TASK,Path.of(value.substring(value.indexOf('/')+1)));
+        if(value==null||!value.matches("(categories|tasks|banners)/[0-9a-f]{32}\\.png"))throw notFound();
+        return new Key(value.startsWith("categories/")?Kind.CATEGORY:value.startsWith("tasks/")?Kind.TASK:Kind.BANNER,Path.of(value.substring(value.indexOf('/')+1)));
     }
     public Stored write(Lease lease,Kind kind,Normalized image) {
         String name=UUID.randomUUID().toString().replace("-","")+".png";
