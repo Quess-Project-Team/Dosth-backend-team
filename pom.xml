@@ -151,7 +151,7 @@
                         incompatibilities with PostgreSQL
                         JDBC during Spring context tests.
                     -->
-                    <argLine>-Duser.timezone=UTC</argLine>
+                    <argLine>-Duser.timezone=UTC -Dspring.test.context.cache.maxSize=10</argLine>
 
                     <!-- Fail build if tests fail -->
                     <testFailureIgnore>false</testFailureIgnore>
