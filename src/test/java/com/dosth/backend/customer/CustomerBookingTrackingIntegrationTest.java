@@ -26,6 +26,7 @@ class CustomerBookingTrackingIntegrationTest {
         r.add("spring.datasource.url",()->url+"?currentSchema="+SCHEMA+",public");
         r.add("spring.flyway.schemas",()->SCHEMA);
         r.add("spring.flyway.default-schema",()->SCHEMA);
+        r.add("spring.flyway.init-sqls",()->java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         r.add("helper.workflows.enabled",()->false);
     }
     @Autowired JdbcTemplate jdbc;
