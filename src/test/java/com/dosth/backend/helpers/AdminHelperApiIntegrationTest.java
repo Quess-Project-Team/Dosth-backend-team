@@ -84,7 +84,8 @@ class AdminHelperApiIntegrationTest {
         JsonNode approved = fixtureRows.getFirst();
         Set<String> fieldNames = Set.of("user_id", "full_name", "phone", "photo_object_key",
                 "approval_status", "rating_average", "rating_count", "acceptance_rate",
-                "approved_at", "created_at", "updated_at", "account_status");
+                "approved_at", "created_at", "updated_at", "account_status",
+                "total_bookings", "categories", "last_active");
         List<String> actualFields = new ArrayList<>();
         approved.fieldNames().forEachRemaining(actualFields::add);
         assertThat(actualFields).containsExactlyInAnyOrderElementsOf(fieldNames);
@@ -160,6 +161,74 @@ class AdminHelperApiIntegrationTest {
         mockMvc.perform(get("/api/v1/admin/helpers")
                         .header("Authorization", "Bearer " + token("CUSTOMER", false)))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void directoryAndDetailIncludeCompletedBookingsCategoriesAndLastActive() throws Exception {
+        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
+        long helperId = fixture.approvedId();
+        long emptyHelperId = fixture.pendingId();
+        long customerId = KycFixtures.user(jdbcTemplate, "CUSTOMER", "ACTIVE");
+
+        long activeCat1 = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, active, display_order) VALUES ('Helper Audit Cat A', true, 1) RETURNING id",
+                Long.class);
+        long activeCat2 = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, active, display_order) VALUES ('Helper Audit Cat B', true, 2) RETURNING id",
+                Long.class);
+        long inactiveCat = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, active, display_order) VALUES ('Helper Audit Inactive', false, 0) RETURNING id",
+                Long.class);
+
+        jdbcTemplate.update("INSERT INTO helper_categories (helper_id, category_id) VALUES (?, ?), (?, ?), (?, ?)",
+                helperId, activeCat2, helperId, activeCat1, helperId, inactiveCat);
+
+        for (String status : List.of("COMPLETED", "PAID", "CANCELLED", "ASSIGNED", "STARTED", "DISPUTED")) {
+            jdbcTemplate.update("""
+                    INSERT INTO bookings (
+                        customer_id, helper_id, category_id, booking_type, status,
+                        address_text, service_location, estimated_hours, hourly_rate_snapshot,
+                        minimum_hours_snapshot, commission_percent_snapshot, estimate_amount
+                    ) VALUES (
+                        ?, ?, ?, CAST('INSTANT' AS booking_type), CAST(? AS booking_status),
+                        'Test Addr', ST_SetSRID(ST_MakePoint(77.5946, 12.9716), 4326),
+                        1.0, 299.00, 1.0, 10.00, 299.00
+                    )
+                    """, customerId, helperId, activeCat1, status);
+        }
+
+        jdbcTemplate.update("""
+                INSERT INTO helper_locations (helper_id, location, updated_at)
+                VALUES (?, ST_SetSRID(ST_MakePoint(77.5946, 12.9716), 4326), TIMESTAMPTZ '2026-12-15T10:00:00Z')
+                """, helperId);
+
+        String admin = "Bearer " + token("ADMIN", false);
+
+        mockMvc.perform(get("/api/v1/admin/helpers/{id}", helperId).header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total_bookings").value(2))
+                .andExpect(jsonPath("$.categories[0]").value("Helper Audit Cat A"))
+                .andExpect(jsonPath("$.categories[1]").value("Helper Audit Cat B"))
+                .andExpect(jsonPath("$.categories.length()").value(2))
+                .andExpect(jsonPath("$.last_active").value("2026-12-15T10:00:00Z"));
+
+        mockMvc.perform(get("/api/v1/admin/helpers/{id}", emptyHelperId).header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total_bookings").value(0))
+                .andExpect(jsonPath("$.categories.length()").value(0))
+                .andExpect(jsonPath("$.last_active").value("2026-10-03T08:15:00Z"));
+
+        String listBody = mockMvc.perform(get("/api/v1/admin/helpers").header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode listRow = StreamSupport.stream(objectMapper.readTree(listBody).path("data").spliterator(), false)
+                .filter(row -> row.path("user_id").asLong() == helperId)
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(listRow.path("total_bookings").asLong()).isEqualTo(2L);
+        assertThat(listRow.path("categories")).hasSize(2);
+        assertThat(listRow.path("last_active").asText()).isEqualTo("2026-12-15T10:00:00Z");
     }
 
     private String token(String role, boolean expired) {
