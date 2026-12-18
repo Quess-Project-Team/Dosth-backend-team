@@ -52,6 +52,7 @@ jobs:
       - name: Provision isolated Helper test database
         run: |
           docker compose exec -T db sh -c 'exec createdb -U "$POSTGRES_USER" dosth_helper_mobile_test_ci'
+          docker compose exec -T db sh -c 'exec psql -U "$POSTGRES_USER" -d dosth_helper_mobile_test_ci -c "CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public;"'
           test "$(docker compose exec -T redis redis-cli -n 15 DBSIZE)" = "0"
 
       - name: Run Maven tests

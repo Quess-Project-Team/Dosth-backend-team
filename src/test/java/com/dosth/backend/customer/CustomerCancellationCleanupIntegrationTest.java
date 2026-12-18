@@ -24,6 +24,7 @@ class CustomerCancellationCleanupIntegrationTest {
         if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))throw new IllegalStateException("Dedicated database required");
         r.add("spring.datasource.url",()->url+"?currentSchema="+SCHEMA+",public");
         r.add("spring.flyway.schemas",()->SCHEMA);r.add("spring.flyway.default-schema",()->SCHEMA);r.add("helper.workflows.enabled",()->false);
+        r.add("spring.flyway.init-sqls",()->java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
     }
     @Autowired JdbcTemplate jdbc;
     @Autowired CustomerBookingService bookings;
