@@ -406,8 +406,10 @@ class HelperWorkflowIntegrationTest {
         long h=helper(20,85),b=assignedAndArrived(h);
         assertThatThrownBy(()->jobs.issueStartOtp(auth(user("CUSTOMER"),"CUSTOMER"),b)).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->jobs.deliverStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getCode()).isEqualTo("JOB_OTP_DELIVERY_UNCONFIGURED"));
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
-        for(int n=0;n<3;n++)jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        // Arrival now creates the booking's OTP session; rejected issue/delivery calls must not change it.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
+        jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
+        jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
         assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(HelperJobOtpGuard.RateLimited.class);
         assertThat(jdbc.queryForObject("SELECT otp_attempt_count FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
     }
@@ -541,8 +543,6 @@ class HelperWorkflowIntegrationTest {
     }
     @Test void assignedHelperCancellationPreservesHistoryAndInvalidatesPendingWork(){
         long h=helper(20,85),other=helper(20,85.001),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
-        var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
-        jdbc.update("UPDATE job_sessions SET otp_attempt_count=2 WHERE booking_id=?",b);
         jdbc.update("INSERT INTO helper_overtime_requests(booking_id,helper_id,additional_minutes,status,expires_at) VALUES (?,?,30,'PENDING',?)",b,h,at(Instant.now().plusSeconds(300)));
 
         var cancelled=jobs.cancel(auth(h,"HELPER"),b,"  Unable to attend  ");
@@ -555,7 +555,7 @@ class HelperWorkflowIntegrationTest {
         assertThat(released).isNotNull();
         assertThat(jdbc.queryForObject("SELECT status FROM helper_job_offers WHERE booking_id=? AND helper_id=?",String.class,b,h)).isEqualTo("ACCEPTED");
         assertThat(jdbc.queryForObject("SELECT status FROM helper_job_offers WHERE booking_id=? AND helper_id=?",String.class,b,other)).isEqualTo("WITHDRAWN");
-        assertThat(jdbc.queryForObject("SELECT start_otp_hash IS NULL AND otp_expires_at IS NULL AND otp_attempt_count=2 FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
         assertThat(jdbc.queryForObject("SELECT status='CANCELLED' AND decided_at IS NOT NULL FROM helper_overtime_requests WHERE booking_id=?",Boolean.class,b)).isTrue();
         assertThat(jobs.details(auth(customer,"CUSTOMER"),b).helperId()).isEqualTo(h);
         assertThat(jobs.list(auth(h,"HELPER"),0,20,"HISTORY").content()).extracting(Booking::id).contains(b);
@@ -572,7 +572,7 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT released_at FROM helper_booking_reservations WHERE booking_id=?",OffsetDateTime.class,b)).isEqualTo(released);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.assigned'",Integer.class,b)).isEqualTo(2);
         assertThatThrownBy(()->dispatch.accept(auth(h,"HELPER"),b)).isInstanceOf(ApiException.class);
-        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,code.code())).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
         assertThat(jdbc.queryForObject("SELECT (SELECT count(*) FROM payments WHERE booking_id=?)+(SELECT count(*) FROM billing_records WHERE booking_id=?)+(SELECT count(*) FROM ledger_entries WHERE booking_id=?)",Integer.class,b,b,b)).isZero();
         assertThat(mobile.profile(auth(h,"HELPER")).accountStatus()).isEqualTo("ACTIVE");
@@ -670,19 +670,24 @@ class HelperWorkflowIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE entity_type='BOOKING' AND entity_id=? AND action='HELPER_booking.cancelled'",Integer.class,b)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=? AND event_type='booking.cancelled'",Integer.class,b)).isEqualTo(2);
     }
-    @ParameterizedTest
-    @ValueSource(strings={"ASSIGNED","EN_ROUTE"})
-    void cancellationAndJobStartRespectTheirExclusiveStates(String initialState)throws Exception{
+    @Test void assignedBookingCannotIssueOtpOrStartBeforeArrival(){
         long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        assertThatThrownBy(()->jobs.issueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->jobs.start(auth(h,"HELPER"),b,"0000000")).isInstanceOf(ApiException.class);
+        assertThat(jobs.cancel(auth(h,"HELPER"),b,"Unable to attend").status()).isEqualTo("CANCELLED");
+        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
+    }
+    @Test void cancellationAndJobStartRespectTheirExclusiveStates()throws Exception{
+        long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
+        jobs.enRoute(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);
         var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
-        if(initialState.equals("EN_ROUTE")){jobs.enRoute(auth(h,"HELPER"),b);jobs.arrived(auth(h,"HELPER"),b);}
         var outcomes=race(()->jobs.cancel(auth(h,"HELPER"),b,"Unable to attend"),()->jobs.start(auth(h,"HELPER"),b,code.code()));
-        boolean cancelled=initialState.equals("ASSIGNED");
-        assertThat(outcomes).containsExactly(cancelled,!cancelled);
-        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo(cancelled?"CANCELLED":"STARTED");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isEqualTo(cancelled?1:0);
-        assertThat(jdbc.queryForObject("SELECT released_at IS NOT NULL FROM helper_booking_reservations WHERE booking_id=?",Boolean.class,b)).isEqualTo(cancelled);
-        assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isEqualTo(!cancelled);
+        assertThat(outcomes).containsExactly(false,true);
+        assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("STARTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isZero();
+        assertThat(jdbc.queryForObject("SELECT released_at IS NULL FROM helper_booking_reservations WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT otp_verified_at IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
     }
     @Test void cancellationAndTravelTransitionHaveOnlyOneWinner()throws Exception{
         long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
@@ -732,7 +737,6 @@ class HelperWorkflowIntegrationTest {
     @ValueSource(strings={"RESERVATION","OUTBOX"})
     void cancellationDatabaseFailuresRollbackEveryWorkflowChange(String failure){
         long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
-        jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);
         jdbc.update("INSERT INTO helper_overtime_requests(booking_id,helper_id,additional_minutes,status,expires_at) VALUES (?,?,30,'PENDING',?)",b,h,at(Instant.now().plusSeconds(300)));
         String constraint="cancellation_failure_"+b;
         assertThatThrownBy(()->new TransactionTemplate(transactions).execute(tx->{
@@ -748,7 +752,7 @@ class HelperWorkflowIntegrationTest {
         assertThat(jobs.details(auth(h,"HELPER"),b).status()).isEqualTo("ASSIGNED");
         assertThat(jobs.details(auth(h,"HELPER"),b).helperId()).isEqualTo(h);
         assertThat(jdbc.queryForObject("SELECT released_at IS NULL FROM helper_booking_reservations WHERE booking_id=?",Boolean.class,b)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT start_otp_hash IS NOT NULL AND otp_expires_at IS NOT NULL FROM job_sessions WHERE booking_id=?",Boolean.class,b)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM job_sessions WHERE booking_id=?",Integer.class,b)).isZero();
         assertThat(jdbc.queryForObject("SELECT status FROM helper_overtime_requests WHERE booking_id=?",String.class,b)).isEqualTo("PENDING");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='booking.cancelled'",Integer.class,b)).isZero();
@@ -776,24 +780,21 @@ class HelperWorkflowIntegrationTest {
         assertThat(jobs.cancel(auth(h,"HELPER"),b,"Retry after rollback").status()).isEqualTo("CANCELLED");
     }
     @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"HELPER,false","HELPER,true","CUSTOMER,false","CUSTOMER,true"})
-    void cancellationInvalidatesEncryptedDisplayOnlyAfterCommit(String role,boolean rollback){
+    void preArrivalCancellationKeepsStartCodeUnavailableAndRollsBackCleanly(String role,boolean rollback){
         long h=helper(20,85),b=booking(null);dispatch.dispatch(b);dispatch.accept(auth(h,"HELPER"),b);
-        var code=jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b);
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
         String pattern="dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:display:"+b+":*";
-        var copies=redis.keys(pattern);assertThat(copies).hasSize(1);
+        var copies=redis.keys(pattern);assertThat(copies).isEmpty();
         new TransactionTemplate(transactions).executeWithoutResult(tx->{
             if(role.equals("HELPER"))jobs.cancel(auth(h,"HELPER"),b,"Cannot attend");
             else context.getBean(CustomerBookingService.class).cancelBooking(customer,b,new com.dosth.backend.dto.CustomerMobileDtos.BookingCancellationRequest("Cannot attend"));
-            assertThat(redis.hasKey(copies.iterator().next())).isTrue();
+            assertThat(jobs.details(auth(customer,"CUSTOMER"),b).status()).isEqualTo("CANCELLED");
             if(rollback)tx.setRollbackOnly();
         });
-        assertThat(redis.hasKey(copies.iterator().next())).isEqualTo(rollback);
-        if(rollback)assertThat(jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b)).isEqualTo(code);
-        else{
-            assertThatThrownBy(()->jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
-            jobs.cancel(auth(h,"HELPER"),b,"Retry");
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isEqualTo(1);
-        }
+        assertThat(jobs.details(auth(customer,"CUSTOMER"),b).status()).isEqualTo(rollback?"ASSIGNED":"CANCELLED");
+        assertThatThrownBy(()->jobs.getOrIssueStartOtp(auth(customer,"CUSTOMER"),b)).isInstanceOf(ApiException.class);
+        assertThat(redis.keys(pattern)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE booking_id=?",Integer.class,b)).isEqualTo(rollback?0:1);
     }
     @Test void overtimeExpiryIsDurableAndRepeatedCustomerDecisionsDoNotExtendAgain(){
         long h=helper(20,85),b=assignedAndArrived(h);var code=jobs.issueStartOtp(auth(customer,"CUSTOMER"),b);jobs.start(auth(h,"HELPER"),b,code.code());
