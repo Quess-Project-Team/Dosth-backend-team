@@ -25,6 +25,7 @@ public abstract class CatalogApiTestSupport {
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
         if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))throw new IllegalStateException("Isolated catalog test database required");
         r.add("spring.datasource.url",()->url+"?currentSchema="+SCHEMA+",public");r.add("spring.flyway.schemas",()->SCHEMA);r.add("spring.flyway.default-schema",()->SCHEMA);
+        r.add("spring.flyway.init-sqls",()->java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         r.add("catalog.storage.root",()->Path.of("target",SCHEMA,"catalog").toAbsolutePath().toString());
         r.add("kyc.storage.root",()->Path.of("target",SCHEMA,"kyc").toAbsolutePath().toString());
         r.add("catalog.storage.reconciliation-enabled",()->false);r.add("catalog.storage.orphan-min-age",()->"1s");

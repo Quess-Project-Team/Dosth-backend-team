@@ -29,6 +29,7 @@ final class HelperWorkflowTestMigrations {
             registry.add("spring.datasource.url",()->url+"?currentSchema="+schema+",public");
             registry.add("spring.flyway.schemas",()->schema);
             registry.add("spring.flyway.default-schema",()->schema);
+            registry.add("spring.flyway.init-sqls",()->java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
             registry.add("spring.flyway.locations",()->"filesystem:"+migrations.toAbsolutePath().toString().replace('\\','/'));
             registry.add("spring.data.redis.database",()->15);
             registry.add("helper.mobile.redis-key-prefix",()->"dosth:helper-mobile:test:"+schema+":");
