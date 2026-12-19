@@ -192,6 +192,116 @@ class KycApiIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.personal_information.pin_code").value("751001"));
     }
+    @Test void queuePlacesNewSubmittedApplicationOnFirstPageEvenWithManyOlderTerminalApplications()throws Exception{
+        long baseline=body(mvc.perform(get("/api/v1/admin/kyc/applications").header("Authorization",admin)).andExpect(status().isOk())).path("totalElements").asLong();
+        java.time.OffsetDateTime base=java.time.OffsetDateTime.now().minusDays(30);
+        Set<Long> seededIds=new HashSet<>();
+        for(int i=0;i<25;i++){
+            seededIds.add(seedQueueApplication(i%2==0?"APPROVED":"REJECTED",base.plusHours(i)));
+        }
+        long newestSubmittedId=seedQueueApplication("SUBMITTED",java.time.OffsetDateTime.now());
+        seededIds.add(newestSubmittedId);
+
+        long expectedTotal=baseline+26;
+        var page0=body(mvc.perform(get("/api/v1/admin/kyc/applications").header("Authorization",admin))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.page").value(0))
+            .andExpect(jsonPath("$.size").value(20))
+            .andExpect(jsonPath("$.totalElements").value(expectedTotal)));
+        List<String> envelopeFields=new ArrayList<>();
+        page0.fieldNames().forEachRemaining(envelopeFields::add);
+        assertThat(envelopeFields).containsExactlyInAnyOrder("content","page","size","totalElements");
+        assertThat(page0.path("content")).hasSize(20);
+
+        boolean foundNewestOnPage0=false;
+        for(var item:page0.path("content")){
+            long id=item.path("helper_id").asLong();
+            String rowStatus=item.path("status").asText();
+            if(id==newestSubmittedId){
+                assertThat(rowStatus).isEqualTo("SUBMITTED");
+                foundNewestOnPage0=true;
+                break;
+            }
+            assertThat(seededIds).doesNotContain(id);
+            assertThat(rowStatus).isIn("SUBMITTED","IN_REVIEW");
+        }
+        assertThat(foundNewestOnPage0).isTrue();
+
+        List<Long> allIds=readAllQueueItems(null,100,expectedTotal).stream().map(item->item.path("helper_id").asLong()).toList();
+        assertThat(allIds).hasSize((int)expectedTotal).doesNotHaveDuplicates().containsAll(seededIds);
+    }
+    @Test void queuePrioritizesSubmittedAndInReviewBeforeApprovedAndRejectedAndRejectsDraft()throws Exception{
+        long baseline=body(mvc.perform(get("/api/v1/admin/kyc/applications").header("Authorization",admin)).andExpect(status().isOk())).path("totalElements").asLong();
+        java.time.OffsetDateTime now=java.time.OffsetDateTime.now();
+        long rejectedId=seedQueueApplication("REJECTED",now.minusMinutes(1));
+        long approvedId=seedQueueApplication("APPROVED",now.minusMinutes(2));
+        long submittedId=seedQueueApplication("SUBMITTED",now.minusDays(5));
+        long inReviewId=seedQueueApplication("IN_REVIEW",now.minusDays(1));
+        Set<Long> seededSet=Set.of(rejectedId,approvedId,submittedId,inReviewId);
+
+        List<Long> orderedSeededIds=readAllQueueItems(null,100,baseline+4).stream()
+            .map(item->item.path("helper_id").asLong())
+            .filter(seededSet::contains)
+            .toList();
+        assertThat(orderedSeededIds).containsExactly(inReviewId,submittedId,rejectedId,approvedId);
+
+        mvc.perform(get("/api/v1/admin/kyc/applications?status=DRAFT").header("Authorization",admin))
+            .andExpect(status().isBadRequest());
+    }
+    @Test void queueFilterBySubmittedReturnsNewestFirstAcrossPagesWithoutDuplicatesOrGaps()throws Exception{
+        long baselineSubmitted=body(mvc.perform(get("/api/v1/admin/kyc/applications?status=SUBMITTED").header("Authorization",admin)).andExpect(status().isOk())).path("totalElements").asLong();
+        java.time.OffsetDateTime base=java.time.OffsetDateTime.now().minusDays(10);
+        List<Long> expectedDesc=new ArrayList<>();
+        for(int i=0;i<25;i++){
+            expectedDesc.add(seedQueueApplication("SUBMITTED",base.plusHours(i)));
+        }
+        Collections.reverse(expectedDesc);
+        Set<Long> expectedSet=new HashSet<>(expectedDesc);
+        long excludedInReview=seedQueueApplication("IN_REVIEW",java.time.OffsetDateTime.now().plusMinutes(5));
+        long excludedApproved=seedQueueApplication("APPROVED",java.time.OffsetDateTime.now().plusMinutes(10));
+
+        long expectedTotal=baselineSubmitted+25;
+        List<JsonNode> items=readAllQueueItems("SUBMITTED",20,expectedTotal);
+        List<Long> allIds=new ArrayList<>();
+        List<Long> seededOrder=new ArrayList<>();
+        for(var item:items){
+            assertThat(item.path("status").asText()).isEqualTo("SUBMITTED");
+            long id=item.path("helper_id").asLong();
+            assertThat(id).isNotEqualTo(excludedInReview).isNotEqualTo(excludedApproved);
+            allIds.add(id);
+            if(expectedSet.contains(id))seededOrder.add(id);
+        }
+        assertThat(allIds).hasSize((int)expectedTotal).doesNotHaveDuplicates();
+        assertThat(seededOrder).containsExactlyElementsOf(expectedDesc);
+    }
+    List<JsonNode> readAllQueueItems(String status,int size,long expectedTotal)throws Exception{
+        List<JsonNode> all=new ArrayList<>();
+        int page=0;
+        while(true){
+            var req=get("/api/v1/admin/kyc/applications").param("page",Integer.toString(page)).param("size",Integer.toString(size));
+            if(status!=null)req=req.param("status",status);
+            var res=body(mvc.perform(req.header("Authorization",admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(page))
+                .andExpect(jsonPath("$.size").value(size))
+                .andExpect(jsonPath("$.totalElements").value(expectedTotal)));
+            List<String> fields=new ArrayList<>();res.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).containsExactlyInAnyOrder("content","page","size","totalElements");
+            var content=res.path("content");
+            if(content.isEmpty()||all.size()>=expectedTotal)break;
+            content.forEach(all::add);
+            if(content.size()<size||all.size()>=expectedTotal)break;
+            page++;
+        }
+        return all;
+    }
+    long seedQueueApplication(String status,java.time.OffsetDateTime submittedAt){
+        long id=KycFixtures.user(jdbc,"HELPER","ACTIVE");
+        jdbc.update("""
+            INSERT INTO helper_kyc_applications(helper_id,full_legal_name,status,version,submission_number,submitted_at)
+            VALUES (?,?,?,1,1,?)
+            """,id,"Synthetic Helper "+id,status,submittedAt);
+        return id;
+    }
     JsonNode own()throws Exception{return body(mvc.perform(get(BASE).header("Authorization",helper)).andExpect(status().isOk()));}
     JsonNode submit(long version)throws Exception{return body(mvc.perform(post(BASE+"/submissions").header("Authorization",helper).contentType(MediaType.APPLICATION_JSON).content("{\"expected_version\":"+version+"}")).andExpect(status().isOk()));}
     JsonNode start(JsonNode app)throws Exception{return body(mvc.perform(post("/api/v1/admin/helpers/"+helperId+"/kyc/review").header("Authorization",admin).contentType(MediaType.APPLICATION_JSON)

@@ -218,8 +218,13 @@ No automatic timer approves KYC.
 ## Admin queue, review and decisions
 
 Queue: `?status=SUBMITTED&page=0&size=20`.
-Status may be SUBMITTED, IN_REVIEW, APPROVED or REJECTED; omit for all submitted applications.
-DRAFT is excluded. Page starts at zero; size is 1–100.
+Status may be SUBMITTED, IN_REVIEW, APPROVED or REJECTED; omit for all non-draft applications.
+DRAFT is excluded (passing `status=DRAFT` returns `400`).
+Default sort places pending applications (`SUBMITTED`, `IN_REVIEW`) first, followed by terminal
+decisions (`APPROVED`, `REJECTED`), ordered newest `submitted_at` first (`submitted_at DESC,
+helper_id DESC`).
+Page starts at zero; size is 1–100. Response returns `{ content, page, size, totalElements }`;
+clients must paginate across `page` and `size` using `totalElements`.
 Items expose helper_id, full_legal_name, status, version, submission_number, submitted_at,
 reviewer_user_id; full address/phone/documents are retrieved only through detail.
 
