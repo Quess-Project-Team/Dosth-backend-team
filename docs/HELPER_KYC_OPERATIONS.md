@@ -35,11 +35,12 @@ containers are stopped and the action has been reported. Do not create replaceme
 After an authorized source/configuration update:
 
 ```powershell
-docker compose config --quiet
-docker compose up -d --no-deps --build api
-docker compose ps
-curl.exe -i http://127.0.0.1:8080/actuator/health
+.\scripts\start-dev.ps1 -ApiOnly
+.\scripts\check-dev.ps1
+curl.exe -i http://localhost:8080/actuator/health
 ```
+
+The API-only script supplies the ignored `.env` values, securely prompts for Maps when needed, and uses Compose `--no-deps`. Existing-project adoption and workflow recovery still require the explicit review described in [LOCAL_DEVELOPMENT_SETUP.md](LOCAL_DEVELOPMENT_SETUP.md).
 
 Normal API startup applies the additive migrations. Existing public Flyway V1–V3 remain unchanged.
 V4 adds the application/document/history/cleanup schema. V5 adds missing mobile categories while

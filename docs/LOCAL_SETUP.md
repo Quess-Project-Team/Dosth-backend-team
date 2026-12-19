@@ -1,23 +1,18 @@
 # Dosth backend - local setup (Windows / PowerShell)
 
-This guide takes you from a fresh `git clone` to a running backend with a working admin login. Every command is meant to be run in PowerShell from the repository root.
+For Docker setup, updates, secret handling, and service lifecycle, use [Local Backend Development](LOCAL_DEVELOPMENT_SETUP.md) as the current source of truth. The detailed API smoke-test examples below assume that backend is already running.
 
 ## Quick start (fresh clone)
 
 ```powershell
 git clone https://github.com/Quess-Project-Team/Dosth-backend-team.git
-cd Dosth-backend-team
-.\scripts\setup-dev-secrets.ps1
+Set-Location Dosth-backend-team
+git switch main
+git pull --ff-only origin main
+.\scripts\setup-dev.ps1
+.\scripts\start-dev.ps1
+.\scripts\check-dev.ps1
 ```
-
-Now close PowerShell, open a NEW PowerShell window in the same folder (this loads the secrets), then:
-
-```powershell
-docker compose up -d --build
-curl.exe http://localhost:8080/actuator/health
-```
-
-Expected: `{"status":"UP"}` (the first start takes a few minutes while Maven downloads dependencies; if curl says "Empty reply", wait 30 seconds and retry).
 
 Everything below explains each step and the extra things you may need (sample data, tests, creating an admin, troubleshooting).
 
@@ -34,86 +29,38 @@ Everything below explains each step and the extra things you may need (sample da
 ```powershell
 git clone https://github.com/Quess-Project-Team/Dosth-backend-team.git
 cd Dosth-backend-team
-git checkout main
-git pull
+git switch main
+git pull --ff-only origin main
 ```
 
-To work on a feature, create your own branch from an up-to-date main. Branch names must start with `feat/`, `fix/` or similar; CI watches `feat/**` pushes and all pull requests to `main`:
+To work on a feature, create your own branch from an up-to-date main. Branch names must start with `feat/`, `fix/`, `chore/` or similar; CI watches `feat/**` and `chore/**` pushes and all pull requests to `main`:
 
 ```powershell
 git checkout -b feat/your-feature-name
 ```
 
-## 3. One-time secrets
+## 3. Local credentials
 
-The backend needs two secrets at startup. They are never committed and there is no `.env` file; each developer generates their own on their own machine.
+`setup-dev.ps1` creates and ignores `.env`, then generates per-developer `DB_PASSWORD`, `RABBITMQ_PASSWORD`, `JWT_SECRET`, and `ADMIN_TOTP_ENCRYPTION_KEY` for a fresh development project. It preserves existing `.env` values and refuses to replace missing credentials when persistent project volumes already exist. Do not change `ADMIN_TOTP_ENCRYPTION_KEY` after TOTP secrets have been stored in a database.
 
-| Variable | What it is for |
-| --- | --- |
-| `JWT_SECRET` | signs the login tokens |
-| `ADMIN_TOTP_ENCRYPTION_KEY` | encrypts admins' authenticator secrets in the database |
+The Maps key defaults to process-only storage. Use `-PersistMapsKey` only when you explicitly want it saved in ignored `.env`. Process variables disappear when their terminal closes; running containers keep their configured values until recreated. Docker daemon users can inspect container environment variables, so this local setup is not a production secret manager. Full precedence and recovery details are in [Local Backend Development](LOCAL_DEVELOPMENT_SETUP.md).
 
-Run the setup script once per machine:
+## 4. Start and inspect the services
 
-```powershell
-.\scripts\setup-dev-secrets.ps1
-```
+Use `scripts/start-dev.ps1` to start the database, Redis, RabbitMQ, and API. Use `scripts/check-dev.ps1` to verify service health. To refresh only the API after changing its configuration or Maps key, use `scripts/start-dev.ps1 -ApiOnly`; this does not recreate PostgreSQL, Redis, or RabbitMQ.
 
-The script generates random values, saves them to your Windows user environment, never overwrites existing values and never prints them. If PowerShell blocks the script ("running scripts is disabled"), run this and then run the script again:
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-```
-
-Then open a NEW PowerShell window (and restart VS Code / your IDE), because already-open windows do not see new variables. Check (prints lengths only, never the values):
-
-```powershell
-$env:JWT_SECRET.Length; $env:ADMIN_TOTP_ENCRYPTION_KEY.Length
-```
-
-Expected output: `44` and `44`. If you see `0`, you are in an old window.
-
-Important: never change `ADMIN_TOTP_ENCRYPTION_KEY` after admins have enrolled an authenticator, because their stored authenticator secrets could no longer be decrypted. Your secrets are per machine: another developer's database cannot be opened with your key and vice versa.
-
-## 4. Start the services
-
-Start everything (database, Redis, RabbitMQ and the API):
-
-```powershell
-docker compose up -d --build
-```
-
-Or start only the infrastructure and run the API yourself from the IDE:
-
-```powershell
-docker compose up -d db redis rabbitmq
-```
-
-Check that everything is healthy:
+To inspect service state or follow API logs, run these from the repository root:
 
 ```powershell
 docker compose ps
-curl.exe http://localhost:8080/actuator/health
+docker compose logs -f api
 ```
 
-The database schema is created automatically by Flyway when the API (or the tests) first start. Redis must be running because the admin login rate limiter uses it.
-
-Useful while developing:
-
-```powershell
-docker compose logs -f api      # follow the API log (Ctrl+C to stop following)
-docker compose up -d --build api   # rebuild and restart only the API after code changes
-```
+The health endpoint is <http://localhost:8080/actuator/health>. For existing databases, startup may require the explicit adoption and workflow-recovery switches described in the current setup guide.
 
 ## 5. Run the tests
 
-The tests need db, redis and rabbitmq running (section 4):
-
-```powershell
-.\mvnw.cmd -B clean verify
-```
-
-Expected: `BUILD SUCCESS` and 0 failures. Run this before every push; it is the same check CI runs.
+The full integration suite requires a dedicated, explicitly provisioned `dosth_helper_mobile_test_*` PostgreSQL database and reserved Redis logical database 15. Do not point it at the main local database or shared services. The guarded runner is `scripts/test-helper-mobile.ps1`; CI provisions its own isolated test resources. Follow the relevant test verification runbook before provisioning local test infrastructure.
 
 ## 6. Load the dev sample data (optional, local only)
 
@@ -255,25 +202,26 @@ If you see HTTP 429 and do not want to wait up to 15 minutes:
 docker compose exec -T redis redis-cli --scan --pattern "admin-login:*" | ForEach-Object { docker compose exec -T redis redis-cli del $_ }
 ```
 
-### 10.3 Stop, restart and wipe
+### 10.3 Stop and restart
 
 ```powershell
-docker compose stop            # stop containers, keep data
-docker compose up -d           # start them again
-docker compose down            # remove containers, keep database data
-docker compose down -v         # remove containers AND all local data (you must redo sections 6 and 7)
+.\scripts\stop-dev.ps1 -ProjectName dosth-backend-team
+.\scripts\start-dev.ps1
+.\scripts\check-dev.ps1
 ```
+
+The stop script preserves named volumes and `.env`. Do not remove volumes as part of routine development startup or updates.
 
 ## 11. Troubleshooting
 
-- **Secrets empty, or the api container exits right after starting** - you are in a window opened before the setup script ran. Open a NEW PowerShell window, check section 3, then `docker compose up -d --build api`.
+- **The API exits or Maps is unavailable** - run `scripts/check-dev.ps1`; if the process-only Maps key is missing, run `scripts/start-dev.ps1` in the current terminal and enter it at the secure prompt.
 - **`curl: (52) Empty reply from server` right after starting** - the API is still booting. Wait 30 seconds and retry; if it persists, run `docker compose logs --tail 40 api`.
 - **"docker compose" unknown command, or access denied on `.docker\config.json`** - run the command in your own PowerShell (not inside an IDE assistant's shell) with Docker Desktop running.
-- **Login returns 503** - Redis is not running (the limiter fails closed): `docker compose up -d redis`.
+- **Login returns 503** - Redis is not running (the limiter fails closed): inspect with `docker compose ps`, then use `scripts/start-dev.ps1` after reviewing the local database guidance.
 - **Login returns 429** - rate limit reached on failed attempts for that username+IP pair or IP; wait up to 15 minutes or clear the keys (section 10.2). A successful login clears its failed-attempt counter.
 - **CORS blocked in browser / Proxy IP headers** - under non-prod profiles (`!prod & !production`), `dosth.cors.allowed-origins` (`DOSTH_CORS_ALLOWED_ORIGINS`) defaults to `http://localhost:5173,http://localhost:5174,http://localhost:3000,http://localhost:8081` (must be set explicitly in prod). `server.forward-headers-strategy` (`SERVER_FORWARD_HEADERS_STRATEGY`) defaults to `none` so `X-Forwarded-For` is ignored unless deployed behind a trusted reverse proxy (`framework` / `native`).
-- **Port already in use (8080, 5432, 6379, 5672)** - stop the other program using it, or stop a leftover stack with `docker compose down`.
-- **Tests fail with "connection refused"** - start db, redis and rabbitmq first: `docker compose up -d db redis rabbitmq`.
+- **Port already in use (8080, 5432, 6379, 5672)** - identify the owning service first; do not stop or recreate an unrelated Docker project.
+- **Tests fail with "connection refused"** - verify that the dedicated test database and Redis DB 15 are provisioned and reachable; do not point tests at the main local database.
 - **Authenticator code rejected** - the code was already used or has expired (30 seconds); wait for the next one and make sure your phone's clock is set to automatic.
 - **Admin's authenticator can no longer be verified after you changed `ADMIN_TOTP_ENCRYPTION_KEY` or moved to a new machine** - the stored secret cannot be decrypted with the new key; reset that admin's authenticator (section 10.1) and enroll again.
 - **Git says "LF will be replaced by CRLF"** - harmless Windows line-ending warning.
@@ -282,7 +230,7 @@ docker compose down -v         # remove containers AND all local data (you must 
 
 - Never commit secrets, passwords, tokens, recovery codes or a `.env` file.
 - Do not use `git add .` blindly; check `git status` first so build output (`target/`) and local notes are not committed.
-- CI creates its own throwaway secrets on every run (you do not configure anything in GitHub for the tests), and it runs the same `mvnw clean verify` as section 5.
+- CI creates and masks its own throwaway secrets and provisions an isolated database plus Redis DB 15 before using the guarded test runner in section 5.
 - Run the tests (section 5) before pushing and open a pull request to `main` from your `feat/...` branch.
 
 ## 13. Customer and Helper accounts (username + password)
@@ -359,7 +307,7 @@ $helperAuth = Invoke-RestMethod -Method Post `
   ```powershell
   docker compose exec -T redis redis-cli --scan --pattern "user-login:*" | ForEach-Object { docker compose exec -T redis redis-cli del $_ }
   ```
-- **503 Service Unavailable (`REQUEST_FAILED`)**: Redis is not running or unreachable. The rate limiter operates in fail-closed mode: start Redis using `docker compose up -d redis`.
+- **503 Service Unavailable (`REQUEST_FAILED`)**: Redis is not running or unreachable. The rate limiter operates in fail-closed mode: inspect with `docker compose ps`, then use `scripts/start-dev.ps1` after reviewing the existing-database guidance.
 
 ## 14. Payments (Mock Gateway & Webhook Testing)
 
@@ -532,5 +480,3 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/reports?t
 # 7. Query Redacted Audit Logs (API093)
 Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/admin/audit-logs?page=0&size=10" -Headers $adminHeaders
 ```
-
-

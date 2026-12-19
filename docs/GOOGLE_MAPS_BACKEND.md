@@ -1,25 +1,24 @@
 # Optional Google Maps backend
 
-Google Maps is disabled by default. Missing credentials never prevent context startup. No startup request contacts Google. Existing PostGIS matching, coverage validation, dispatch ranking, reservations, cancellation, arrival, readiness, OTP, notifications, pricing and payments retain their authority. Routes are informational and never update `committed_arrival_eta`.
+The Spring Boot configuration defaults Google Maps to disabled; the local Docker `.env.example` enables it and the setup script requires a developer key before startup. Missing credentials never trigger a startup request to Google. Existing PostGIS matching, coverage validation, dispatch ranking, reservations, cancellation, arrival, readiness, OTP, notifications, pricing and payments retain their authority. Routes are informational and never update `committed_arrival_eta`.
 
 ## Developer credentials
 
-Use a personal Demo Key only for authorized local prototyping with synthetic data. Each developer obtains their own credential; never share it, paste it into chat, put it in a file, or commit it. Organization-owned, appropriately restricted credentials and deployment approval are required for production. Browser rendering credentials are separate from this server-side secret. No frontend or native SDK integration is included.
+Use a personal Demo Key only for authorized local prototyping with synthetic data. Each developer obtains their own credential; never share it, paste it into chat, or commit it. The Docker developer setup accepts it through a hidden PowerShell prompt, keeps it in process memory by default, and can save it to ignored `.env` only with the explicit `-PersistMapsKey` switch. Existing process values are reused without a second prompt. See [Local Backend Development](LOCAL_DEVELOPMENT_SETUP.md) for precedence, container recreation, and Docker visibility details. Organization-owned, appropriately restricted credentials and deployment approval are required for production. Browser rendering credentials are separate from this server-side secret. No frontend or native SDK integration is included.
 
-PowerShell, in the same terminal that will launch the authorized host JVM:
+For the normal Docker developer workflow, from the Backend repository root:
 
 ```powershell
-$env:GOOGLE_MAPS_ENABLED = 'true'
-$secret = Read-Host 'Enter your Google Maps API Key' -AsSecureString
-$env:GOOGLE_MAPS_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
-Remove-Variable secret
+.\scripts\setup-dev.ps1
+.\scripts\start-dev.ps1
 ```
 
-Do not echo environment variables or enable HTTP header logging, environment dumps, process dumps or Actuator configuration-value exposure. Environment variables are process secrets, not a vault. Clear them after testing:
+The script uses `Read-Host -AsSecureString` when Maps is enabled and no key is available. Do not echo environment variables or enable HTTP header logging, environment dumps, process dumps or Actuator configuration-value exposure. Environment variables are process secrets, not a vault. A running container retains its configured value until recreated.
+
+To disable Maps for a terminal session and use the PostGIS fallback:
 
 ```powershell
-Remove-Item Env:GOOGLE_MAPS_API_KEY -ErrorAction SilentlyContinue
-Remove-Item Env:GOOGLE_MAPS_ENABLED -ErrorAction SilentlyContinue
+.\scripts\setup-dev.ps1 -SkipMaps
 ```
 
 Normal mode needs neither variable. Enabled mode with no key returns `MAPS_MISSING_CREDENTIAL` for lookup APIs; booking routes can return the PostGIS fallback. Disabled mode returns `MAPS_FEATURE_DISABLED` for lookups and can return a booking fallback. A present key does not enable the feature.
@@ -96,7 +95,7 @@ $env:HELPER_REALTIME_ENABLED = 'false'
 
 Flyway startup may create/migrate only this approved isolated target. Never disable checksums, repair history or modify V1–V15. Check resource URLs before launch. Existing booking route fixtures must be synthetic, assigned and online; lifecycle activation and fixtures require their own approved policy/setup. This command has not been live-run. An offline Maven plugin/cache miss requires an explicitly approved dependency download, not configuration edits.
 
-Existing `compose.yaml` fixes the API datasource to `dosth`, does not forward the Google variables and cannot inherit changed host environment values into an existing container. Do not use that container for this isolated demonstration. This change does not alter Compose, images or scripts. Future container deployment needs separately reviewed environment forwarding and isolated-resource configuration; restarting/recreating the existing API is not part of this work.
+The portable `compose.yaml` forwards Maps settings to the API, but its standard project uses the main local `dosth` database. Do not use that project for this isolated demonstration. A separate isolated Compose project or authorized host JVM needs its own reviewed datasource, storage, messaging and secret configuration. Production deployment can inject the same variables through an approved secret manager. Restarting the main local API is not part of this isolated demonstration.
 
 ## Verification and future smoke checks
 

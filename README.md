@@ -2,7 +2,7 @@
 
 **Spring Boot 3 / Java 21 backend foundation for the Dosth On-Demand Services application.**
 
-This repository currently provides the application skeleton, shared error handling, Docker-based infrastructure, health monitoring, automated tests, and CI. Functional APIs (such as booking, dispatch, and payments) will be implemented in later development tasks.
+This repository provides the Dosth backend APIs, Docker-based development infrastructure, health monitoring, automated tests, and CI.
 
 ## 1. Technology stack
 
@@ -65,14 +65,19 @@ cd Dosth-backend-team
 
 **Repository access:** This may be a private team repository. You must be granted access and authenticated with GitHub before cloning.
 
-**During initial PR review:** If the setup has not yet been merged into `main`, check out the published feature branch after cloning:
+**During an open PR review:** If you need to try an unmerged change, check out that PR's published branch after cloning:
 
 ```powershell
 git fetch origin
-git switch feat/backend-initial-setup
+git switch --track origin/feat/your-branch-name
 ```
 
-After the foundation PR is merged, new developers should normally use the team's agreed development branch instead.
+For the standard developer setup, pull the latest Backend `main` before continuing:
+
+```powershell
+git switch main
+git pull --ff-only origin main
+```
 
 Check that you are in the repository root (the folder containing `compose.yaml` and `pom.xml`):
 
@@ -82,50 +87,19 @@ Get-ChildItem compose.yaml, Dockerfile, pom.xml, mvnw.cmd
 
 ## 4. Start the full backend environment (Docker)
 
-**Step 1 — Ensure Docker Desktop is running.** The Docker Engine must be available before starting the containers.
-
-**Step 2 — Validate the Compose file:**
+Use the tracked PowerShell setup and lifecycle scripts. They create an ignored local `.env`, generate fresh development secrets when safe, securely prompt for a Google Maps server key when enabled and unavailable, validate Compose without printing configuration, and start PostgreSQL/PostGIS, Redis, RabbitMQ, and the API.
 
 ```powershell
-docker compose config --quiet
+.\scripts\setup-dev.ps1
+.\scripts\start-dev.ps1
+.\scripts\check-dev.ps1
 ```
 
-No output and a zero exit code mean the Compose configuration parsed successfully.
+Setup does not start or recreate services. On an existing project, review the local database before opting into the workflow recovery and project adoption switches described in [Local Backend Development](docs/LOCAL_DEVELOPMENT_SETUP.md). To change only the Maps key, run `start-dev.ps1 -ApiOnly -PromptForMapsKey`; this refreshes only the API container.
 
-**Step 3 — Build and start all services:**
+The secure Maps key prompt uses `Read-Host -AsSecureString`. The key stays in the current PowerShell process by default. A process variable disappears when its terminal closes, while a running container keeps its configured environment until that container is recreated. Docker daemon users can inspect container environment variables, so this local workflow is not a production secret manager. See [Local Backend Development](docs/LOCAL_DEVELOPMENT_SETUP.md) for precedence, LAN access, and production secret injection details.
 
-```powershell
-docker compose up -d --build
-```
-
-The first run downloads images and builds the Spring Boot API, so it may take longer than subsequent runs. The Compose project starts these four services:
-
-- `db` — PostgreSQL with PostGIS
-- `redis` — Redis
-- `rabbitmq` — RabbitMQ with the management interface
-- `api` — the Spring Boot backend
-
-**Step 4 — Check container state:**
-
-```powershell
-docker compose ps
-```
-
-Expected: `db`, `redis`, and `rabbitmq` are **healthy**, and `api` is **Up/running**. Note that `api` may show `Up` rather than `healthy` because no container-level API health check is configured; use the HTTP check below.
-
-**Step 5 — Verify the application:**
-
-```powershell
-curl.exe -i http://localhost:8080/actuator/health
-```
-
-A successful startup returns **HTTP 200**, with a JSON body like:
-
-```json
-{"status":"UP"}
-```
-
-A successful health check verifies that the application is responding; it does **not** mean all future feature APIs have been implemented.
+The API health endpoint is <http://localhost:8080/actuator/health>. The API is available under <http://localhost:8080/api/v1>.
 
 ## 5. Verify each infrastructure service (optional checks)
 
@@ -158,94 +132,21 @@ Management console: <http://localhost:15672>. For the local development login, c
 
 ## 6. Run tests locally
 
-The generated Spring Boot context test starts a Spring application context and connects to the configured PostgreSQL database. Therefore, **start the infrastructure before running tests**.
+The full integration suite requires a dedicated, explicitly provisioned `dosth_helper_mobile_test_*` PostgreSQL database and reserved Redis logical database 15. Do not point it at the main local database or shared services. Use the guarded `scripts/test-helper-mobile.ps1` runner only after that isolated test environment has been approved and provisioned. GitHub Actions provisions isolated resources for CI. Do not use `-DskipTests` when checking whether a branch is ready for review.
 
-**Step 1 — Start just the dependencies:**
+## 7. Run Spring Boot directly on Windows (advanced)
 
-```powershell
-docker compose up -d --wait db redis rabbitmq
-```
-
-**Step 2 — Run the Maven test and verification lifecycle:**
-
-Windows PowerShell:
-
-```powershell
-.\mvnw.cmd clean verify
-```
-
-Linux/macOS:
-
-```bash
-chmod +x mvnw
-./mvnw clean verify
-```
-
-Expected summary for the current foundation (test count will change as development progresses):
-
-```text
-Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-BUILD SUCCESS
-```
-
-The Maven Surefire plugin starts test JVMs in **UTC**, avoiding a Windows timezone identifier issue (`Asia/Calcutta`) previously observed with PostgreSQL JDBC. No temporary `JAVA_TOOL_OPTIONS` setting is needed for the test command.
-
-**Do not use `-DskipTests`** when checking whether the branch is ready for review.
-
-## 7. Run Spring Boot directly on Windows (optional development mode)
-
-Use this approach when you want to run or debug Java code from your IDE rather than inside the API container. Docker still hosts PostgreSQL, Redis, and RabbitMQ.
-
-**Step 1 — Stop only the API container** to free local port `8080`:
-
-```powershell
-docker compose stop api
-```
-
-**Step 2 — Ensure infrastructure is running:**
-
-```powershell
-docker compose up -d --wait db redis rabbitmq
-```
-
-**Step 3 — Start Spring Boot locally:**
-
-```powershell
-.\mvnw.cmd spring-boot:run
-```
-
-The default `application.yml` connects to infrastructure exposed on `localhost`. If the local JVM encounters the `Asia/Calcutta` PostgreSQL timezone error, use UTC for that terminal session and restart:
-
-```powershell
-$env:JAVA_TOOL_OPTIONS = "-Duser.timezone=UTC"
-.\mvnw.cmd spring-boot:run
-```
-
-**Step 4 — Check:** Open <http://localhost:8080/actuator/health> or run `curl.exe` as above.
-
-**Step 5 — Stop local Spring Boot:** Press **Ctrl+C** in its terminal. Then, to return to the all-Docker setup:
-
-```powershell
-Remove-Item Env:JAVA_TOOL_OPTIONS -ErrorAction SilentlyContinue
-docker compose start api
-```
-
-Do not run the local API and Docker API simultaneously on port `8080`.
+The portable setup is designed for the Docker API. It keeps durable local credentials in ignored `.env` and injects them only during the guarded Compose operation; it does not export those credentials for a separately launched JVM. Running Spring Boot directly therefore needs a separately approved local secret-injection method and is outside the quick-start path. Keep Docker as the API runtime for the workflow documented here.
 
 ## 8. Rebuild and restart after code changes
 
-If you changed Java code or Maven dependencies and are using the **Docker API**, rebuild the image:
+If you changed Java code or Maven dependencies and are using the Docker API, refresh only the API service:
 
 ```powershell
-docker compose up -d --build api
+.\scripts\start-dev.ps1 -ApiOnly
 ```
 
-Then check:
-
-```powershell
-docker compose logs --tail=100 api
-curl.exe http://localhost:8080/actuator/health
-```
+To change the Maps key, add `-PromptForMapsKey`; the script prompts securely and uses Compose `--no-deps`, so PostgreSQL, Redis, and RabbitMQ are not recreated. Then verify with `scripts/check-dev.ps1`.
 
 Editing Java source files does not automatically update an existing built container unless you use a dedicated hot-reload setup.
 
@@ -322,51 +223,33 @@ Hibernate schema generation is disabled using `ddl-auto: none` so that schema ch
 
 Workflow file: `.github/workflows/backend-ci.yml`.
 
-On eligible branch pushes and pull requests targeting `main`, the configured GitHub Actions workflow is intended to:
+On eligible `main`, `feat/**`, and `chore/**` pushes and pull requests targeting `main`, GitHub Actions:
 
-1. Check out the source and configure Java 21.
-2. Validate Docker Compose.
-3. Start PostgreSQL, Redis, and RabbitMQ.
-4. Run `./mvnw -B clean verify`.
-5. Build and start the API container.
-6. Poll `/actuator/health` until it responds successfully or the job fails.
-7. Print logs on failure and clean up containers.
+1. Checks out the source and configures Java 21.
+2. Generates and masks CI-only credentials, validates the safe `.env.example`, base and LAN Compose configurations, and the PowerShell scripts.
+3. Starts PostgreSQL, Redis, and RabbitMQ and provisions a dedicated test database plus Redis DB 15.
+4. Runs the guarded `test-helper-mobile.ps1` verification.
+5. Builds and starts the API container with Maps disabled.
+6. Polls `/actuator/health` until it responds successfully or the job fails.
+7. Prints logs on failure and cleans up CI containers.
 
 **CI is not considered green until the workflow actually passes on GitHub.** Local test success alone is not a GitHub Actions result.
 
 ## 12. Logs, restart, and shutdown
 
-**View recent API logs:**
+Inspect or follow API logs with:
 
 ```powershell
 docker compose logs --tail=100 api
 ```
 
-**Follow live API logs** (Ctrl+C exits the log viewer without stopping the service):
+Stop the portable project while preserving its volumes:
 
 ```powershell
-docker compose logs -f api
+.\scripts\stop-dev.ps1 -ProjectName dosth-backend-team
 ```
 
-**Restart the API:**
-
-```powershell
-docker compose restart api
-```
-
-**Stop and remove the containers/network while preserving named data volumes:**
-
-```powershell
-docker compose down
-```
-
-**Start them again:**
-
-```powershell
-docker compose up -d --build
-```
-
-**Warning:** `docker compose down -v` also removes named volumes and may delete local database and broker data. Do not run it casually or on shared environments.
+To start it again, review the existing-database workflow guidance in [Local Backend Development](docs/LOCAL_DEVELOPMENT_SETUP.md), then run `scripts/start-dev.ps1`. The setup scripts never remove named volumes. Do not use `docker compose down -v` for routine updates; it deletes persistent local data.
 
 ## 13. Troubleshooting
 
@@ -374,18 +257,20 @@ docker compose up -d --build
 |---|---|---|
 | `no configuration file provided` | Terminal is outside the project root | `cd` into the folder containing `compose.yaml` |
 | Docker daemon connection error | Docker Desktop/engine not running | Start Docker Desktop; check `docker info` |
-| Port `8080` already in use | Local API or another app already listening | `docker compose stop api` for local mode, or stop the conflicting process |
+| Port `8080` already in use | Local API or another app already listening | Identify the owning process or Docker project before changing it; see [Local Backend Development](docs/LOCAL_DEVELOPMENT_SETUP.md) |
 | API container exits or restarts | Spring Boot startup error | `docker compose logs --tail=100 api` |
 | `curl` cannot connect | API not ready/running | Check `docker compose ps`, then API logs |
 | `FATAL: invalid value for parameter "TimeZone": "Asia/Calcutta"` | Windows JVM timezone rejected by PostgreSQL | For tests, use the configured Surefire UTC setting; for manual app runs, use the documented UTC environment override |
 | `No migrations found` | Schema migrations have not yet been supplied | Expected during foundation phase; coordinate with database developer |
-| Test cannot connect to PostgreSQL | Database infrastructure is stopped/unhealthy | `docker compose up -d --wait db redis rabbitmq` |
+| Test cannot connect to PostgreSQL | Dedicated test infrastructure is not available | Confirm the isolated test database and Redis DB 15 are approved and provisioned; never target the main local database |
+
 | GitHub Packages Flyway metadata warning (401) | A separate Maven repository may require access | If build still succeeds, record the warning; if resolution fails, inspect Maven repository settings |
 
 ## 14. Development guidelines
 
 - Make changes on the team-assigned feature branch and raise a pull request for review.
-- Run `./mvnw clean verify` (or the Windows wrapper) before requesting review.
+- Run the approved isolated test workflow before requesting review; never target a shared or main local database.
+
 - Keep database changes in reviewed Flyway migrations, coordinated with the database owner.
 - Keep API validation and error responses consistent with the shared error model.
 - Never commit `target/`, `.env`, passwords, API keys, or other secrets.
