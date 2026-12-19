@@ -51,7 +51,7 @@ public class KycApplicationRepository {
     public List<KycApplication> queue(String status, int page, int size) {
         return jdbc.query("""
             SELECT * FROM helper_kyc_applications WHERE status <> 'DRAFT' AND (?::text IS NULL OR status=?)
-            ORDER BY submitted_at ASC,helper_id ASC LIMIT ? OFFSET ?
+            ORDER BY CASE WHEN status IN ('SUBMITTED','IN_REVIEW') THEN 0 ELSE 1 END ASC, submitted_at DESC, helper_id DESC LIMIT ? OFFSET ?
             """, this::map, status, status, size, (long)page * size);
     }
     public long queueCount(String status) {
