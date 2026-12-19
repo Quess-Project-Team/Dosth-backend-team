@@ -1,0 +1,6 @@
+# Optional physical Android access. The base Compose file keeps localhost enabled.
+# setup-dev.ps1 and start-dev.ps1 select a current local adapter address in .env.
+services:
+  api:
+    ports:
+      - "${API_LAN_BIND_ADDRESS:?Run scripts/start-dev.ps1 -Lan}:8080:8080"

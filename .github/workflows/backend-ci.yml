@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - 'feat/**'
+      - 'chore/**'
   pull_request:
     branches:
       - main
@@ -24,6 +25,14 @@ jobs:
         with:
           fetch-depth: 0 # Migration compatibility tests read the pinned payment commit.
 
+      - name: Validate safe developer configuration template
+        run: |
+          test "$(sed -n 's/^GOOGLE_MAPS_API_KEY=//p' .env.example)" = "YOUR_OWN_GOOGLE_MAPS_API_KEY"
+          git check-ignore --quiet --no-index .env
+          env -u DB_PASSWORD -u RABBITMQ_PASSWORD -u JWT_SECRET -u ADMIN_TOTP_ENCRYPTION_KEY \
+            -u GOOGLE_MAPS_ENABLED -u GOOGLE_MAPS_API_KEY \
+            docker compose --env-file .env.example config --quiet
+
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
@@ -38,13 +47,41 @@ jobs:
         run: |
           JWT=$(openssl rand -base64 32)
           TOTP=$(openssl rand -base64 32)
+          DB=$(openssl rand -hex 32)
+          RABBITMQ=$(openssl rand -hex 32)
           echo "::add-mask::$JWT"
           echo "::add-mask::$TOTP"
+          echo "::add-mask::$DB"
+          echo "::add-mask::$RABBITMQ"
           echo "JWT_SECRET=$JWT" >> "$GITHUB_ENV"
           echo "ADMIN_TOTP_ENCRYPTION_KEY=$TOTP" >> "$GITHUB_ENV"
+          echo "DB_PASSWORD=$DB" >> "$GITHUB_ENV"
+          echo "RABBITMQ_PASSWORD=$RABBITMQ" >> "$GITHUB_ENV"
+          echo "API_LAN_BIND_ADDRESS=127.0.0.2" >> "$GITHUB_ENV"
+          echo "GOOGLE_MAPS_ENABLED=false" >> "$GITHUB_ENV"
 
       - name: Validate Docker Compose
         run: docker compose config --quiet
+
+      - name: Validate portable development Compose
+        run: docker compose --project-name dosth-ci-dev -f compose.yaml -f compose.lan.yml config --quiet
+
+      - name: Validate developer PowerShell scripts
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -LiteralPath scripts -Filter '*-dev.ps1'
+          $files += Get-Item -LiteralPath scripts/dev-common.ps1
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $file.FullName, [ref]$tokens, [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$($file.Name): $($_.Message)" }
+              exit 1
+            }
+          }
 
       - name: Start infrastructure
         run: docker compose up -d --wait db redis rabbitmq

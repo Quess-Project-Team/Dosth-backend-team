@@ -109,18 +109,18 @@ There is no POST handler, request DTO, or helper-creation transaction. An authen
 
 ## Local verification
 
-From the repository root, with the existing environment configured as described in [LOCAL_SETUP.md](LOCAL_SETUP.md):
+From the repository root, with the existing environment configured as described in [LOCAL_DEVELOPMENT_SETUP.md](LOCAL_DEVELOPMENT_SETUP.md):
 
 ```powershell
-docker compose ps
-.\mvnw.cmd -B clean verify
-docker compose up -d --build api
+.\scripts\check-dev.ps1
+# After authorized API changes, refresh only the API:
+.\scripts\start-dev.ps1 -ApiOnly
 curl.exe -i http://localhost:8080/actuator/health
 curl.exe -i http://localhost:8080/api/v1/admin/helpers
 curl.exe -i http://localhost:8080/api/v1/admin/helpers/1
 ```
 
-The health request should return `200` with status `UP`. Unauthenticated helper requests should return `401`. The Maven suite includes PostgreSQL-backed tests with transactional fixture rollback and JWT authorization checks, including PATCH, active-booking conflicts, audit, and preservation of historical rows. Do not load or reset development seed data to run these tests. Run authenticated mutation smoke tests only against isolated data owned by the tester, using a legitimate Admin access token.
+The health request should return `200` with status `UP`. Unauthenticated helper requests should return `401`. The full Maven suite uses PostgreSQL-backed tests with transactional fixture rollback and JWT authorization checks, including PATCH, active-booking conflicts, audit, and preservation of historical rows. Run it only with the dedicated test database and Redis DB 15 through `scripts/test-helper-mobile.ps1`; do not run it against the main development database or load/reset development seed data to test it. Run authenticated mutation smoke tests only against isolated data owned by the tester, using a legitimate Admin access token.
 
 For a live authenticated check, first obtain a legitimate local Admin access JWT using the existing MFA process in `LOCAL_SETUP.md`. In PowerShell, enter it without echoing it to the terminal:
 
