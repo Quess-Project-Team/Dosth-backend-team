@@ -11,7 +11,9 @@ public record AdminProfileResponse(
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
         OffsetDateTime tokenExpiresAt,
-        boolean mustChangePassword
+        boolean mustChangePassword,
+        boolean hasProfilePicture,
+        String profilePictureVersion
 ) {
     public AdminProfileResponse(
             Long userId,
@@ -32,7 +34,35 @@ public record AdminProfileResponse(
                 createdAt,
                 updatedAt,
                 tokenExpiresAt,
-                false
+                false,
+                false,
+                null
+        );
+    }
+
+    public AdminProfileResponse(
+            Long userId,
+            String username,
+            String role,
+            String accountStatus,
+            boolean totpEnabled,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
+            OffsetDateTime tokenExpiresAt,
+            boolean mustChangePassword
+    ) {
+        this(
+                userId,
+                username,
+                role,
+                accountStatus,
+                totpEnabled,
+                createdAt,
+                updatedAt,
+                tokenExpiresAt,
+                mustChangePassword,
+                false,
+                null
         );
     }
 }

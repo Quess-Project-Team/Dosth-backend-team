@@ -28,13 +28,12 @@ public class HelperManagementRepository {
                         : Optional.empty(), id);
     }
 
-    public void updateProfile(Long id, String fullName, String photoObjectKey,
-            OffsetDateTime updatedAt) {
+    public void updateProfile(Long id, String fullName, OffsetDateTime updatedAt) {
         jdbcTemplate.update("""
                 UPDATE helper_profiles
-                SET full_name = ?, photo_object_key = ?, updated_at = ?
+                SET full_name = ?, updated_at = ?
                 WHERE user_id = ?
-                """, fullName, photoObjectKey, updatedAt, id);
+                """, fullName, updatedAt, id);
     }
 
     public boolean hasActiveBooking(Long helperId) {

@@ -36,9 +36,7 @@ public class HelperManagementService {
                 .orElseThrow(this::helperNotFound);
 
         String name = request.fullNamePresent() ? request.fullName() : current.fullName();
-        String photo = request.photoObjectKeyPresent()
-                ? request.photoObjectKey() : current.photoObjectKey();
-        managementRepository.updateProfile(helperId, name, photo,
+        managementRepository.updateProfile(helperId, name,
                 OffsetDateTime.now(ZoneOffset.UTC));
         managementRepository.recordAudit(adminId, "HELPER_PROFILE_UPDATED", helperId);
         return directoryService.getHelper(helperId);

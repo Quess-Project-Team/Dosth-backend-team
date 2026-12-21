@@ -1,5 +1,8 @@
 package com.dosth.backend.common.exception;
+import com.dosth.backend.dto.ApiError;
+import com.dosth.backend.dto.ApiFieldError;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.Ordered;
@@ -16,19 +19,32 @@ public class KycMultipartExceptionHandler {
     public KycMultipartExceptionHandler(GlobalExceptionHandler fallback){this.fallback=fallback;}
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<?> unsupported(HttpMediaTypeNotSupportedException exception,HttpServletRequest request){
-        if(!request.getRequestURI().startsWith("/api/v1/helpers/me/kyc/"))
+        String uri=request.getRequestURI();
+        if(uri!=null&&uri.endsWith("/profile-picture")){
+            return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).cacheControl(CacheControl.noStore())
+                .body(new ApiError(Instant.now(),415,"UNSUPPORTED_MEDIA_TYPE","A multipart upload is required",
+                    uri,List.of(new ApiFieldError("file","Use multipart/form-data"))));
+        }
+        if(uri==null||!uri.startsWith("/api/v1/helpers/me/kyc/"))
             return fallback.handleGeneral(exception,request);
         return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).cacheControl(CacheControl.noStore())
             .body(new KycExceptionHandler.Error(Instant.now(),415,"UNSUPPORTED_MEDIA_TYPE","A multipart upload is required",
-                request.getRequestURI(),Map.of("file","Use multipart/form-data")));
+                uri,Map.of("file","Use multipart/form-data")));
     }
     @ExceptionHandler(MultipartException.class)
-    public ResponseEntity<KycExceptionHandler.Error> handle(MultipartException exception,HttpServletRequest request){
+    public ResponseEntity<?> handle(MultipartException exception,HttpServletRequest request){
         boolean large=exception instanceof MaxUploadSizeExceededException;
         HttpStatus status=large?HttpStatus.PAYLOAD_TOO_LARGE:HttpStatus.BAD_REQUEST;
+        String uri=request.getRequestURI();
+        if(uri!=null&&uri.endsWith("/profile-picture")){
+            String message=large?"Profile picture exceeds configured size limit":"Invalid multipart upload";
+            return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(new ApiError(
+                Instant.now(),status.value(),large?"UPLOAD_TOO_LARGE":"VALIDATION_ERROR",message,
+                uri,List.of(new ApiFieldError("file",message))));
+        }
         String message=large?"Document exceeds configured size limit":"Invalid multipart upload";
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(new KycExceptionHandler.Error(
             Instant.now(),status.value(),large?"UPLOAD_TOO_LARGE":"VALIDATION_ERROR",message,
-            request.getRequestURI(),Map.of("file",message)));
+            uri,Map.of("file",message)));
     }
 }

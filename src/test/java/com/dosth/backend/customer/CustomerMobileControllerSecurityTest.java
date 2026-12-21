@@ -96,7 +96,9 @@ class CustomerMobileControllerSecurityTest {
     @Test
     void publicHelperDiscoveryEndpointsAccessibleWithoutAuth() throws Exception {
         PublicHelperResponse helper = new PublicHelperResponse(
-                201L, "Sunil Kumar", "photos/sunil.jpg",
+                201L, "Sunil Kumar",
+                "/api/v1/public/helpers/201/profile-picture?v=0123456789abcdef",
+                "0123456789abcdef",
                 new BigDecimal("4.85"), 24, new BigDecimal("95.50"),
                 List.of("Cleaning")
         );

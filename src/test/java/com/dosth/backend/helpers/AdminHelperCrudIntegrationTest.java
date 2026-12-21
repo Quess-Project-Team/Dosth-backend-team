@@ -78,21 +78,26 @@ class AdminHelperCrudIntegrationTest {
                 VALUES (?, 'ID', 'test/kyc/unchanged')
                 """, helperId);
 
+        jdbcTemplate.update("UPDATE helper_profiles SET photo_object_key = 'helpers/preserved.png' WHERE user_id = ?", helperId);
         mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"  Updated Helper  \",\"photo_object_key\":\"helpers/photo.png\"}"))
+                        .content("{\"full_name\":\"  Updated Helper  \"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.full_name").value("Updated Helper"))
-                .andExpect(jsonPath("$.photo_object_key").value("helpers/photo.png"));
+                .andExpect(jsonPath("$.photo_object_key").value("helpers/preserved.png"));
+        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"full_name\":\"Updated Helper\",\"photo_object_key\":\"helpers/photo.png\"}"))
+                .andExpect(status().isBadRequest());
         mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"photo_object_key\":null}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.full_name").value("Updated Helper"))
-                .andExpect(jsonPath("$.photo_object_key").value((Object) null));
+                .andExpect(status().isBadRequest());
 
         assertThat(queryString("SELECT full_name FROM helper_profiles WHERE user_id = ?", helperId))
                 .isEqualTo("Updated Helper");
+        assertThat(queryString("SELECT photo_object_key FROM helper_profiles WHERE user_id = ?", helperId))
+                .isEqualTo("helpers/preserved.png");
         assertThat(queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", helperId))
                 .isEqualTo(originalApproval);
         assertThat(queryString("SELECT phone FROM users WHERE id = ?", helperId))
@@ -109,7 +114,7 @@ class AdminHelperCrudIntegrationTest {
                 SELECT count(*) FROM audit_logs
                 WHERE actor_user_id = ? AND action = 'HELPER_PROFILE_UPDATED'
                   AND entity_type = 'HELPER' AND entity_id = ?
-                """, Integer.class, adminId, helperId)).isEqualTo(2);
+                """, Integer.class, adminId, helperId)).isEqualTo(1);
     }
 
     @Test

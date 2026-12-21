@@ -41,7 +41,9 @@ public class CustomerProfileService {
                 profile != null ? profile.getFullName() : null,
                 user.getPhone(),
                 profile != null ? profile.getEmail() : null,
-                user.getCreatedAt()
+                user.getCreatedAt(),
+                profile != null && profile.hasProfilePicture(),
+                profile != null ? profile.getProfilePictureVersion() : null
         );
     }
 
@@ -66,7 +68,9 @@ public class CustomerProfileService {
                 profile.getFullName(),
                 user.getPhone(),
                 profile.getEmail(),
-                user.getCreatedAt()
+                user.getCreatedAt(),
+                profile.hasProfilePicture(),
+                profile.getProfilePictureVersion()
         );
     }
 

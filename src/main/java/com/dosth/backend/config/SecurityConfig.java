@@ -145,12 +145,15 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/helpers/me/earnings").hasRole("HELPER")
 
                 // Admin profile & password change endpoints
+                .requestMatchers("/api/v1/admin/auth/me/profile-picture").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/me").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/v1/admin/auth/change-password").hasRole("ADMIN")
 
                 // Catalog media is anonymous read-only; admin writes retain the ADMIN guard.
                 .requestMatchers(HttpMethod.GET, "/api/v1/catalog-media/categories/*/image", "/api/v1/catalog-media/tasks/*/image").permitAll()
                 .requestMatchers(HttpMethod.HEAD, "/api/v1/catalog-media/categories/*/image", "/api/v1/catalog-media/tasks/*/image").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/public/helpers/*/profile-picture").permitAll()
+                .requestMatchers(HttpMethod.HEAD, "/api/v1/public/helpers/*/profile-picture").permitAll()
                 // Public catalog and discovery (explicit paths; /api/v1/helpers/events is excluded –
                 // it is a WebSocket endpoint owned by HelperWorkflowConfiguration's security chain)
                 .requestMatchers(
@@ -175,6 +178,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.HEAD,"/api/v1/promotions/banners","/api/v1/promotions/banners/*/image").permitAll()
 
                 // Customer mobile authenticated endpoints
+                .requestMatchers("/api/v1/customers/me/profile-picture").hasRole("CUSTOMER")
                 .requestMatchers(
                     "/api/v1/customers/**",
                     "/api/v1/me/**",
@@ -196,6 +200,7 @@ public class SecurityConfig {
 
                 .requestMatchers("/actuator/health").permitAll()
 
+                .requestMatchers("/api/v1/helpers/me/profile-picture").hasRole("HELPER")
                 .requestMatchers("/api/v1/helpers/me/kyc", "/api/v1/helpers/me/kyc/**").hasRole("HELPER")
 
                 // Admin-only access
