@@ -120,6 +120,7 @@ public class BookingAssignmentLifecycle {
         return null;
     }
     private CancellationResult reassign(Booking b,long helper,int generation,String reason,String kind,Instant now){
+        boolean direct=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND assignment_mode='DIRECT')",Boolean.class,b.id()));
         jdbc.update("""
             INSERT INTO booking_assignment_history(booking_id,assignment_generation,helper_id,assigned_at,status,occupied_start,occupied_end)
             SELECT b.id,b.assignment_generation,b.helper_id,b.assigned_at,'ASSIGNED',r.occupied_start,r.occupied_end
@@ -134,7 +135,7 @@ public class BookingAssignmentLifecycle {
         bookings.event(b.id(),helper,"assignment.cancelled",now);events.emit(b.id(),helper,"assignment.cancelled",now);
         cleanup.apply(b.id(),now);
         int used=jdbc.queryForObject("SELECT reassignment_count FROM bookings WHERE id=?",Integer.class,b.id());
-        boolean retry=used<policy.lifecycle().maxReassignments()&&!searchExpired(b.id(),now);
+        boolean retry=!direct&&used<policy.lifecycle().maxReassignments()&&!searchExpired(b.id(),now);
         jdbc.update("""
             UPDATE bookings SET helper_id=NULL,assigned_at=NULL,assignment_generation=assignment_generation+1,
                 reassignment_count=?,status=?::booking_status,search_started_at=?,validated_arrived_at=NULL,arrived_generation=NULL,

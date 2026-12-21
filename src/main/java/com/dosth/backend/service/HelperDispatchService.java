@@ -4,6 +4,7 @@ import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.HelperWorkflowProperties;
 import com.dosth.backend.dto.HelperWorkflowDtos.*;
 import com.dosth.backend.repository.HelperBookingRepository;
+import com.dosth.backend.dynamic.DirectBookingEligibility;
 import java.time.*;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -30,6 +31,8 @@ public class HelperDispatchService {
     private HelperFanoutService fanout;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingAssignmentLifecycle lifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private DirectBookingEligibility directEligibility;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -67,6 +70,9 @@ public class HelperDispatchService {
         org.slf4j.LoggerFactory.getLogger(getClass()).info("dispatch_initialized booking={} scheduled={} due={}",b.id(),b.scheduledAt()!=null,due.isAfter(now)?due:now);
     }
     @Transactional public void dispatch(long bookingId){
+        if(isDirect(bookingId)){
+            Booking direct=bookings.find(bookingId,false);if(direct.status().equals("SEARCHING"))dispatchDirect(direct);return;
+        }
         if(fanout!=null&&fanout.enabled()){fanout.start(bookingId);return;}
         Booking snapshot=bookings.find(bookingId,false);if(!snapshot.status().equals("SEARCHING"))return;
         Instant discoveryTime=clock.instant();
@@ -107,14 +113,21 @@ public class HelperDispatchService {
         int expired=jdbc.update("UPDATE helper_dispatch_attempts SET status='EXPIRED' WHERE booking_id=? AND status='OPEN' AND (expires_at<=? OR NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.attempt_id=helper_dispatch_attempts.id AND o.status='PENDING' AND o.expires_at>?))",b.id(),at(now),at(now));
         if(expired==0)return;
         jdbc.update("UPDATE helper_job_offers SET status='EXPIRED',responded_at=? WHERE booking_id=? AND status='PENDING'",at(now),b.id());
+        if(isDirect(bookingId)){exhaust(b,now);return;}
         events.emit(b.id(),null,"dispatch.work",now);
     }
     @Transactional public Booking accept(Authentication auth,long bookingId){
         long helper=actors.requireOperationalHelper(auth,true);
         requireOffered(helper,bookingId);
         Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
+        boolean direct=isDirect(bookingId);
+        if(direct){
+            Long selected=jdbc.queryForObject("SELECT selected_helper_id FROM bookings WHERE id=?",Long.class,bookingId);
+            if(selected==null||selected!=helper)throw new ApiException(HttpStatus.NOT_FOUND,"JOB_OFFER_NOT_FOUND","Job offer is unavailable");
+        }
         if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
         if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
+        if(direct)requireDirectTaskEligible(helper,b,now);
         if(lifecycle!=null&&lifecycle.enabled()&&lifecycle.searchExpired(bookingId,now))throw new ApiException(HttpStatus.CONFLICT,"SEARCH_BUDGET_EXHAUSTED","The booking search window has ended");
         if(fanout!=null&&fanout.preparing(bookingId))throw new ApiException(HttpStatus.CONFLICT,"DISPATCH_ROUND_PREPARING","The dispatch round is still preparing offers; reconcile and retry");
         var current=presence.read(helper,now);
@@ -156,6 +169,40 @@ public class HelperDispatchService {
     }
     private record OwnedOffer(long id,String status,Instant expiresAt,Instant respondedAt){}
     private int nextAttempt(long booking){return jdbc.queryForObject("SELECT COALESCE(max(attempt_number),0)+1 FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,booking);}
+    private boolean isDirect(long booking){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND assignment_mode='DIRECT')",Boolean.class,booking));}
+    private void dispatchDirect(Booking b){
+        Instant now=clock.instant();
+        var rows=jdbc.queryForList("SELECT selected_helper_id FROM bookings WHERE id=? AND assignment_mode='DIRECT'",b.id());
+        if(rows.isEmpty()||rows.getFirst().get("selected_helper_id")==null){exhaust(b,now);return;}
+        long selected=((Number)rows.getFirst().get("selected_helper_id")).longValue();
+        try{requireDirectTaskEligible(selected,b,now);}
+        catch(ApiException e){if(e.getStatus()==HttpStatus.SERVICE_UNAVAILABLE)throw e;exhaust(b,now);return;}
+        Booking current=bookings.find(b.id(),true);if(!current.status().equals("SEARCHING"))return;
+        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=? AND status='OPEN')",Boolean.class,b.id())))return;
+        if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=?)",Boolean.class,b.id()))){exhaust(b,now);return;}
+        Instant expires=now.plus(policy.offerTimeout());
+        long attempt=jdbc.queryForObject("""
+            INSERT INTO helper_dispatch_attempts(booking_id,attempt_number,radius_meters,status,expires_at,fanout_complete,notification_complete)
+            VALUES (?,1,?,'OPEN',?,true,true) RETURNING id
+            """,Long.class,b.id(),policy.radiusMeters(),at(expires));
+        jdbc.update("INSERT INTO helper_job_offers(attempt_id,booking_id,helper_id,status,created_at,expires_at) VALUES (?,?,?,'PENDING',?,?)",
+                attempt,b.id(),selected,at(now),at(expires));
+        events.emit(b.id(),selected,"dispatch.request",now);
+        events.emit(b.id(),null,"dispatch.timeout",expires);
+    }
+    private void requireDirectTaskEligible(long helper,Booking b,Instant now){
+        if(directEligibility==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"DIRECT_DISPATCH_UNAVAILABLE","Direct assignment validation is unavailable");
+        var task=jdbc.queryForList("""
+            SELECT t.id AS task_id,sc.id AS configuration_id
+            FROM booking_items bi JOIN tasks t ON t.id=bi.task_id
+            JOIN service_configurations sc ON sc.task_id=t.id
+            WHERE bi.booking_id=? AND t.category_id=? ORDER BY bi.id LIMIT 1
+            """,b.id(),b.categoryId());
+        if(task.isEmpty())throw new ApiException(HttpStatus.CONFLICT,"DIRECT_TASK_NOT_ELIGIBLE","The booked task is no longer available");
+        directEligibility.requireEligible(helper,b.categoryId(),((Number)task.getFirst().get("task_id")).longValue(),
+                ((Number)task.getFirst().get("configuration_id")).longValue(),java.math.BigDecimal.valueOf(b.latitude()),
+                java.math.BigDecimal.valueOf(b.longitude()),b.estimatedHours(),now);
+    }
     private void requireOffered(long helper,long booking){
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE helper_id=? AND booking_id=?)",Boolean.class,helper,booking)))
             throw new ApiException(HttpStatus.NOT_FOUND,"JOB_OFFER_NOT_FOUND","Job offer is unavailable");
