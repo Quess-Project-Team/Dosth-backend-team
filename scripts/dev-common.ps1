@@ -222,25 +222,199 @@ function Get-DosthDevProjectName {
     return 'dosth-backend-team'
 }
 
+function Invoke-DosthDockerRead {
+    param([Parameter(Mandatory = $true)][string[]]$Arguments)
+    # Windows PowerShell can turn native stderr into terminating errors under Stop.
+    # Keep stderr private and check the native exit code after fully draining stdout.
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        $command = Get-Command docker -ErrorAction Stop
+        $output = @(& $command @Arguments 2>$null)
+        # Native commands update the global automatic variable; a caller may have
+        # an unrelated local LASTEXITCODE that would otherwise mask the result.
+        $exitCode = $global:LASTEXITCODE
+    } catch {
+        throw 'Docker inspection failed. Diagnostic output was suppressed to protect credentials.'
+    }
+    if ($exitCode -ne 0) {
+        throw 'Docker inspection failed. Diagnostic output was suppressed to protect credentials.'
+    }
+    return $output
+}
+
+function Get-DosthInspectedContainer {
+    param(
+        [Parameter(Mandatory = $true)][string]$ContainerId,
+        [Parameter(Mandatory = $true)][string]$ProjectName,
+        [Parameter(Mandatory = $true)][string[]]$ServiceNames
+    )
+    if ($ProjectName -cnotmatch '^dosth-[a-z0-9_-]+$' -or $ContainerId -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Container identity or Compose project could not be verified. Nothing was changed.'
+    }
+    $raw = @(Invoke-DosthDockerRead -Arguments @('inspect', '--type', 'container', $ContainerId))
+    try {
+        $containers = @(ConvertFrom-Json -InputObject ($raw -join "`n") -ErrorAction Stop)
+    } catch {
+        throw 'Docker inspection returned invalid JSON. Credential values were not displayed.'
+    }
+    if ($containers.Count -ne 1 -or $containers[0].Id -cne $ContainerId -or
+        $containers[0].Config.Labels.'com.docker.compose.project' -cne $ProjectName -or
+        $ServiceNames -cnotcontains $containers[0].Config.Labels.'com.docker.compose.service' -or
+        $containers[0].Config.Labels.'com.docker.compose.oneoff' -eq 'true') {
+        throw 'Container Compose ownership could not be verified. Nothing was changed.'
+    }
+    return $containers[0]
+}
+
+function Get-DosthComposeContainer {
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectName,
+        [Parameter(Mandatory = $true)][string]$ServiceName
+    )
+    if ($ProjectName -cnotmatch '^dosth-[a-z0-9_-]+$') {
+        throw 'Credential recovery requires an explicit DOSTH Compose project.'
+    }
+    $projectFilter = 'label=com.docker.compose.project=' + $ProjectName
+    $serviceFilter = 'label=com.docker.compose.service=' + $ServiceName
+    # Do not pipe a native command into Select-Object -First: it can terminate Docker
+    # early and set LASTEXITCODE to -1 even after a valid container ID was received.
+    $containerIds = @(Invoke-DosthDockerRead -Arguments @(
+        'ps', '--all', '--no-trunc', '--filter', $projectFilter,
+        '--filter', $serviceFilter, '--format', '{{.ID}}'
+    ))
+    if ($containerIds.Count -eq 0) { return $null }
+    if ($containerIds.Count -ne 1 -or [string]$containerIds[0] -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Credential recovery found ambiguous container candidates. Nothing was changed.'
+    }
+    return Get-DosthInspectedContainer -ContainerId ([string]$containerIds[0]) -ProjectName $ProjectName -ServiceNames @($ServiceName)
+}
+
+function Get-DosthInspectedEnvValue {
+    param(
+        [Parameter(Mandatory = $true)]$Container,
+        [Parameter(Mandatory = $true)][string]$VariableName
+    )
+    if ($null -ne $Container.Config.Env -and $Container.Config.Env -isnot [array]) {
+        throw 'Docker inspection returned an invalid environment. Credential values were not displayed.'
+    }
+    $prefix = $VariableName + '='
+    $found = $false
+    $value = $null
+    foreach ($line in $Container.Config.Env) {
+        if ($line -isnot [string]) {
+            throw 'Docker inspection returned an invalid environment. Credential values were not displayed.'
+        }
+        if ($line.StartsWith($prefix, [StringComparison]::Ordinal)) {
+            if ($found) { throw 'Duplicate credential environment entries are ambiguous. Nothing was changed.' }
+            $value = $line.Substring($prefix.Length)
+            $found = $true
+        }
+    }
+    return $value
+}
+
 function Get-DosthContainerEnvValue {
     param(
         [Parameter(Mandatory = $true)][string]$ProjectName,
         [Parameter(Mandatory = $true)][string]$ServiceName,
         [Parameter(Mandatory = $true)][string]$VariableName
     )
-    $projectFilter = 'label=com.docker.compose.project=' + $ProjectName
-    $serviceFilter = 'label=com.docker.compose.service=' + $ServiceName
-    $containerId = (& docker ps --all --filter $projectFilter --filter $serviceFilter --format '{{.ID}}' 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$containerId)) { return $null }
-    $lines = @(& docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' ([string]$containerId) 2>$null)
-    if ($LASTEXITCODE -ne 0) { return $null }
-    $prefix = $VariableName + '='
-    foreach ($line in $lines) {
-        if ([string]$line -like ($prefix + '*')) {
-            return ([string]$line).Substring($prefix.Length)
+    $container = Get-DosthComposeContainer -ProjectName $ProjectName -ServiceName $ServiceName
+    if ($null -eq $container) { return $null }
+    return Get-DosthInspectedEnvValue -Container $container -VariableName $VariableName
+}
+
+function Get-DosthApiEnvironmentStatus {
+    param([Parameter(Mandatory = $true)]$Container)
+    $enabled = Get-DosthInspectedEnvValue -Container $Container -VariableName 'GOOGLE_MAPS_ENABLED'
+    $key = Get-DosthInspectedEnvValue -Container $Container -VariableName 'GOOGLE_MAPS_API_KEY'
+    if ($enabled -ceq 'true' -and -not [string]::IsNullOrWhiteSpace($key) -and $key -cne 'YOUR_OWN_GOOGLE_MAPS_API_KEY') {
+        $mapsState = 'enabled'
+    } elseif ($enabled -ceq 'false') {
+        $mapsState = 'disabled'
+    } else {
+        throw 'Maps configuration in the API container is invalid or enabled without an injected key.'
+    }
+    foreach ($name in @('HELPER_WORKFLOWS_ENABLED', 'HELPER_WORKFLOWS_FANOUT_ENABLED', 'HELPER_WORKFLOWS_LIFECYCLE_ENABLED')) {
+        if ((Get-DosthInspectedEnvValue -Container $Container -VariableName $name) -cne 'true') {
+            throw 'Dispatch, fanout, and lifecycle flags are not all enabled inside the API container.'
         }
     }
-    return $null
+    return $mapsState
+}
+
+function Get-DosthHostListenerPorts {
+    return @([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+        ForEach-Object { $_.Port })
+}
+
+function Assert-DosthCredentialVolume {
+    param($Container, [string]$VolumeName, [string]$Destination)
+    if ($null -eq $Container) { return }
+    $mounts = @($Container.Mounts | Where-Object {
+        $_.Type -ceq 'volume' -and $_.Name -ceq $VolumeName -and $_.Destination -ceq $Destination
+    })
+    if ($mounts.Count -ne 1) {
+        throw 'Credential source is not attached to the expected project volume. Nothing was changed.'
+    }
+}
+
+function Assert-DosthRabbitMqProvenance {
+    param($Api, $Broker)
+    if ($null -eq $Api -or $null -eq $Broker) {
+        throw 'RabbitMQ credential provenance could not be verified. Restore the original credential manually.'
+    }
+    $hostName = Get-DosthInspectedEnvValue -Container $Api -VariableName 'RABBITMQ_HOST'
+    $userName = Get-DosthInspectedEnvValue -Container $Api -VariableName 'RABBITMQ_USER'
+    $brokerUser = Get-DosthInspectedEnvValue -Container $Broker -VariableName 'RABBITMQ_DEFAULT_USER'
+    if ([string]::IsNullOrWhiteSpace($hostName) -or [string]::IsNullOrWhiteSpace($userName) -or
+        $userName -cne $brokerUser) {
+        throw 'RabbitMQ credential provenance could not be verified. Restore the original credential manually.'
+    }
+    foreach ($network in $Broker.NetworkSettings.Networks.PSObject.Properties) {
+        $apiNetwork = $Api.NetworkSettings.Networks.PSObject.Properties[$network.Name]
+        if ($null -ne $apiNetwork -and -not [string]::IsNullOrWhiteSpace($network.Value.NetworkID) -and
+            $apiNetwork.Value.NetworkID -ceq $network.Value.NetworkID -and
+            @($network.Value.Aliases) -ccontains $hostName) { return }
+    }
+    throw 'RabbitMQ credential provenance could not be verified. Restore the original credential manually.'
+}
+
+function Get-DosthProjectCredentials {
+    param([Parameter(Mandatory = $true)][string]$ProjectName)
+    $result = [ordered]@{}
+    $api = Get-DosthComposeContainer -ProjectName $ProjectName -ServiceName 'api'
+    $db = Get-DosthComposeContainer -ProjectName $ProjectName -ServiceName 'db'
+    $broker = Get-DosthComposeContainer -ProjectName $ProjectName -ServiceName 'rabbitmq'
+    Assert-DosthCredentialVolume -Container $db -VolumeName ($ProjectName + '_postgres_data') -Destination '/var/lib/postgresql/data'
+    Assert-DosthCredentialVolume -Container $broker -VolumeName ($ProjectName + '_rabbitmq_data') -Destination '/var/lib/rabbitmq'
+    if ($null -ne $db) {
+        $result['DB_PASSWORD'] = Get-DosthInspectedEnvValue -Container $db -VariableName 'POSTGRES_PASSWORD'
+    }
+    if ($null -ne $broker) {
+        $result['RABBITMQ_PASSWORD'] = Get-DosthInspectedEnvValue -Container $broker -VariableName 'RABBITMQ_DEFAULT_PASS'
+    }
+    if ($null -ne $api) {
+        $apiDbPassword = Get-DosthInspectedEnvValue -Container $api -VariableName 'DB_PASSWORD'
+        if ($null -ne $apiDbPassword -and $null -ne $result['DB_PASSWORD'] -and
+            $apiDbPassword -cne $result['DB_PASSWORD']) {
+            throw 'Conflicting PostgreSQL credentials were found. Nothing was changed.'
+        }
+        $apiBrokerPassword = Get-DosthInspectedEnvValue -Container $api -VariableName 'RABBITMQ_PASSWORD'
+        if ($null -ne $apiBrokerPassword) {
+            Assert-DosthRabbitMqProvenance -Api $api -Broker $broker
+            if ($null -ne $result['RABBITMQ_PASSWORD'] -and $apiBrokerPassword -cne $result['RABBITMQ_PASSWORD']) {
+                throw 'Conflicting RabbitMQ credentials were found. Nothing was changed.'
+            }
+            # Legacy brokers may omit DEFAULT_PASS. Use only this verified API's value.
+            $result['RABBITMQ_PASSWORD'] = $apiBrokerPassword
+        }
+        foreach ($name in @('JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY')) {
+            $result[$name] = Get-DosthInspectedEnvValue -Container $api -VariableName $name
+        }
+    }
+    return ,$result
 }
 
 function Assert-DosthDocker {

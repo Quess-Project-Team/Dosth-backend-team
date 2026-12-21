@@ -31,10 +31,7 @@ $values = Read-DosthEnvFile -Path $envPath
 $changes = [ordered]@{}
 
 $projectName = Get-DosthDevProjectName
-$volumeNames = @(& docker volume ls --format '{{.Name}}' 2>$null)
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not verify existing Docker volumes. No credentials were generated or changed.'
-}
+$volumeNames = @(Invoke-DosthDockerRead -Arguments @('volume', 'ls', '--format', '{{.Name}}'))
 $existingPersistentVolume = $false
 foreach ($volumeSuffix in @('_postgres_data', '_redis_data', '_rabbitmq_data')) {
     if ($volumeNames -contains ($projectName + $volumeSuffix)) {
@@ -42,39 +39,42 @@ foreach ($volumeSuffix in @('_postgres_data', '_redis_data', '_rabbitmq_data')) 
     }
 }
 
-foreach ($name in @('DB_PASSWORD', 'RABBITMQ_PASSWORD')) {
+$secretNames = @('DB_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY')
+$missingNames = @($secretNames | Where-Object {
+    [string]::IsNullOrWhiteSpace([string]$values[$_]) -or $values[$_] -eq 'GENERATED_BY_SETUP_SCRIPT'
+})
+$recovered = if ($existingPersistentVolume -and $missingNames.Count -gt 0) {
+    Get-DosthProjectCredentials -ProjectName $projectName
+} else { [ordered]@{} }
+foreach ($name in $secretNames) {
     $current = [string]$values[$name]
-    if ([string]::IsNullOrWhiteSpace($current) -or $current -eq 'GENERATED_BY_SETUP_SCRIPT') {
+    if ($missingNames -contains $name) {
         if ($existingPersistentVolume) {
-            $service = if ($name -eq 'DB_PASSWORD') { 'db' } else { 'rabbitmq' }
-            $containerVariable = if ($name -eq 'DB_PASSWORD') { 'POSTGRES_PASSWORD' } else { 'RABBITMQ_DEFAULT_PASS' }
-            $existing = Get-DosthContainerEnvValue -ProjectName $projectName -ServiceName $service -VariableName $containerVariable
-            if ([string]::IsNullOrWhiteSpace($existing)) {
+            $existing = [string]$recovered[$name]
+            if ([string]::IsNullOrWhiteSpace($existing) -or $existing -eq 'GENERATED_BY_SETUP_SCRIPT') {
                 throw "$name could not be recovered from the existing local Docker project. No credential was generated for its persistent volumes."
             }
-            $changes[$name] = $existing
-        } else {
-            $changes[$name] = New-DosthHexSecret
-        }
-    }
-}
-foreach ($name in @('JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY')) {
-    $current = [string]$values[$name]
-    if ([string]::IsNullOrWhiteSpace($current) -or $current -eq 'GENERATED_BY_SETUP_SCRIPT') {
-        if ($existingPersistentVolume) {
-            $existing = Get-DosthContainerEnvValue -ProjectName $projectName -ServiceName 'api' -VariableName $name
-            if (-not (Test-DosthBase64Secret $existing)) {
-                throw "$name could not be recovered from the existing local Docker project. Restore the existing key before setup; it was not regenerated."
+            # The existing dotenv reader/writer supports these literals losslessly.
+            # Refuse values needing escaping instead of silently changing a password.
+            if ($existing -cnotmatch '^[A-Za-z0-9_./+=:@%!?-]+$') {
+                throw "$name requires manual dotenv escaping. No credentials were changed."
             }
             $changes[$name] = $existing
+        } elseif ($name -in @('DB_PASSWORD', 'RABBITMQ_PASSWORD')) {
+            $changes[$name] = New-DosthHexSecret
         } else {
             $changes[$name] = New-DosthBase64Secret
         }
     }
-    elseif (-not (Test-DosthBase64Secret $current)) {
-        throw "$name in .env is invalid. No credentials were changed; restore the original value before continuing."
+    elseif ($null -ne $recovered[$name] -and $current -cne [string]$recovered[$name]) {
+        throw "$name in .env conflicts with the existing project. No credentials were changed."
     }
 }
+# Validate every candidate before writing any recovered values.
+$candidateValues = [ordered]@{}
+foreach ($name in $values.Keys) { $candidateValues[$name] = $values[$name] }
+foreach ($name in $changes.Keys) { $candidateValues[$name] = $changes[$name] }
+Assert-DosthEnvSecrets -Values $candidateValues
 
 if ($Lan -or $LanAddress) {
     $selectedAddress = Resolve-DosthLanIPv4Address -RequestedAddress $LanAddress
