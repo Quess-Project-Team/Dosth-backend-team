@@ -53,9 +53,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'RabbitMQ connectivity check failed.' }
     Write-Host 'RabbitMQ: PASS'
 
-    $mapsCheck = 'if [ "$GOOGLE_MAPS_ENABLED" = "true" ]; then test -n "$GOOGLE_MAPS_API_KEY" && test "$GOOGLE_MAPS_API_KEY" != "YOUR_OWN_GOOGLE_MAPS_API_KEY" && printf enabled; elif [ "$GOOGLE_MAPS_ENABLED" = "false" ]; then printf disabled; else exit 3; fi'
-    $mapsState = (& docker compose @composeArgs exec -T api sh -c $mapsCheck 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) { throw 'Maps configuration in the API container is invalid or enabled without an injected key.' }
+    $apiContainer = Get-DosthComposeContainer -ProjectName $ProjectName -ServiceName 'api'
+    if ($null -eq $apiContainer) { throw 'Could not identify the API container configuration.' }
+    $mapsState = Get-DosthApiEnvironmentStatus -Container $apiContainer
     if ($mapsState -eq 'enabled') {
         Write-Host 'Google Maps configuration: enabled; key injected (provider permissions not tested)'
     } elseif ($mapsState -eq 'disabled') {
@@ -64,9 +64,6 @@ try {
         throw 'Maps status was not recognized inside the API container.'
     }
 
-    $workflowCheck = 'test "$HELPER_WORKFLOWS_ENABLED" = "true" && test "$HELPER_WORKFLOWS_FANOUT_ENABLED" = "true" && test "$HELPER_WORKFLOWS_LIFECYCLE_ENABLED" = "true"'
-    $null = & docker compose @composeArgs exec -T api sh -c $workflowCheck 2>&1
-    if ($LASTEXITCODE -ne 0) { throw 'Dispatch, fanout, and lifecycle flags are not all enabled inside the API container.' }
     Write-Host 'Customer-Helper dispatch and lifecycle flags: PASS'
 
     if ($lanAddress) {
@@ -107,12 +104,8 @@ try {
 
     $revision = (& git -C $repoRoot rev-parse --short HEAD 2>$null | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { $revision = 'unknown' }
-    $apiContainer = (& docker compose @composeArgs ps --quiet api 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($apiContainer)) {
-        throw 'Could not identify the API container image.'
-    }
-    $image = (& docker inspect --format '{{.Config.Image}}' $apiContainer 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($image)) {
+    $image = [string]$apiContainer.Config.Image
+    if ([string]::IsNullOrWhiteSpace($image)) {
         throw 'Could not identify the API image version.'
     }
     Write-Host ('Git revision: ' + $revision)

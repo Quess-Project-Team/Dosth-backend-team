@@ -47,10 +47,7 @@ $workflowEnabled = [string]$values['HELPER_WORKFLOWS_ENABLED'] -eq 'true' -or
     [string]$values['HELPER_WORKFLOWS_FANOUT_ENABLED'] -eq 'true' -or
     [string]$values['HELPER_WORKFLOWS_LIFECYCLE_ENABLED'] -eq 'true'
 $volumeName = $projectName + '_postgres_data'
-$volumeNames = @(& docker volume ls --format '{{.Name}}' 2>$null)
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not verify whether the development database volume already exists. No service was changed.'
-}
+$volumeNames = @(Invoke-DosthDockerRead -Arguments @('volume', 'ls', '--format', '{{.Name}}'))
 $existingDatabaseVolume = $volumeNames -contains $volumeName
 if ($existingDatabaseVolume -and $workflowEnabled -and -not $AllowWorkflowRecovery) {
     throw 'This development project already has a PostgreSQL volume. Startup can run booking or outbox recovery. Review its contents, then rerun with -AllowWorkflowRecovery only if that is intended.'
@@ -67,18 +64,17 @@ Push-Location $repoRoot
 $credentialEnvironment = $null
 try {
     $credentialEnvironment = Set-DosthComposeEnvironment -Values $values
-    $null = & docker compose @composeArgs config --quiet 2>&1
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Compose configuration did not validate. Secret values were suppressed.' }
+    $null = Invoke-DosthDockerRead -Arguments (@('compose') + $composeArgs + @('config', '--quiet'))
 
-    $containerIds = @(& docker compose @composeArgs ps --all --quiet 2>$null)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the selected development Compose project.' }
+    $containerIds = @(Invoke-DosthDockerRead -Arguments (@('compose') + $composeArgs + @('ps', '--all', '--quiet')))
     $ownedPorts = [System.Collections.Generic.HashSet[int]]::new()
     $hasLegacyContainers = $false
     foreach ($containerId in $containerIds) {
         if ([string]::IsNullOrWhiteSpace([string]$containerId)) { continue }
-        $ownershipLabel = (& docker inspect --format '{{index .Config.Labels "com.dosth.local-dev"}}' ([string]$containerId) 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $ownershipLabel -ne 'true') { $hasLegacyContainers = $true }
-        foreach ($binding in @(& docker port ([string]$containerId) 2>$null)) {
+        $container = Get-DosthInspectedContainer -ContainerId ([string]$containerId) -ProjectName $projectName -ServiceNames @('db', 'redis', 'rabbitmq', 'api')
+        $ownershipLabel = $container.Config.Labels.'com.dosth.local-dev'
+        if ($ownershipLabel -ne 'true') { $hasLegacyContainers = $true }
+        foreach ($binding in @(Invoke-DosthDockerRead -Arguments @('port', [string]$containerId))) {
             if ([string]$binding -match '->\s+.*:(\d+)\s*$') {
                 [void]$ownedPorts.Add([int]$Matches[1])
             }
@@ -87,9 +83,9 @@ try {
     if ($hasLegacyContainers -and -not $AdoptExistingProject) {
         throw 'Existing containers use this Compose project but are not marked as managed by the portable setup. Nothing was changed. Review .env and the existing database, then rerun with -AdoptExistingProject only if you intend to update this project.'
     }
-    $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    $listenerPorts = @(Get-DosthHostListenerPorts)
     foreach ($port in @(8080, 5432, 6379, 5672, 15672)) {
-        $inUse = @($listeners | Where-Object { $_.Port -eq $port }).Count -gt 0
+        $inUse = $listenerPorts -contains $port
         if ($inUse -and -not $ownedPorts.Contains($port)) {
             throw "Port $port is in use by another project. Nothing was pulled, built, started, stopped, or recreated."
         }
@@ -97,8 +93,7 @@ try {
 
     Write-Host ('Using Compose project: ' + $projectName)
     if ($ApiOnly) {
-        $runningServices = @(& docker compose @composeArgs ps --status running --services 2>$null)
-        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect running dependency services.' }
+        $runningServices = @(Invoke-DosthDockerRead -Arguments (@('compose') + $composeArgs + @('ps', '--status', 'running', '--services')))
         foreach ($service in @('db', 'redis', 'rabbitmq')) {
             if ($runningServices -notcontains $service) {
                 throw 'API-only refresh requires db, redis, and rabbitmq to already be running. No service was changed.'

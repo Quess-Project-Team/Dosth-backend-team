@@ -114,6 +114,26 @@ git pull --ff-only origin main
 
 On a first update from the older Compose setup, setup can recover existing database, broker, JWT, and TOTP values from the local project's container configuration without printing them. If it cannot recover a value for any persistent volume, it fails rather than generating a replacement. If the existing project has containers without the portable ownership label, start-dev.ps1 refuses to update them unless -AdoptExistingProject is specified. If Maps is not already supplied by the terminal or .env, setup prompts for it securely.
 
+Recovery inspects JSON for running or stopped containers and verifies both Compose project and service labels. It requires exactly one container for each service it finds, rejects one-off containers and duplicate environment entries, and checks database and broker volume mounts. Conflicting database/API, broker/API, or existing `.env` values stop setup before any recovered value is written. JWT and TOTP keys must decode to 32 bytes. Existing non-template `.env` values are preserved.
+
+If a legacy broker omits `RABBITMQ_DEFAULT_PASS`, recovery can use the API's `RABBITMQ_PASSWORD` only when both containers belong to the selected project, the broker mounts that project's RabbitMQ volume, the API username matches `RABBITMQ_DEFAULT_USER`, and the API host is a broker alias on the same Docker network identity. Missing broker/user/network evidence fails safely; no image-default password or username is assumed. Container configuration establishes provenance, not live authentication against the persisted broker database.
+
+Automatic recovery accepts single-line dotenv-safe values using letters, digits, and `_./+=:@%!?-`. Other values require deliberate manual restoration with appropriate dotenv escaping; setup refuses them rather than changing their meaning. It never displays a value needing restoration. Do not replace an unavailable credential with a newly generated one for an existing volume.
+
+To diagnose recovery without writing `.env` or starting a service, run this in PowerShell from the repository root. It prints only whether each credential is available and valid:
+
+~~~powershell
+. .\scripts\dev-common.ps1
+$credentials = Get-DosthProjectCredentials -ProjectName (Get-DosthDevProjectName)
+Assert-DosthEnvSecrets -Values $credentials
+foreach ($name in @('DB_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'ADMIN_TOTP_ENCRYPTION_KEY')) {
+    Write-Host ($name + ': available and validated')
+}
+Remove-Variable credentials
+~~~
+
+Only after approving a write to your ignored `.env`, run `.\scripts\setup-dev.ps1 -SkipMaps`. This recovers missing values and validates configuration without starting services. Service startup/adoption and workflow recovery remain separate decisions. Do not pipe credential-returning functions directly to the terminal or enable transcripts/debug tracing while recovering secrets.
+
 Before passing -AllowWorkflowRecovery, review whether that persistent local database contains bookings or queued events that the enabled lifecycle and messaging consumers may process on startup. Do not use that switch for a shared or production database. If you want to preserve an older local stack without adopting it, leave those containers and volumes in place and use a different Compose project name with free host ports.
 
 Only after reviewing the existing database and deciding to adopt that project, run:
@@ -142,3 +162,13 @@ Local health checks do not create accounts, book jobs, consume Maps quota, or te
 - start-dev.ps1 validates settings, prompts for Maps when required, detects host-port conflicts, pulls only the configured dependency images, builds the API, starts the selected project, and invokes health checks. Its -ApiOnly mode uses --no-deps to refresh only the API. It never changes unrelated Compose projects.
 - check-dev.ps1 checks API health, Postgres readiness, Redis, RabbitMQ, Maps key injection without displaying the key, workflow flags, localhost and optional LAN access, both browser CORS preflights, Git revision, and API image tag.
 - stop-dev.ps1 requires an explicit project name and confirmation, then stops only labeled portable local-dev containers. Persistent volumes and credentials remain in place.
+
+Startup reads the portable ownership label from validated container inspection JSON. It verifies container ID, selected Compose project, expected service, and one-off status before applying the legacy `-AdoptExistingProject` rule. Adoption never bypasses failed inspection or incorrect project/service ownership. Port checks and the existing `-AllowWorkflowRecovery` guard still run before service operations. Maps/workflow configuration checks also read inspected JSON instead of passing quoted shell expressions through native arguments, preserving Windows PowerShell 5.1 compatibility.
+
+## Credential recovery regression tests
+
+Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\test-credential-recovery.ps1` on Windows PowerShell 5.1, or `pwsh -NoProfile -File ./scripts/tests/test-credential-recovery.ps1` on PowerShell 7. The execution-policy switch applies only to that test process. The suite copies only tracked setup inputs to a unique temporary directory and substitutes a native Docker stand-in. It never reads the real `.env`, invokes the real Docker CLI, starts services, creates Docker resources, or connects to the database. It restores its process environment and removes only its own temporary directory.
+
+Run this suite manually. Windows PowerShell 5.1 validation passed; PowerShell 7 validation remains pending. Automated cross-platform CI integration is deferred to a separate PR following team review. Existing backend integration and health smoke tests remain separate and require their usual isolated infrastructure.
+
+The suite also covers startup ownership, legacy adoption, port conflicts, workflow recovery safeguards, API-only dependency checks and JSON-based Maps/workflow validation. It mocks the Git revision and host listener data in the temporary copy. A native fixture barrier records and rejects planned pull/build/start commands, so tests never perform those operations. Use `-Suite Credentials` to run the original 41 credential tests or `-Suite Startup` to run the additional startup and native-argument regressions; omitting `-Suite` runs both.
