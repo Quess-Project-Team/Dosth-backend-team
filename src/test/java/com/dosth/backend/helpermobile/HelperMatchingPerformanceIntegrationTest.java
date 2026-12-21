@@ -54,7 +54,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 class HelperMatchingPerformanceIntegrationTest {
     @DynamicPropertySource
     static void isolated(DynamicPropertyRegistry registry) {
-        HelperWorkflowTestMigrations.configure(registry, HelperWorkflowTestMigrations.SCHEMA + "_perf");
+        HelperWorkflowTestMigrations.configureCurrent(registry, HelperWorkflowTestMigrations.SCHEMA + "_perf");
     }
 
     @Autowired private JdbcTemplate jdbc;

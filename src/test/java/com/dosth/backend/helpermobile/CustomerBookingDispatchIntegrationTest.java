@@ -32,7 +32,7 @@ import static org.awaitility.Awaitility.await;
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class CustomerBookingDispatchIntegrationTest {
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){
-        HelperWorkflowTestMigrations.configure(r,HelperWorkflowTestMigrations.SCHEMA+"_initial");
+        HelperWorkflowTestMigrations.configureCurrent(r,HelperWorkflowTestMigrations.SCHEMA+"_initial");
         r.add("helper.workflows.automatic-dispatch",()->true);
         r.add("helper.workflows.recovery-delay-ms",()->3600000);
         r.add("helper.messaging.enabled",()->true);

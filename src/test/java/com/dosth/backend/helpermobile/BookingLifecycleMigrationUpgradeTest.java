@@ -21,8 +21,7 @@ import static org.assertj.core.api.Assertions.*;
 class BookingLifecycleMigrationUpgradeTest {
     @org.springframework.test.context.DynamicPropertySource
     static void isolated(org.springframework.test.context.DynamicPropertyRegistry registry) {
-        HelperWorkflowTestMigrations.configure(registry, "p8_migration_" + UUID.randomUUID().toString().replace("-", ""));
-        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        HelperWorkflowTestMigrations.configureCurrent(registry, "p8_migration_" + UUID.randomUUID().toString().replace("-", ""));
         registry.add("spring.flyway.init-sqls", () -> java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
     }
     @Autowired Environment environment;

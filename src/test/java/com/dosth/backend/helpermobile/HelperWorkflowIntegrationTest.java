@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class HelperWorkflowIntegrationTest {
-    @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){HelperWorkflowTestMigrations.configure(r);}
+    @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){HelperWorkflowTestMigrations.configureCurrent(r,HelperWorkflowTestMigrations.SCHEMA);}
     @Autowired JdbcTemplate jdbc;
     @Autowired HelperMobileService mobile;
     @Autowired HelperNearbyService nearby;
@@ -81,10 +81,14 @@ class HelperWorkflowIntegrationTest {
     }
     @AfterEach void ephemeralCleanup(){for(long h:helpers)presence.offline(h);for(String f:files)storage.delete(f);var keys=redis.keys("dosth:helper-mobile:test:"+HelperWorkflowTestMigrations.SCHEMA+":job-otp:*");if(keys!=null&&!keys.isEmpty())redis.delete(keys);}
     @Test void exactV1ThroughV8MigrateWithoutPaymentDuplication(){
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class)).isEqualTo(2);
-        flyway.validate();
-        assertThat(flyway.migrate().migrationsExecuted).isZero();
+        String historicalSchema="helper_v8_"+UUID.randomUUID().toString().replace("-","");
+        var historical=org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(historicalSchema)
+            .defaultSchema(historicalSchema).locations("classpath:db/migration").target("8").load();
+        assertThat(historical.migrate().migrationsExecuted).isEqualTo(8);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM "+historicalSchema+".flyway_schema_history WHERE success AND version IS NOT NULL",Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? AND table_name IN ('ledger_entries','payment_webhook_events')",Integer.class,historicalSchema)).isEqualTo(2);
+        historical.validate();
+        assertThat(historical.migrate().migrationsExecuted).isZero();
     }
     @Test void activeV7MatchesVerifiedPaymentPrAndV8IsRegisteredOnce()throws Exception{
         String filename="V7__create_payments_and_ledger_schema.sql";

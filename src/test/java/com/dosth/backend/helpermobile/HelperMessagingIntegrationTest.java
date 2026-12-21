@@ -29,7 +29,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class HelperMessagingIntegrationTest {
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){
-        HelperWorkflowTestMigrations.configure(r,HelperWorkflowTestMigrations.SCHEMA+"_mq");
+        HelperWorkflowTestMigrations.configureCurrent(r,HelperWorkflowTestMigrations.SCHEMA+"_mq");
         r.add("helper.messaging.enabled",()->true);r.add("helper.realtime.enabled",()->true);
         r.add("helper.messaging.namespace",()->"dosth.helper-mobile.test_"+HelperWorkflowTestMigrations.SCHEMA);
         r.add("helper.messaging.consumer-enabled",()->false);
