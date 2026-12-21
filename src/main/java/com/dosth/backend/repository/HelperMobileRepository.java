@@ -2,6 +2,7 @@ package com.dosth.backend.repository;
 
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.dto.HelperMobileDtos.*;
+import com.dosth.backend.dto.ProfilePictureUrls;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -43,11 +44,37 @@ public class HelperMobileRepository {
                 SELECT h.*,u.phone,u.status::text AS account_status,COALESCE(k.status,'DRAFT') AS kyc_status
                 FROM helper_profiles h JOIN users u ON u.id=h.user_id
                 LEFT JOIN helper_kyc_applications k ON k.helper_id=h.user_id WHERE h.user_id=?
-                """, (r, n) -> new Profile(id, r.getString("full_name"), r.getString("phone"),
-                r.getString("photo_object_key"), r.getString("approval_status"), r.getString("kyc_status"),
-                r.getBigDecimal("rating_average"), r.getInt("rating_count"), r.getBigDecimal("acceptance_rate"),
-                categories.selected(id), r.getObject("created_at", OffsetDateTime.class),
-                r.getObject("updated_at", OffsetDateTime.class), r.getString("account_status")), id);
+                """, (r, n) -> {
+            String version = null;
+            var meta = r.getMetaData();
+            if (hasColumn(meta, "photo_size_bytes")
+                    && hasColumn(meta, "photo_media_type")
+                    && hasColumn(meta, "photo_sha256")) {
+                long photoSize = r.getLong("photo_size_bytes");
+                boolean hasPhotoSize = !r.wasNull() && photoSize > 0;
+                if (r.getString("photo_object_key") != null
+                        && r.getString("photo_media_type") != null
+                        && hasPhotoSize) {
+                    version = ProfilePictureUrls.versionToken(r.getString("photo_sha256"));
+                }
+            }
+            return new Profile(id, r.getString("full_name"), r.getString("phone"),
+                    r.getString("photo_object_key"), r.getString("approval_status"), r.getString("kyc_status"),
+                    r.getBigDecimal("rating_average"), r.getInt("rating_count"), r.getBigDecimal("acceptance_rate"),
+                    categories.selected(id), r.getObject("created_at", OffsetDateTime.class),
+                    r.getObject("updated_at", OffsetDateTime.class), r.getString("account_status"),
+                    version != null, version);
+        }, id);
+    }
+
+    private static boolean hasColumn(java.sql.ResultSetMetaData meta, String name) throws java.sql.SQLException {
+        int count = meta.getColumnCount();
+        for (int i = 1; i <= count; i++) {
+            if (name.equalsIgnoreCase(meta.getColumnLabel(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void updateDisplayName(long id, String name) {

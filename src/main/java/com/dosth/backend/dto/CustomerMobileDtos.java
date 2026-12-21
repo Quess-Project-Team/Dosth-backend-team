@@ -21,8 +21,20 @@ public final class CustomerMobileDtos {
             String fullName,
             String phone,
             String email,
-            OffsetDateTime createdAt
-    ) {}
+            OffsetDateTime createdAt,
+            boolean hasProfilePicture,
+            String profilePictureVersion
+    ) {
+        public CustomerProfileResponse(
+                Long id,
+                String fullName,
+                String phone,
+                String email,
+                OffsetDateTime createdAt
+        ) {
+            this(id, fullName, phone, email, createdAt, false, null);
+        }
+    }
 
     // Address DTOs
     public record AddressRequest(
@@ -223,7 +235,8 @@ public final class CustomerMobileDtos {
     public record PublicHelperResponse(
             Long id,
             String fullName,
-            String photoObjectKey,
+            String profilePictureUrl,
+            String profilePictureVersion,
             BigDecimal ratingAverage,
             Integer ratingCount,
             BigDecimal acceptanceRate,

@@ -4,11 +4,14 @@ import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.dto.CustomerMobileDtos.CustomerPageResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.HelperReviewResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.PublicHelperResponse;
+import com.dosth.backend.dto.ProfilePictureUrls;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -54,7 +57,8 @@ public class CustomerHelperDiscoveryService {
         long total = totalElements != null ? totalElements : 0;
 
         String selectSql = """
-            SELECT hp.user_id AS id, hp.full_name, hp.photo_object_key,
+            SELECT hp.user_id AS id, hp.full_name,
+                   hp.photo_object_key, hp.photo_media_type, hp.photo_size_bytes, hp.photo_sha256,
                    hp.rating_average, hp.rating_count, hp.acceptance_rate,
                    COALESCE((
                        SELECT string_agg(c.name, ', ')
@@ -69,22 +73,7 @@ public class CustomerHelperDiscoveryService {
         params.add(size);
         params.add((long) page * size);
 
-        List<PublicHelperResponse> content = jdbc.query(selectSql, (rs, rowNum) -> {
-            String catStr = rs.getString("category_names");
-            List<String> categories = catStr != null && !catStr.isBlank()
-                    ? Arrays.asList(catStr.split(",\\s*"))
-                    : List.of();
-
-            return new PublicHelperResponse(
-                    rs.getLong("id"),
-                    rs.getString("full_name"),
-                    rs.getString("photo_object_key"),
-                    rs.getBigDecimal("rating_average"),
-                    rs.getInt("rating_count"),
-                    rs.getBigDecimal("acceptance_rate"),
-                    categories
-            );
-        }, params.toArray());
+        List<PublicHelperResponse> content = jdbc.query(selectSql, (rs, rowNum) -> mapPublicHelper(rs), params.toArray());
 
         int totalPages = size > 0 ? (int) Math.ceil((double) total / size) : 0;
         return new CustomerPageResponse<>(
@@ -105,7 +94,8 @@ public class CustomerHelperDiscoveryService {
         }
 
         String sql = """
-            SELECT hp.user_id AS id, hp.full_name, hp.photo_object_key,
+            SELECT hp.user_id AS id, hp.full_name,
+                   hp.photo_object_key, hp.photo_media_type, hp.photo_size_bytes, hp.photo_sha256,
                    hp.rating_average, hp.rating_count, hp.acceptance_rate,
                    COALESCE((
                        SELECT string_agg(c.name, ', ')
@@ -118,23 +108,35 @@ public class CustomerHelperDiscoveryService {
             WHERE hp.user_id = ? AND hp.approval_status = 'APPROVED' AND u.status = 'ACTIVE'
             """;
 
-        return jdbc.query(sql, (rs, rowNum) -> {
-            String catStr = rs.getString("category_names");
-            List<String> categories = catStr != null && !catStr.isBlank()
-                    ? Arrays.asList(catStr.split(",\\s*"))
-                    : List.of();
-
-            return new PublicHelperResponse(
-                    rs.getLong("id"),
-                    rs.getString("full_name"),
-                    rs.getString("photo_object_key"),
-                    rs.getBigDecimal("rating_average"),
-                    rs.getInt("rating_count"),
-                    rs.getBigDecimal("acceptance_rate"),
-                    categories
-            );
-        }, helperId).stream().findFirst()
+        return jdbc.query(sql, (rs, rowNum) -> mapPublicHelper(rs), helperId).stream().findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "HELPER_NOT_FOUND", "Helper is not available or not approved"));
+    }
+
+    private static PublicHelperResponse mapPublicHelper(ResultSet rs) throws SQLException {
+        long helperId = rs.getLong("id");
+        String catStr = rs.getString("category_names");
+        List<String> categories = catStr != null && !catStr.isBlank()
+                ? Arrays.asList(catStr.split(",\\s*"))
+                : List.of();
+        long size = rs.getLong("photo_size_bytes");
+        boolean complete = !rs.wasNull()
+                && size > 0
+                && rs.getString("photo_object_key") != null
+                && rs.getString("photo_media_type") != null;
+        String sha = complete ? rs.getString("photo_sha256") : null;
+        String version = ProfilePictureUrls.versionToken(sha);
+        String url = version != null ? ProfilePictureUrls.publicHelperPicture(helperId, sha) : null;
+
+        return new PublicHelperResponse(
+                helperId,
+                rs.getString("full_name"),
+                url,
+                version,
+                rs.getBigDecimal("rating_average"),
+                rs.getInt("rating_count"),
+                rs.getBigDecimal("acceptance_rate"),
+                categories
+        );
     }
 
     @Transactional(readOnly = true)

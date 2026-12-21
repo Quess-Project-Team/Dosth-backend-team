@@ -21,7 +21,16 @@ public final class HelperMobileDtos {
     public record Profile(long helperId, String fullName, String phone, String photoObjectKey,
             String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
             BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
-            OffsetDateTime updatedAt, String accountStatus) {}
+            OffsetDateTime updatedAt, String accountStatus,
+            boolean hasProfilePicture, String profilePictureVersion) {
+        public Profile(long helperId, String fullName, String phone, String photoObjectKey,
+                String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
+                BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
+                OffsetDateTime updatedAt, String accountStatus) {
+            this(helperId, fullName, phone, photoObjectKey, approvalStatus, kycStatus, ratingAverage,
+                    ratingCount, acceptanceRate, categories, createdAt, updatedAt, accountStatus, false, null);
+        }
+    }
 
     public record ProfileUpdate(@NotBlank @Size(max = 150) String fullName) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)

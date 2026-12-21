@@ -2,6 +2,17 @@ catalog:
   storage:
     root: ${DOSTH_CATALOG_UPLOAD_DIR:uploads/catalog}
 
+profile:
+  storage:
+    provider: ${PROFILE_STORAGE_PROVIDER:local}
+    root: ${DOSTH_PROFILE_UPLOAD_DIR:uploads/profile-pictures}
+    max-file-bytes: ${DOSTH_PROFILE_MAX_FILE_BYTES:5242880}
+    max-width: 4096
+    max-height: 4096
+    max-pixels: 16000000
+    output-size: 512
+    allowed-media-types: image/jpeg,image/png
+
 spring:
   servlet:
     multipart:
