@@ -157,6 +157,14 @@ public class CustomerBookingService {
                 .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BOOKING_FAILED", "Failed to retrieve created booking"));
     }
 
+    /** Enqueues the approved direct-assignment path even when automatic dispatch is disabled. */
+    @Transactional
+    public void requestDirectDispatch(long bookingId) {
+        if (dispatch == null) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                "DIRECT_DISPATCH_UNAVAILABLE", "Approved instant dispatch is not active");
+        dispatch.request(bookingId);
+    }
+
     @Transactional(readOnly = true)
     public CustomerBookingDetailResponse getBookingDetails(Long customerId, long bookingId) {
         validateActiveCustomer(customerId);

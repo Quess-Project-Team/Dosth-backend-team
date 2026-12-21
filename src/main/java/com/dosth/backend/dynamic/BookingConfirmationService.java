@@ -50,6 +50,11 @@ public class BookingConfirmationService {
     db.update("UPDATE bookings SET estimate_amount=? WHERE id=?",java.math.BigDecimal.valueOf(quote.breakdown().totalMinor(),2),booking.id());booking=bookings.getBookingDetails(customer,booking.id());
    }
    }else booking=nonHourly.create(customer,quote,context,definition);
+   if("DIRECT".equals(quote.assignmentMode())){
+    int pinned=db.update("UPDATE bookings SET assignment_mode='DIRECT',selected_helper_id=? WHERE id=? AND assignment_mode='AUTOMATIC' AND selected_helper_id IS NULL AND helper_id IS NULL AND status='SEARCHING'",quote.selectedHelperId(),booking.id());
+    if(pinned!=1)throw conflict("DIRECT_ASSIGNMENT_RACE","The booking could not preserve the quoted helper selection");
+    bookings.requestDirectDispatch(booking.id());
+   }
    if(booking.estimateAmount().movePointRight(2).longValueExact()!=quote.breakdown().totalMinor())throw conflict("QUOTE_STALE","Booking price changed; request a fresh quote");
    var pinned=json.readTree(row.get("rate_snapshot").toString());var stored=db.queryForMap("SELECT hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot FROM bookings WHERE id=?",booking.id());
    for(var entry:Map.of("hourlyRate","hourly_rate_snapshot","minimumHours","minimum_hours_snapshot","commissionPercent","commission_percent_snapshot").entrySet())if(pinned.path(entry.getKey()).decimalValue().compareTo((java.math.BigDecimal)stored.get(entry.getValue()))!=0)throw conflict("QUOTE_STALE","Booking rate snapshot changed; request a fresh quote");
