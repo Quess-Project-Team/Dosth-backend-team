@@ -27,7 +27,7 @@ public class CustomerPreviousHelpersController {
     public ResponseEntity<CustomerPageResponse<PreviousHelperResponse>> recentHelpers(
             @AuthenticationPrincipal Jwt customer,
             Authentication authentication,
-            @RequestParam(defaultValue = "RECENT") String sort,
+            @RequestParam(defaultValue = "RECENT") String filter,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         if (authentication == null || authentication.getAuthorities().stream()
@@ -44,6 +44,6 @@ public class CustomerPreviousHelpersController {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Invalid customer identity");
         }
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
-                .body(service.list(customerId, sort, page, size));
+                .body(service.list(customerId, filter, page, size));
     }
 }

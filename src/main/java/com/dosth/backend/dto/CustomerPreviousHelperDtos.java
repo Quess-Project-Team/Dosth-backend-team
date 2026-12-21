@@ -23,9 +23,18 @@ public final class CustomerPreviousHelperDtos {
             String profilePictureVersion,
             BigDecimal ratingAverage,
             int ratingCount,
+            boolean online,
+            boolean gpsFresh,
+            boolean bookingEligible,
+            List<String> eligibilityReasons,
+            List<EligibleCategory> eligibleCategories,
             OffsetDateTime lastBookingAt,
             LastCompletedService lastCompletedService,
             long completedBookingCount
     ) {
     }
+
+    public record EligibleCategory(Long categoryId, String categoryName, List<EligibleTask> tasks) {}
+
+    public record EligibleTask(Long taskId, String taskName, Long configurationId, int schemaVersion) {}
 }

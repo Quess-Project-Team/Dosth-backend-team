@@ -3,15 +3,25 @@ package com.dosth.backend.service;
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.dto.CustomerMobileDtos.CustomerPageResponse;
 import com.dosth.backend.dto.CustomerPreviousHelperDtos.LastCompletedService;
+import com.dosth.backend.dto.CustomerPreviousHelperDtos.EligibleCategory;
+import com.dosth.backend.dto.CustomerPreviousHelperDtos.EligibleTask;
 import com.dosth.backend.dto.CustomerPreviousHelperDtos.PreviousHelperResponse;
 import com.dosth.backend.dto.ProfilePictureUrls;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -54,22 +64,26 @@ public class CustomerPreviousHelpersService {
             """;
 
     private final JdbcTemplate jdbc;
+    private final HelperMobilePresenceStore presence;
+    private final HelperEligibilityService eligibility;
+    private final Clock clock;
 
-    public CustomerPreviousHelpersService(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+    public CustomerPreviousHelpersService(JdbcTemplate jdbc, HelperMobilePresenceStore presence,
+            HelperEligibilityService eligibility, @Qualifier("helperMobileClock") Clock clock) {
+        this.jdbc = jdbc; this.presence = presence; this.eligibility = eligibility; this.clock = clock;
     }
 
     @Transactional(readOnly = true)
-    public CustomerPageResponse<PreviousHelperResponse> list(long customerId, String sort, int page, int size) {
+    public CustomerPageResponse<PreviousHelperResponse> list(long customerId, String filter, int page, int size) {
         if (page < 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Page must not be negative");
         }
         if (size < 1 || size > 100) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SIZE", "Size must be between 1 and 100");
         }
-        String normalizedSort = sort == null || sort.isBlank() ? "RECENT" : sort.trim().toUpperCase(java.util.Locale.ROOT);
-        if (!List.of("RECENT", "TOP_RATED").contains(normalizedSort)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SORT", "Sort must be RECENT or TOP_RATED");
+        String normalizedFilter = filter == null || filter.isBlank() ? "RECENT" : filter.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!List.of("RECENT", "TOP_RATED", "AVAILABLE_NOW").contains(normalizedFilter)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "Filter must be RECENT, TOP_RATED or AVAILABLE_NOW");
         }
         if (!Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND role = 'CUSTOMER' AND status = 'ACTIVE')",
@@ -77,17 +91,39 @@ public class CustomerPreviousHelpersService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ACTIVE_CUSTOMER_REQUIRED", "An active customer account is required");
         }
 
-        List<PreviousHelperResponse> helpers = jdbc.query(HISTORY_SQL,
-                (rs, rowNum) -> map(rs), customerId);
+        List<PreviousHelperResponse> history = jdbc.query(HISTORY_SQL, (rs, rowNum) -> map(rs), customerId);
+        Instant now = clock.instant();
+        Map<Long, HelperMobilePresenceStore.Presence> live = presence.readAll(
+                history.stream().map(PreviousHelperResponse::id).toList(), now);
+        Map<Long, List<EligibleCategory>> eligibleCategories = eligibleCategories(history.stream()
+                .map(PreviousHelperResponse::id).toList(), now);
+        List<PreviousHelperResponse> helpers = new ArrayList<>(history.size());
+        for (PreviousHelperResponse helper : history) {
+            HelperMobilePresenceStore.Presence state = live.getOrDefault(helper.id(),
+                    new HelperMobilePresenceStore.Presence(false, null, null));
+            boolean fresh = state.online() && state.location() != null && state.location().freshUntil().isAfter(now);
+            HelperEligibilityService.Eligibility helperEligibility = eligibility.check(helper.id());
+            List<EligibleCategory> categories = eligibleCategories.getOrDefault(helper.id(), List.of());
+            List<String> reasons = new ArrayList<>(helperEligibility.reasons());
+            if (!state.online()) reasons.add("OFFLINE");
+            if (state.online() && !fresh) reasons.add("LOCATION_STALE");
+            if (categories.isEmpty()) reasons.add("NO_ELIGIBLE_TASKS");
+            boolean canBook = helperEligibility.eligible() && fresh && !categories.isEmpty();
+            helpers.add(new PreviousHelperResponse(helper.id(), helper.fullName(), helper.profilePictureUrl(),
+                    helper.profilePictureVersion(), helper.ratingAverage(), helper.ratingCount(), state.online(),
+                    fresh, canBook, List.copyOf(reasons), categories, helper.lastBookingAt(),
+                    helper.lastCompletedService(), helper.completedBookingCount()));
+        }
         Comparator<PreviousHelperResponse> recent = Comparator
                 .comparing(PreviousHelperResponse::lastBookingAt, Comparator.nullsLast(Comparator.reverseOrder()))
                 .thenComparing(PreviousHelperResponse::id);
-        Comparator<PreviousHelperResponse> ordering = normalizedSort.equals("TOP_RATED")
+        Comparator<PreviousHelperResponse> ordering = normalizedFilter.equals("TOP_RATED")
                 ? Comparator.comparing(PreviousHelperResponse::ratingAverage,
                                 Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(PreviousHelperResponse::ratingCount, Comparator.reverseOrder())
                         .thenComparing(recent)
                 : recent;
+        if (normalizedFilter.equals("AVAILABLE_NOW")) helpers.removeIf(helper -> !helper.bookingEligible());
         helpers.sort(ordering);
 
         long total = helpers.size();
@@ -100,15 +136,53 @@ public class CustomerPreviousHelpersService {
                 page == 0, page >= totalPages - 1);
     }
 
+    private Map<Long, List<EligibleCategory>> eligibleCategories(List<Long> helperIds, Instant now) {
+        List<Long> ids = helperIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        String marks = ids.stream().map(ignored -> "?").collect(Collectors.joining(","));
+        String sql = """
+                SELECT hc.helper_id,c.id AS category_id,c.name AS category_name,t.id AS task_id,t.name AS task_name,
+                       sc.id AS configuration_id,r.schema_version
+                FROM helper_categories hc
+                JOIN categories c ON c.id=hc.category_id AND c.active
+                JOIN tasks t ON t.category_id=c.id AND t.active
+                JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
+                JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                    AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
+                    AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
+                    AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
+                WHERE hc.helper_id IN (""" + marks + ") ORDER BY hc.helper_id,c.id,t.id";
+        List<Object> args = new ArrayList<>(); args.add(now.toString()); args.add(now.toString()); args.addAll(ids);
+        record TaskRow(long helperId,long categoryId,String categoryName,long taskId,String taskName,long configurationId,int schemaVersion){}
+        List<TaskRow> rows = jdbc.query(sql, (rs,n) -> new TaskRow(rs.getLong("helper_id"), rs.getLong("category_id"),
+                rs.getString("category_name"), rs.getLong("task_id"), rs.getString("task_name"),
+                rs.getLong("configuration_id"), rs.getInt("schema_version")), args.toArray());
+        Map<Long,Map<Long,List<EligibleTask>>> grouped = new LinkedHashMap<>();
+        Map<Long,Map<Long,String>> names = new HashMap<>();
+        for (TaskRow row : rows) {
+            grouped.computeIfAbsent(row.helperId(), ignored -> new LinkedHashMap<>())
+                    .computeIfAbsent(row.categoryId(), ignored -> new ArrayList<>())
+                    .add(new EligibleTask(row.taskId(),row.taskName(),row.configurationId(),row.schemaVersion()));
+            names.computeIfAbsent(row.helperId(), ignored -> new HashMap<>()).put(row.categoryId(), row.categoryName());
+        }
+        Map<Long,List<EligibleCategory>> result = new LinkedHashMap<>();
+        grouped.forEach((helper,categories) -> {
+            List<EligibleCategory> values = new ArrayList<>();
+            categories.forEach((category,tasks) -> values.add(new EligibleCategory(category,names.get(helper).get(category),List.copyOf(tasks))));
+            result.put(helper,List.copyOf(values));
+        });
+        return result;
+    }
+
     private PreviousHelperResponse map(ResultSet rs) throws SQLException {
         long id = rs.getLong("helper_id");
         long photoSize = rs.getLong("photo_size_bytes");
         boolean completePicture = !rs.wasNull() && photoSize > 0
                 && rs.getString("photo_object_key") != null
                 && rs.getString("photo_media_type") != null;
-        String version = completePicture ? ProfilePictureUrls.versionToken(rs.getString("photo_sha256")) : null;
         boolean publiclyVisible = "ACTIVE".equals(rs.getString("account_status"))
                 && "APPROVED".equals(rs.getString("approval_status"));
+        String version = completePicture && publiclyVisible ? ProfilePictureUrls.versionToken(rs.getString("photo_sha256")) : null;
         String pictureUrl = publiclyVisible && version != null
                 ? ProfilePictureUrls.publicHelperPicture(id, rs.getString("photo_sha256")) : null;
         return new PreviousHelperResponse(
@@ -118,6 +192,11 @@ public class CustomerPreviousHelpersService {
                 version,
                 rs.getBigDecimal("rating_average"),
                 rs.getInt("rating_count"),
+                false,
+                false,
+                false,
+                List.of("PRESENCE_NOT_LOADED"),
+                List.of(),
                 rs.getObject("last_booking_at", OffsetDateTime.class),
                 new LastCompletedService(rs.getLong("category_id"), rs.getString("category_name"),
                         longs(rs.getArray("task_ids")), strings(rs.getArray("task_names"))),
