@@ -84,6 +84,24 @@ public class CustomerCatalogRepository {
         return jdbc.query(sql, (rs, rowNum) -> mapTaskItem(rs), categoryId);
     }
 
+    /** Published instant tasks for a helper's current category association. */
+    public List<TaskItemResponse> listEligibleTasksForHelper(Long categoryId, Long helperId) {
+        String sql = """
+            SELECT DISTINCT t.id,t.category_id,t.name,t.description,t.active,t.image_sha256,t.display_order
+            FROM tasks t
+            JOIN categories c ON c.id=t.category_id AND c.active
+            JOIN helper_categories hc ON hc.category_id=c.id AND hc.helper_id=?
+            JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
+            JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
+                AND (r.effective_from IS NULL OR r.effective_from<=now())
+                AND (r.effective_until IS NULL OR r.effective_until>now())
+            WHERE t.category_id=? AND t.active
+            ORDER BY t.display_order ASC,t.id ASC
+            """;
+        return jdbc.query(sql,(rs,rowNum)->mapTaskItem(rs),helperId,categoryId);
+    }
+
     private CategoryItemResponse mapCategoryItem(ResultSet rs) throws SQLException {
         long id = rs.getLong("id");
         return new CategoryItemResponse(
