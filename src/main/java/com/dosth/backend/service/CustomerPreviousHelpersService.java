@@ -121,7 +121,9 @@ public class CustomerPreviousHelpersService {
         for (PreviousHelperResponse helper : history) {
             HelperMobilePresenceStore.Presence state = live.getOrDefault(helper.id(),
                     new HelperMobilePresenceStore.Presence(false, null, null));
-            boolean fresh = state.online() && state.location() != null && state.location().freshUntil().isAfter(now);
+            boolean fresh = state.online() && state.location() != null
+                    && !state.location().capturedAt().isAfter(now)
+                    && state.location().freshUntil().isAfter(now);
             HelperEligibilityService.Eligibility helperEligibility = eligibility.check(helper.id());
             List<EligibleCategory> categories = eligibleCategories.getOrDefault(helper.id(), List.of());
             List<String> reasons = new ArrayList<>(helperEligibility.reasons());
