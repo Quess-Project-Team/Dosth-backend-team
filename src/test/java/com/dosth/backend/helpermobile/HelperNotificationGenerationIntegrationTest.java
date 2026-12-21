@@ -17,9 +17,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class HelperNotificationGenerationIntegrationTest {
     @DynamicPropertySource static void lifecyclePolicy(DynamicPropertyRegistry r){
-        HelperWorkflowTestMigrations.configure(r,HelperWorkflowTestMigrations.SCHEMA+"_ng");
+        HelperWorkflowTestMigrations.configureCurrent(r,HelperWorkflowTestMigrations.SCHEMA+"_ng");
         BookingReassignmentIntegrationTest.approvedPolicy(r);
-        r.add("spring.flyway.locations",()->"classpath:db/migration");
         r.add("helper.workflows.fanout.enabled",()->true);
         r.add("helper.workflows.max-attempts",()->5);r.add("helper.workflows.offer-timeout",()->"30s");
         r.add("helper.messaging.enabled",()->true);r.add("helper.messaging.consumer-enabled",()->false);

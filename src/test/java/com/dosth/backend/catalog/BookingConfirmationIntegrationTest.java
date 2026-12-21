@@ -5,6 +5,7 @@ import com.dosth.backend.admin.AdminTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import java.math.BigDecimal;
@@ -15,17 +16,33 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @TestPropertySource(properties={"dynamic.booking.quote-policy-approved=true","dynamic.booking.quote-ttl=PT5M","dynamic.booking.pricing-approved=true","dynamic.booking.confirmation-policy-approved=true","helper.workflows.enabled=true","helper.workflows.policy-approved=true","helper.workflows.automatic-dispatch=true","helper.workflows.radius-meters=5000","helper.workflows.radius-expansion=2","helper.workflows.batch-size=10","helper.workflows.max-attempts=3","helper.workflows.offer-timeout=60s","helper.workflows.travel-buffer=15m","helper.workflows.scheduled-lead-time=24h","helper.workflows.overtime-timeout=5m","spring.rabbitmq.listener.simple.auto-startup=false"})
 class BookingConfirmationIntegrationTest extends CatalogApiTestSupport {
- @Autowired BookingQuoteService quotes;@Autowired BookingConfirmationService confirmations;@Autowired ServiceConfigurationManagement configs;@MockitoSpyBean CustomerBookingService legacy;@MockitoSpyBean DynamicBookingClock time;
+ @Autowired BookingQuoteService quotes;@Autowired BookingConfirmationService confirmations;@Autowired ServiceConfigurationManagement configs;@MockitoBean DirectBookingEligibility directEligibility;@MockitoSpyBean CustomerBookingService legacy;@MockitoSpyBean DynamicBookingClock time;
  record Fixture(long customer,String token,BookingQuoteService.Quote quote){}
+ record DirectFixture(long customer,String token,BookingQuoteService.Quote quote,long selectedHelper){}
  private Fixture fixture() throws Exception{
   long c=category(true),t=task(c,true);configs.draft(admin,c,t,new ServiceConfigurationManagement.Draft("HOURLY",json.readTree("{\"currency\":\"INR\",\"duration\":{\"minimum\":1,\"maximum\":4,\"step\":0.5,\"defaultValue\":1,\"unitLabel\":\"hours\"},\"fields\":[]}"),true,false,null,null,0));long rev=db.queryForObject("SELECT r.id FROM service_configuration_revisions r JOIN service_configurations s ON s.id=r.configuration_id WHERE s.task_id=?",Long.class,t);configs.publish(admin,c,t,rev,1);
   long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE");String bearer=AdminTestSupport.generateToken(encoder,issuer,appAudience,customer,"CUSTOMER");var draft=json.readTree("{\"categoryId\":"+c+",\"taskId\":"+t+",\"schemaVersion\":1,\"durationHours\":1.5,\"fieldValues\":{}}");return new Fixture(customer,bearer,quotes.create(customer,new BookingQuoteService.Request(draft,"INSTANT","Isolated address",new BigDecimal("20"),new BigDecimal("85"),null,null)));
+ }
+ private DirectFixture directFixture() throws Exception {
+  long c=category(true),t=task(c,true);configs.draft(admin,c,t,new ServiceConfigurationManagement.Draft("HOURLY",json.readTree("{\"currency\":\"INR\",\"duration\":{\"minimum\":1,\"maximum\":4,\"step\":0.5,\"defaultValue\":1,\"unitLabel\":\"hours\"},\"fields\":[]}"),true,false,null,null,0));long rev=db.queryForObject("SELECT r.id FROM service_configuration_revisions r JOIN service_configurations s ON s.id=r.configuration_id WHERE s.task_id=?",Long.class,t);configs.publish(admin,c,t,rev,1);
+  long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE"),helper=AdminTestSupport.createHelperUser(db,"APPROVED");db.update("INSERT INTO helper_categories(helper_id,category_id) VALUES (?,?)",helper,c);
+  String bearer=AdminTestSupport.generateToken(encoder,issuer,appAudience,customer,"CUSTOMER");var draft=json.readTree("{\"categoryId\":"+c+",\"taskId\":"+t+",\"schemaVersion\":1,\"durationHours\":1.5,\"fieldValues\":{}}");
+  return new DirectFixture(customer,bearer,quotes.create(customer,new BookingQuoteService.Request(draft,"INSTANT","Isolated direct address",new BigDecimal("20"),new BigDecimal("85"),null,null,"DIRECT",helper)),helper);
  }
  @Test void confirmationReusesBookingAndDurableDispatchAndReturnsOriginalReceipt() throws Exception{
   var f=fixture();String body="{\"quoteId\":\""+f.quote().quoteId()+"\",\"idempotencyKey\":\"stable-key\"}";
   var first=api.perform(post("/api/v1/bookings/confirm").header("Authorization","Bearer "+f.token()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn();
   var second=api.perform(post("/api/v1/bookings/confirm").header("Authorization","Bearer "+f.token()).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn();assertThat(second.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());long id=json.readTree(first.getResponse().getContentAsString()).path("bookingId").asLong();
   assertThat(db.queryForObject("SELECT count(*) FROM booking_items WHERE booking_id=?",Integer.class,id)).isEqualTo(1);assertThat(db.queryForObject("SELECT count(*) FROM booking_events WHERE booking_id=? AND event_type='booking.created'",Integer.class,id)).isEqualTo(1);assertThat(db.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id=? AND event_type='dispatch.work'",Integer.class,id)).isGreaterThanOrEqualTo(1);assertThat(db.queryForObject("SELECT state FROM dynamic_booking_quotes WHERE id=?",String.class,UUID.fromString(f.quote().quoteId()))).isEqualTo("CONSUMED");verify(legacy,times(1)).createBooking(eq(f.customer()),any());
+ }
+ @Test void directConfirmationRetainsTheQuotedHelperSeparatelyFromTheAcceptedHelper() throws Exception {
+  var f=directFixture();String body="{\"quoteId\":\""+f.quote().quoteId()+"\",\"idempotencyKey\":\"direct-helper-selection\"}";
+  var response=api.perform(post("/api/v1/bookings/confirm").header("Authorization","Bearer "+f.token()).contentType(MediaType.APPLICATION_JSON).content(body))
+      .andExpect(status().isOk()).andReturn();long id=json.readTree(response.getResponse().getContentAsString()).path("bookingId").asLong();
+  var stored=db.queryForMap("SELECT assignment_mode,selected_helper_id,helper_id FROM bookings WHERE id=?",id);
+  assertThat(stored.get("assignment_mode")).isEqualTo("DIRECT");assertThat(((Number)stored.get("selected_helper_id")).longValue()).isEqualTo(f.selectedHelper());assertThat(stored.get("helper_id")).isNull();
+  var context=json.readTree(db.queryForObject("SELECT context_snapshot FROM dynamic_booking_quotes WHERE id=?",String.class,UUID.fromString(f.quote().quoteId())));
+  assertThat(context.path("selectedHelperId").asLong()).isEqualTo(f.selectedHelper());verify(legacy,times(1)).createBooking(eq(f.customer()),any());
  }
  @Test void failedTransactionLeavesQuoteReusableAndNoBooking() throws Exception{
   var f=fixture();long before=db.queryForObject("SELECT count(*) FROM bookings",Long.class);doAnswer(call->{call.callRealMethod();throw new IllegalStateException("Synthetic post-create failure");}).when(legacy).createBooking(eq(f.customer()),any());

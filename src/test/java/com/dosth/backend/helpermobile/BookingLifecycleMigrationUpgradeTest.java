@@ -21,8 +21,7 @@ import static org.assertj.core.api.Assertions.*;
 class BookingLifecycleMigrationUpgradeTest {
     @org.springframework.test.context.DynamicPropertySource
     static void isolated(org.springframework.test.context.DynamicPropertyRegistry registry) {
-        HelperWorkflowTestMigrations.configure(registry, "p8_migration_" + UUID.randomUUID().toString().replace("-", ""));
-        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        HelperWorkflowTestMigrations.configureCurrent(registry, "p8_migration_" + UUID.randomUUID().toString().replace("-", ""));
         registry.add("spring.flyway.init-sqls", () -> java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
     }
     @Autowired Environment environment;
@@ -76,6 +75,38 @@ class BookingLifecycleMigrationUpgradeTest {
         var jdbc=new JdbcTemplate(ds);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('13','14','15')",Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='job_sessions' AND column_name IN ('otp_last_issued_at','otp_issue_window_started_at','otp_issue_count')",Integer.class,schema)).isEqualTo(3);
+    }
+
+    @Test void upgradesV23BookingRowsToV24WithoutChangingAutomaticAssignmentDefaults() {
+        String original=environment.getRequiredProperty("spring.datasource.url");
+        String schema="direct_booking_v23_"+UUID.randomUUID().toString().replace("-","");
+        String url=original.contains("currentSchema=")?original.replaceAll("currentSchema=[^&]+","currentSchema="+schema+",public")
+                :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";
+        var ds=new DriverManagerDataSource(url,environment.getProperty("spring.datasource.username"),environment.getProperty("spring.datasource.password"));
+        Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).target("23").load().migrate();
+        var jdbc=new JdbcTemplate(ds);
+        long customer=jdbc.queryForObject("INSERT INTO users(phone,role) VALUES ('synthetic-v23-c','CUSTOMER') RETURNING id",Long.class);
+        long helper=jdbc.queryForObject("INSERT INTO users(phone,role) VALUES ('synthetic-v23-h','HELPER') RETURNING id",Long.class);
+        jdbc.update("INSERT INTO helper_profiles(user_id,full_name,approval_status) VALUES (?,'Synthetic V23 Helper','APPROVED')",helper);
+        long category=jdbc.queryForObject("INSERT INTO categories(name) VALUES ('Synthetic V23 Category') RETURNING id",Long.class);
+        long booking=jdbc.queryForObject("""
+                INSERT INTO bookings(customer_id,helper_id,category_id,booking_type,status,address_text,service_location,
+                    estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot,estimate_amount)
+                VALUES (?,NULL,?,'INSTANT','SEARCHING','Synthetic V23',ST_SetSRID(ST_MakePoint(85,20),4326)::geography,1,300,1,10,300)
+                RETURNING id
+                """,Long.class,customer,category);
+        var v23=jdbc.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version='23'");
+        var result=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().migrate();
+        assertThat(result.migrationsExecuted).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version='23'")).isEqualTo(v23);
+        assertThat(jdbc.queryForObject("SELECT assignment_mode FROM bookings WHERE id=?",String.class,booking)).isEqualTo("AUTOMATIC");
+        assertThat(jdbc.queryForObject("SELECT selected_helper_id FROM bookings WHERE id=?",Long.class,booking)).isNull();
+        assertThatThrownBy(()->jdbc.update("UPDATE bookings SET assignment_mode='DIRECT' WHERE id=?",booking))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        jdbc.update("UPDATE bookings SET assignment_mode='DIRECT',selected_helper_id=? WHERE id=?",helper,booking);
+        assertThat(jdbc.queryForObject("SELECT helper_id FROM bookings WHERE id=?",Long.class,booking)).isNull();
+        assertThat(jdbc.queryForObject("SELECT selected_helper_id FROM bookings WHERE id=?",Long.class,booking)).isEqualTo(helper);
+        Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().validate();
     }
 
     private static List<String> expectedMigrationVersions() throws Exception {

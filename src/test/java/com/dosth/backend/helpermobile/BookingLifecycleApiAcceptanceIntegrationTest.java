@@ -43,8 +43,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class BookingLifecycleApiAcceptanceIntegrationTest {
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r) {
         CustomerBookingDispatchIntegrationTest.isolated(r);
-        HelperWorkflowTestMigrations.configure(r, HelperWorkflowTestMigrations.SCHEMA + "_http_acceptance");
-        r.add("spring.flyway.locations", () -> "classpath:db/migration");
+        HelperWorkflowTestMigrations.configureCurrent(r, HelperWorkflowTestMigrations.SCHEMA + "_http_acceptance");
         r.add("helper.messaging.namespace", () -> "dosth.helper-mobile.test_http_" + HelperWorkflowTestMigrations.SCHEMA);
         r.add("spring.flyway.init-sqls", () -> List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         r.add("helper.workflows.fanout.enabled", () -> true);

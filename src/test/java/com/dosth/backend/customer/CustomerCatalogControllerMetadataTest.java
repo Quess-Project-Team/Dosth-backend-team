@@ -79,7 +79,7 @@ class CustomerCatalogControllerMetadataTest {
 
     @Test
     void getCategoryTasksPreservesLegacyFieldsAndExposesMediaMetadata() throws Exception {
-        when(catalogService.listTasks(12L)).thenReturn(List.of(
+        when(catalogService.listTasks(12L, null)).thenReturn(List.of(
                 new TaskItemResponse(
                         101L,
                         12L,
@@ -114,8 +114,8 @@ class CustomerCatalogControllerMetadataTest {
 
     @Test
     void getCategoryTasksReturnsEmptyArrayAndHandlesMissingCategory() throws Exception {
-        when(catalogService.listTasks(1L)).thenReturn(List.of());
-        when(catalogService.listTasks(999L))
+        when(catalogService.listTasks(1L, null)).thenReturn(List.of());
+        when(catalogService.listTasks(999L, null))
                 .thenThrow(new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", "Category not found"));
 
         mockMvc.perform(get("/api/v1/categories/1/tasks"))

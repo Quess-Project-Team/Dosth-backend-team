@@ -25,8 +25,9 @@ public class CustomerCatalogController {
     }
 
     @GetMapping("/{id}/tasks")
-    public ResponseEntity<List<TaskItemResponse>> listTasks(@PathVariable Long id) {
-        return ResponseEntity.ok(catalogService.listTasks(id));
+    public ResponseEntity<List<TaskItemResponse>> listTasks(@PathVariable Long id,
+            @RequestParam(required = false) Long helperId) {
+        return ResponseEntity.ok(catalogService.listTasks(id, helperId));
     }
 
     @GetMapping("/{id}/form-config")

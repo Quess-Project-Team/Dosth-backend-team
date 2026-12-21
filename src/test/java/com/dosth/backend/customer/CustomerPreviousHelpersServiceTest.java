@@ -1,0 +1,135 @@
+package com.dosth.backend.customer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.dosth.backend.dto.HelperMobileDtos.Location;
+import com.dosth.backend.service.CustomerPreviousHelpersService;
+import com.dosth.backend.service.HelperEligibilityService;
+import com.dosth.backend.service.HelperMobilePresenceStore;
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+class CustomerPreviousHelpersServiceTest {
+    private static final Instant NOW = Instant.parse("2026-12-21T09:00:00Z");
+
+    @Test void topRatedFilterUsesServerOrderingAndPagination() {
+        FixtureJdbc jdbc = new FixtureJdbc(false);
+        HelperMobilePresenceStore presence = mock(HelperMobilePresenceStore.class);
+        when(presence.readAll(anyCollection(), eq(NOW))).thenReturn(Map.of());
+        var service = service(jdbc, presence, mock(HelperEligibilityService.class));
+
+        var page = service.list(41, "TOP_RATED", 2, 5);
+
+        assertThat(jdbc.historySql).contains("ORDER BY hp.rating_average DESC NULLS LAST")
+                .contains("LIMIT ? OFFSET ?");
+        assertThat(jdbc.historyArgs).containsExactly(41L, 5, 10L);
+        assertThat(page.content()).isEmpty();
+        assertThat(page.totalElements()).isEqualTo(21);
+        assertThat(page.totalPages()).isEqualTo(5);
+        assertThat(page.first()).isFalse();
+        assertThat(page.last()).isFalse();
+    }
+
+    @Test void futureGpsIsNotReportedFreshOrIncludedByAvailableNow() throws Exception {
+        FixtureJdbc jdbc = new FixtureJdbc(true);
+        HelperMobilePresenceStore presence = mock(HelperMobilePresenceStore.class);
+        Location futureLocation = new Location(20, 85, 5, NOW.plusSeconds(1), NOW, NOW.plusSeconds(121));
+        var state = new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(120), futureLocation);
+        when(presence.readAll(anyCollection(), eq(NOW))).thenReturn(Map.of(7L, state));
+        HelperEligibilityService eligibility = mock(HelperEligibilityService.class);
+        when(eligibility.check(7L)).thenReturn(new HelperEligibilityService.Eligibility(true, List.of()));
+        var service = service(jdbc, presence, eligibility);
+
+        var available = service.list(41, "AVAILABLE_NOW", 0, 10);
+        var recent = service.list(41, "RECENT", 0, 10);
+
+        assertThat(available.content()).isEmpty();
+        assertThat(available.totalElements()).isZero();
+        assertThat(recent.content()).hasSize(1);
+        assertThat(recent.content().getFirst().gpsFresh()).isFalse();
+        assertThat(recent.content().getFirst().bookingEligible()).isFalse();
+        assertThat(recent.content().getFirst().eligibilityReasons()).contains("LOCATION_STALE");
+    }
+
+    private static CustomerPreviousHelpersService service(FixtureJdbc jdbc,
+            HelperMobilePresenceStore presence, HelperEligibilityService eligibility) {
+        return new CustomerPreviousHelpersService(jdbc, presence, eligibility,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static final class FixtureJdbc extends JdbcTemplate {
+        private final boolean includeRows;
+        private String historySql;
+        private Object[] historyArgs;
+
+        private FixtureJdbc(boolean includeRows) {
+            this.includeRows = includeRows;
+        }
+
+        @Override public <T> T queryForObject(String sql, Class<T> type, Object... args) {
+            Object value = sql.startsWith("SELECT EXISTS") ? Boolean.TRUE : Long.valueOf(21);
+            return type.cast(value);
+        }
+
+        @Override public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
+            historySql = sql;
+            historyArgs = args;
+            if (!includeRows) return List.of();
+            try {
+                return List.of(mapper.mapRow(sql.startsWith("SELECT hc.helper_id") ? taskRow() : historyRow(), 0));
+            } catch (SQLException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        private static ResultSet historyRow() throws SQLException {
+            ResultSet row = mock(ResultSet.class);
+            when(row.getLong("helper_id")).thenReturn(7L);
+            when(row.getLong("photo_size_bytes")).thenReturn(0L);
+            when(row.wasNull()).thenReturn(false);
+            when(row.getString("full_name")).thenReturn("Previous Helper");
+            when(row.getString("account_status")).thenReturn("ACTIVE");
+            when(row.getString("approval_status")).thenReturn("APPROVED");
+            when(row.getBigDecimal("rating_average")).thenReturn(new java.math.BigDecimal("4.8"));
+            when(row.getInt("rating_count")).thenReturn(7);
+            when(row.getLong("category_id")).thenReturn(3L);
+            when(row.getString("category_name")).thenReturn("Cleaning");
+            Array ids = mock(Array.class);
+            when(ids.getArray()).thenReturn(new Object[]{11L});
+            when(row.getArray("task_ids")).thenReturn(ids);
+            Array names = mock(Array.class);
+            when(names.getArray()).thenReturn(new Object[]{"Deep clean"});
+            when(row.getArray("task_names")).thenReturn(names);
+            when(row.getObject(eq("last_booking_at"), eq(OffsetDateTime.class)))
+                    .thenReturn(NOW.atOffset(ZoneOffset.UTC));
+            when(row.getLong("completed_booking_count")).thenReturn(2L);
+            return row;
+        }
+
+        private static ResultSet taskRow() throws SQLException {
+            ResultSet row = mock(ResultSet.class);
+            when(row.getLong("helper_id")).thenReturn(7L);
+            when(row.getLong("category_id")).thenReturn(3L);
+            when(row.getString("category_name")).thenReturn("Cleaning");
+            when(row.getLong("task_id")).thenReturn(11L);
+            when(row.getString("task_name")).thenReturn("Deep clean");
+            when(row.getLong("configuration_id")).thenReturn(19L);
+            when(row.getInt("schema_version")).thenReturn(1);
+            return row;
+        }
+    }
+}

@@ -1,0 +1,133 @@
+package com.dosth.backend.dynamic;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.CustomerMobileDtos.CategoryFormConfigResponse;
+import com.dosth.backend.promotions.PromotionalDiscounts;
+import com.dosth.backend.repository.CustomerCatalogRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.env.Environment;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** Direct quote contract checks use only mocks and an in-memory JDBC stub. */
+class BookingQuoteDirectAssignmentTest {
+    private static final Instant NOW = Instant.parse("2026-12-21T09:00:00Z");
+    private static final long CUSTOMER = 7;
+    private static final long SELECTED_HELPER = 91;
+    private static final BigDecimal LATITUDE = new BigDecimal("20.001");
+    private static final BigDecimal LONGITUDE = new BigDecimal("85.001");
+
+    @Test
+    void instantDirectQuoteValidatesAndPersistsTheSelectedHelper() throws Exception {
+        QuoteJdbc jdbc = new QuoteJdbc();
+        DirectBookingEligibility eligibility = mock(DirectBookingEligibility.class);
+        DynamicPricingEngine pricing = mock(DynamicPricingEngine.class);
+        when(pricing.price(eq(3L), eq("HOURLY"), any(JsonNode.class), any(JsonNode.class)))
+                .thenReturn(new DynamicPricingEngine.Price("INR", 30000, 0, 0, 0, 30000, List.of()));
+        CustomerCatalogRepository catalog = mock(CustomerCatalogRepository.class);
+        when(catalog.getCategoryFormConfig(3L)).thenReturn(java.util.Optional.of(
+                new CategoryFormConfigResponse(3L, "Cleaning", new BigDecimal("300.00"),
+                        BigDecimal.ONE, BigDecimal.TEN, true, true)));
+
+        ObjectMapper json = new ObjectMapper();
+        BookingQuoteService service = service(jdbc, eligibility, pricing, catalog, json, environment());
+        BookingQuoteService.Quote quote = service.create(CUSTOMER, request("INSTANT", "DIRECT", SELECTED_HELPER, null));
+
+        assertThat(quote.assignmentMode()).isEqualTo("DIRECT");
+        assertThat(quote.selectedHelperId()).isEqualTo(SELECTED_HELPER);
+        verify(eligibility).requireEligible(eq(SELECTED_HELPER), eq(3L), eq(11L), eq(19L),
+                eq(LATITUDE), eq(LONGITUDE), eq(BigDecimal.ONE), eq(NOW));
+        JsonNode context = json.readTree(jdbc.savedContext);
+        assertThat(context.path("assignmentMode").asText()).isEqualTo("DIRECT");
+        assertThat(context.path("selectedHelperId").asLong()).isEqualTo(SELECTED_HELPER);
+    }
+
+    @Test
+    void scheduledDirectQuoteReturnsStructuredUnsupportedError() {
+        BookingQuoteService service = service(new QuoteJdbc(), mock(DirectBookingEligibility.class),
+                mock(DynamicPricingEngine.class), mock(CustomerCatalogRepository.class), new ObjectMapper(), environment());
+
+        assertThatThrownBy(() -> service.create(CUSTOMER,
+                request("SCHEDULED", "DIRECT", SELECTED_HELPER, NOW.plusSeconds(3600))))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("DIRECT_SCHEDULED_UNSUPPORTED"));
+    }
+
+    @Test
+    void directRequiresSelectedHelperAndAutomaticRejectsOne() {
+        BookingQuoteService service = service(new QuoteJdbc(), mock(DirectBookingEligibility.class),
+                mock(DynamicPricingEngine.class), mock(CustomerCatalogRepository.class), new ObjectMapper(), environment());
+
+        assertThatThrownBy(() -> service.create(CUSTOMER, request("INSTANT", "DIRECT", null, null)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("INVALID_SELECTED_HELPER"));
+        assertThatThrownBy(() -> service.create(CUSTOMER, request("INSTANT", "AUTOMATIC", SELECTED_HELPER, null)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("SELECTED_HELPER_NOT_ALLOWED"));
+    }
+
+    private static BookingQuoteService service(JdbcTemplate jdbc, DirectBookingEligibility eligibility,
+            DynamicPricingEngine pricing, CustomerCatalogRepository catalog, ObjectMapper json,
+            Environment environment) {
+        return new BookingQuoteService(jdbc, json, environment, pricing, new DynamicFieldValidation(), catalog,
+                new DynamicBookingClock(Clock.fixed(NOW, ZoneOffset.UTC)), mock(PromotionalDiscounts.class), eligibility);
+    }
+
+    private static MockEnvironment environment() {
+        return new MockEnvironment().withProperty("dynamic.booking.quote-policy-approved", "true")
+                .withProperty("dynamic.booking.quote-ttl", "PT15M");
+    }
+
+    private static BookingQuoteService.Request request(String bookingMode, String assignmentMode,
+            Long selectedHelperId, Instant scheduledAt) {
+        ObjectMapper json = new ObjectMapper();
+        JsonNode draft = json.createObjectNode().put("categoryId", 3).put("taskId", 11)
+                .put("schemaVersion", 1).put("durationHours", 1).set("fieldValues", json.createObjectNode());
+        return new BookingQuoteService.Request(draft, bookingMode, "12 Test Road", LATITUDE, LONGITUDE,
+                scheduledAt, null, assignmentMode, selectedHelperId);
+    }
+
+    private static final class QuoteJdbc extends JdbcTemplate {
+        private String savedContext;
+
+        @Override
+        public <T> List<T> queryForList(String sql, Class<T> elementType, Object... args) {
+            if (sql.contains("FROM users WHERE id=? AND role='CUSTOMER'")) {
+                return List.of(elementType.cast(CUSTOMER));
+            }
+            throw new AssertionError("Unexpected typed SQL in quote unit test: " + sql);
+        }
+
+        @Override
+        public List<Map<String, Object>> queryForList(String sql, Object... args) {
+            if (sql.contains("SELECT s.id AS configuration_id")) {
+                return List.of(Map.of("configuration_id", 19L, "id", 21L, "schema_version", 1,
+                        "supports_instant", true, "definition", "{\"fields\":[]}", "pricing_model", "HOURLY"));
+            }
+            if (sql.contains("SELECT id,effective_from FROM category_rates")) return List.of();
+            throw new AssertionError("Unexpected SQL in quote unit test: " + sql);
+        }
+
+        @Override
+        public int update(String sql, Object... args) {
+            if (sql.contains("INSERT INTO dynamic_booking_quotes")) {
+                savedContext = (String) args[6];
+                return 1;
+            }
+            throw new AssertionError("Unexpected update in quote unit test: " + sql);
+        }
+    }
+}
