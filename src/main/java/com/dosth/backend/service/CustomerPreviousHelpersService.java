@@ -62,6 +62,14 @@ public class CustomerPreviousHelpersService {
             JOIN users u ON u.id = hp.user_id
             WHERE r.helper_rank = 1
             """;
+    private static final String COUNT_SQL = """
+            SELECT count(DISTINCT b.helper_id)
+            FROM bookings b
+            JOIN job_sessions js ON js.booking_id=b.id AND js.ended_at IS NOT NULL
+            JOIN helper_profiles hp ON hp.user_id=b.helper_id
+            JOIN users u ON u.id=hp.user_id
+            WHERE b.customer_id=? AND b.helper_id IS NOT NULL AND b.status::text IN ('COMPLETED','PAID')
+            """;
 
     private final JdbcTemplate jdbc;
     private final HelperMobilePresenceStore presence;
@@ -91,7 +99,19 @@ public class CustomerPreviousHelpersService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ACTIVE_CUSTOMER_REQUIRED", "An active customer account is required");
         }
 
-        List<PreviousHelperResponse> history = jdbc.query(HISTORY_SQL, (rs, rowNum) -> map(rs), customerId);
+        long total = 0;
+        List<PreviousHelperResponse> history;
+        if (normalizedFilter.equals("AVAILABLE_NOW")) {
+            history = jdbc.query(HISTORY_SQL, (rs, rowNum) -> map(rs), customerId);
+        } else {
+            Long count = jdbc.queryForObject(COUNT_SQL, Long.class, customerId);
+            total = count == null ? 0 : count;
+            String order = normalizedFilter.equals("TOP_RATED")
+                    ? " ORDER BY hp.rating_average DESC NULLS LAST,hp.rating_count DESC,r.ended_at DESC,r.helper_id ASC"
+                    : " ORDER BY r.ended_at DESC,r.helper_id ASC";
+            history = jdbc.query(HISTORY_SQL + order + " LIMIT ? OFFSET ?", (rs, rowNum) -> map(rs),
+                    customerId, size, (long) page * size);
+        }
         Instant now = clock.instant();
         Map<Long, HelperMobilePresenceStore.Presence> live = presence.readAll(
                 history.stream().map(PreviousHelperResponse::id).toList(), now);
@@ -114,23 +134,19 @@ public class CustomerPreviousHelpersService {
                     fresh, canBook, List.copyOf(reasons), categories, helper.lastBookingAt(),
                     helper.lastCompletedService(), helper.completedBookingCount()));
         }
-        Comparator<PreviousHelperResponse> recent = Comparator
-                .comparing(PreviousHelperResponse::lastBookingAt, Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(PreviousHelperResponse::id);
-        Comparator<PreviousHelperResponse> ordering = normalizedFilter.equals("TOP_RATED")
-                ? Comparator.comparing(PreviousHelperResponse::ratingAverage,
-                                Comparator.nullsLast(Comparator.reverseOrder()))
-                        .thenComparing(PreviousHelperResponse::ratingCount, Comparator.reverseOrder())
-                        .thenComparing(recent)
-                : recent;
-        if (normalizedFilter.equals("AVAILABLE_NOW")) helpers.removeIf(helper -> !helper.bookingEligible());
-        helpers.sort(ordering);
-
-        long total = helpers.size();
-        long offset = (long) page * size;
-        int from = (int) Math.min(total, offset);
-        int to = (int) Math.min(total, offset + size);
-        List<PreviousHelperResponse> content = List.copyOf(helpers.subList(from, to));
+        List<PreviousHelperResponse> content;
+        if (normalizedFilter.equals("AVAILABLE_NOW")) {
+            helpers.removeIf(helper -> !helper.bookingEligible());
+            helpers.sort(Comparator.comparing(PreviousHelperResponse::lastBookingAt,
+                    Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(PreviousHelperResponse::id));
+            total = helpers.size();
+            long offset = (long) page * size;
+            int from = (int) Math.min(total, offset);
+            int to = (int) Math.min(total, offset + size);
+            content = List.copyOf(helpers.subList(from, to));
+        } else {
+            content = List.copyOf(helpers);
+        }
         int totalPages = (int) Math.ceil((double) total / size);
         return new CustomerPageResponse<>(content, page, size, total, totalPages,
                 page == 0, page >= totalPages - 1);
