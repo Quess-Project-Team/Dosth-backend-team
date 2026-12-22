@@ -451,6 +451,64 @@ class ProfilePictureIntegrationTest {
                 .isEqualTo(originalKey);
     }
 
+    @Test
+    void helperOwnGetAndHeadWorkInReadOnlyTransactionAcrossLifecycle() throws Exception {
+        long helperId = createHelper("APPROVED");
+        String token = appBearer(helperId, "HELPER");
+
+        // Before any upload: GET and HEAD return 404 cleanly (not 500 read-only lock failure)
+        mockMvc.perform(get("/api/v1/helpers/me/profile-picture").header("Authorization", token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PROFILE_PICTURE_NOT_FOUND"));
+        mockMvc.perform(head("/api/v1/helpers/me/profile-picture").header("Authorization", token))
+                .andExpect(status().isNotFound());
+
+        // Upload picture
+        mockMvc.perform(multipart(HttpMethod.PUT, "/api/v1/helpers/me/profile-picture")
+                        .file(pngFile(Color.GREEN, 640, 320))
+                        .header("Authorization", token))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.hasProfilePicture").value(true));
+
+        // After upload: GET returns 200 with 512x512 PNG bytes, ETag, Cache-Control (from HelperRequestTraceFilter), nosniff
+        MvcResult ownGet = mockMvc.perform(get("/api/v1/helpers/me/profile-picture").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andReturn();
+        String etag = ownGet.getResponse().getHeader(HttpHeaders.ETAG);
+        assertThat(etag).isNotBlank();
+        BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(ownGet.getResponse().getContentAsByteArray()));
+        assertThat(decoded.getWidth()).isEqualTo(512);
+        assertThat(decoded.getHeight()).isEqualTo(512);
+
+        // Conditional If-None-Match -> 304, HEAD -> 200 with ETag
+        mockMvc.perform(get("/api/v1/helpers/me/profile-picture")
+                        .header("Authorization", token)
+                        .header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isNotModified());
+        mockMvc.perform(head("/api/v1/helpers/me/profile-picture").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ETAG, etag));
+
+        // Public GET for ACTIVE+APPROVED helper succeeds with matching bytes
+        MvcResult publicGet = mockMvc.perform(get("/api/v1/public/helpers/{id}/profile-picture", helperId))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "public, max-age=0, must-revalidate"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andReturn();
+        assertThat(publicGet.getResponse().getContentAsByteArray())
+                .isEqualTo(ownGet.getResponse().getContentAsByteArray());
+
+        // Delete -> 204, subsequent GET -> 404
+        mockMvc.perform(delete("/api/v1/helpers/me/profile-picture").header("Authorization", token))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/helpers/me/profile-picture").header("Authorization", token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PROFILE_PICTURE_NOT_FOUND"));
+    }
+
     private List<String> listStoredFiles() throws Exception {
         if (!Files.exists(TEST_ROOT)) {
             return List.of();

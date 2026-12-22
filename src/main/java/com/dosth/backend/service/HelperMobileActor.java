@@ -15,26 +15,40 @@ public class HelperMobileActor {
 
     public HelperMobileActor(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    private enum LockMode {
+        NONE(""),
+        SHARE(" FOR SHARE OF h,u"),
+        UPDATE(" FOR UPDATE OF h,u"),
+        NO_KEY_UPDATE(" FOR NO KEY UPDATE OF h,u");
+
+        private final String clause;
+
+        LockMode(String clause) {
+            this.clause = clause;
+        }
+    }
+
     /** Caller owns a transaction. Locks coordinate with existing Admin/KYC account changes. */
     public long requireHelper(Authentication auth, boolean write) {
-        return requireHelper(auth, write, false);
+        return requireHelper(auth, false, write ? LockMode.UPDATE : LockMode.SHARE);
+    }
+
+    /** Non-locking helper verification for read-only transactions such as profile picture delivery. */
+    public long requireHelperReadOnly(Authentication auth) {
+        return requireHelper(auth, false, LockMode.NONE);
     }
 
     /** Operational access is distinct from profile, onboarding and explicit booking cleanup access. */
     public long requireOperationalHelper(Authentication auth, boolean write) {
-        return requireHelper(auth, write, true);
-    }
-
-    private long requireHelper(Authentication auth, boolean write, boolean operational) {
-        return requireHelper(auth, write, operational, false);
+        return requireHelper(auth, true, write ? LockMode.UPDATE : LockMode.SHARE);
     }
 
     /** Serialize starts and account changes without blocking cancellation's foreign-key checks. */
     public long requireOperationalHelperForServiceStart(Authentication auth) {
-        return requireHelper(auth, true, true, true);
+        return requireHelper(auth, true, LockMode.NO_KEY_UPDATE);
     }
 
-    private long requireHelper(Authentication auth, boolean write, boolean operational, boolean serviceStart) {
+    private long requireHelper(Authentication auth, boolean operational, LockMode lockMode) {
         if (!(auth instanceof JwtAuthenticationToken token) || !auth.isAuthenticated()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "An access token is required");
         }
@@ -51,7 +65,7 @@ public class HelperMobileActor {
                 SELECT u.status::text,h.approval_status::text
                 FROM helper_profiles h JOIN users u ON u.id=h.user_id
                 WHERE u.id=? AND u.role='HELPER'
-                """ + (serviceStart ? " FOR NO KEY UPDATE OF h,u" : write ? " FOR UPDATE OF h,u" : " FOR SHARE OF h,u"),
+                """ + lockMode.clause,
                 (r, n) -> new String[]{r.getString(1), r.getString(2)}, id);
         if (states.isEmpty()) throw denied();
         var state=states.getFirst();
