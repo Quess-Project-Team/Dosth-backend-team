@@ -71,7 +71,7 @@ Successful requests return `200 OK` with an object containing one `data` array. 
 | `created_at` | UTC ISO-8601 string | `helper_profiles.created_at` | Helper-profile creation; the UI's joined date |
 | `updated_at` | UTC ISO-8601 string | `helper_profiles.updated_at` | Stored helper-profile update timestamp |
 
-The API reads the stored rating and acceptance summaries. It does not calculate or repair them. The database has no implemented summary-maintenance process, and acceptance-offer event definitions are not established. Zero can mean a stored default; the UI should not present it as a verified performance calculation. `users.status` and `helper_profiles.approval_status` are different values; only the latter is returned. There is no request body. An empty directory is `{"data":[]}`.
+The API reads `helper_profiles.rating_average`, `rating_count`, and `acceptance_rate`. `acceptance_rate` is maintained transactionally from `helper_job_offers` on every offer transition to `ACCEPTED`, `REJECTED`, or `EXPIRED` using `ROUND(100.0 * ACCEPTED / NULLIF(ACCEPTED + REJECTED + EXPIRED, 0), 2)`, defaulting to `0.00` before a helper's first decided offer; `WITHDRAWN` and `PENDING` offers are excluded. `users.status` and `helper_profiles.approval_status` are different values; only the latter is returned. There is no request body. An empty directory is `{"data":[]}`.
 
 ## Read one: `GET /api/v1/admin/helpers/{id}`
 

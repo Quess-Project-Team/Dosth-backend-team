@@ -33,6 +33,8 @@ public class HelperDispatchService {
     private BookingAssignmentLifecycle lifecycle;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private DirectBookingEligibility directEligibility;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HelperAcceptanceRateService acceptanceRate;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -117,11 +119,17 @@ public class HelperDispatchService {
         events.emit(b.id(),null,"dispatch.timeout",candidates.isEmpty()?now:expires);
     }
     @Transactional public void timeout(long bookingId){
+        if(acceptanceRate!=null){
+            // Lock candidate helper profiles before bookings to match accept/reject lock ordering.
+            var pendingHelpers=jdbc.queryForList("SELECT DISTINCT helper_id FROM helper_job_offers WHERE booking_id=? AND status='PENDING' ORDER BY helper_id",Long.class,bookingId);
+            for(long helperId:pendingHelpers)jdbc.query("SELECT user_id FROM helper_profiles WHERE user_id=? FOR UPDATE",(r,n)->r.getLong(1),helperId);
+        }
         Booking b=bookings.find(bookingId,true);if(!b.status().equals("SEARCHING"))return;Instant now=clock.instant();
         if(fanout!=null&&fanout.preparing(bookingId))return;
         int expired=jdbc.update("UPDATE helper_dispatch_attempts SET status='EXPIRED' WHERE booking_id=? AND status='OPEN' AND (expires_at<=? OR NOT EXISTS(SELECT 1 FROM helper_job_offers o WHERE o.attempt_id=helper_dispatch_attempts.id AND o.status='PENDING' AND o.expires_at>?))",b.id(),at(now),at(now));
         if(expired==0)return;
-        jdbc.update("UPDATE helper_job_offers SET status='EXPIRED',responded_at=? WHERE booking_id=? AND status='PENDING'",at(now),b.id());
+        var expiredHelpers=jdbc.queryForList("UPDATE helper_job_offers SET status='EXPIRED',responded_at=? WHERE booking_id=? AND status='PENDING' RETURNING helper_id",Long.class,at(now),b.id());
+        if(acceptanceRate!=null&&!expiredHelpers.isEmpty())acceptanceRate.recalculateAll(expiredHelpers);
         if(isDirect(bookingId)){exhaust(b,now);return;}
         events.emit(b.id(),null,"dispatch.work",now);
     }
@@ -158,7 +166,8 @@ public class HelperDispatchService {
                 FROM bookings b JOIN helper_booking_reservations r ON r.booking_id=b.id WHERE b.id=? ON CONFLICT DO NOTHING
                 """,b.id());
         }
-        jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
+        int accepted=jdbc.update("UPDATE helper_job_offers SET status='ACCEPTED',responded_at=? WHERE id=?",at(now),offer);
+        if(accepted>0&&acceptanceRate!=null)acceptanceRate.recalculate(helper);
         withdraw(b.id(),helper,now);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='ASSIGNED' WHERE booking_id=? AND status='OPEN'",b.id());
         bookings.event(b.id(),helper,"booking.assigned",now);
@@ -173,6 +182,7 @@ public class HelperDispatchService {
         if(!b.status().equals("SEARCHING")||!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
         int changed=jdbc.update("UPDATE helper_job_offers SET status='REJECTED',responded_at=? WHERE booking_id=? AND helper_id=? AND status='PENDING' AND expires_at>?",at(now),b.id(),helper,at(now));
         if(changed==0&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='REJECTED')",Boolean.class,b.id(),helper)))throw conflict();
+        if(changed>0&&acceptanceRate!=null)acceptanceRate.recalculate(helper);
         events.emit(b.id(),null,"dispatch.timeout",now);
         return new OfferDecision(b.id(),"REJECTED",ownOffer(helper,b.id()).respondedAt(),now);
     }
