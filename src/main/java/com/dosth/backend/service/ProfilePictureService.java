@@ -252,7 +252,7 @@ public class ProfilePictureService {
 
     @Transactional(readOnly = true)
     public Delivery readHelper(Authentication auth) {
-        long helperId = helperActors.requireHelper(auth, false);
+        long helperId = helperActors.requireHelperReadOnly(auth);
         StoredPictureRow row = jdbc.query("""
                 SELECT photo_object_key, photo_media_type, photo_size_bytes, photo_sha256
                 FROM helper_profiles
