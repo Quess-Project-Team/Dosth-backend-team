@@ -6,6 +6,7 @@ import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 /** Future availability/dispatch/acceptance boundaries must invoke this service within their transaction. */
 @Service
 public class HelperEligibilityService {
@@ -16,11 +17,17 @@ public class HelperEligibilityService {
         this.jdbc=jdbc;this.applications=applications;this.documents=documents;this.storage=storage;
     }
     @Transactional public Eligibility check(long helperId){
+        if(TransactionSynchronizationManager.isCurrentTransactionReadOnly())return checkForReadOnlyListing(helperId);
+        return checkWithRowLock(helperId);
+    }
+    private Eligibility checkForReadOnlyListing(long helperId){return evaluate(helperId,false);}
+    private Eligibility checkWithRowLock(long helperId){return evaluate(helperId,true);}
+    private Eligibility evaluate(long helperId,boolean lockRows){
         // Shared locks coordinate with KYC decisions and the existing deactivation row locks.
         var rows=jdbc.query("""
             SELECT u.role::text,u.status::text,h.approval_status::text FROM helper_profiles h
-            JOIN users u ON h.user_id=u.id WHERE u.id=? FOR SHARE OF h,u
-            """,(r,n)->List.of(r.getString(1),r.getString(2),r.getString(3)),helperId);
+            JOIN users u ON h.user_id=u.id WHERE u.id=?
+            """+(lockRows?" FOR SHARE OF h,u":""),(r,n)->List.of(r.getString(1),r.getString(2),r.getString(3)),helperId);
         if(rows.isEmpty())return new Eligibility(false,List.of("HELPER_NOT_FOUND"));
         List<String> reasons=new ArrayList<>();var row=rows.getFirst();
         if(!row.get(0).equals("HELPER"))reasons.add("WRONG_ROLE");
