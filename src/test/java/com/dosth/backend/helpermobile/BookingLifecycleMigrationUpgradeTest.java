@@ -96,7 +96,7 @@ class BookingLifecycleMigrationUpgradeTest {
                 RETURNING id
                 """,Long.class,customer,category);
         var v23=jdbc.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version='23'");
-        var result=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().migrate();
+        var result=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).target("24").load().migrate();
         assertThat(result.migrationsExecuted).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT version,checksum FROM flyway_schema_history WHERE version='23'")).isEqualTo(v23);
         assertThat(jdbc.queryForObject("SELECT assignment_mode FROM bookings WHERE id=?",String.class,booking)).isEqualTo("AUTOMATIC");
@@ -106,7 +106,7 @@ class BookingLifecycleMigrationUpgradeTest {
         jdbc.update("UPDATE bookings SET assignment_mode='DIRECT',selected_helper_id=? WHERE id=?",helper,booking);
         assertThat(jdbc.queryForObject("SELECT helper_id FROM bookings WHERE id=?",Long.class,booking)).isNull();
         assertThat(jdbc.queryForObject("SELECT selected_helper_id FROM bookings WHERE id=?",Long.class,booking)).isEqualTo(helper);
-        Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().validate();
+        Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).target("24").load().validate();
     }
 
     private static List<String> expectedMigrationVersions() throws Exception {
