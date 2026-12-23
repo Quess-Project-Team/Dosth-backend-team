@@ -4,13 +4,18 @@ import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.dto.ApiFieldError;
 import com.dosth.backend.dto.HelperMobileDtos.*;
+import com.dosth.backend.repository.HelperCategoryRepository;
 import com.dosth.backend.repository.HelperMobileRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -23,6 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class HelperMobileService {
     private final HelperMobileActor actors;
     private final HelperMobileRepository repository;
+    private final HelperCategoryRepository categoryRepository;
+    private final AdminAuditLogService auditLogService;
     private final HelperEligibilityService eligibility;
     private final HelperMobilePresenceStore presence;
     private final HelperMobileProperties properties;
@@ -31,10 +38,13 @@ public class HelperMobileService {
     private final String reportingZone;
 
     public HelperMobileService(HelperMobileActor actors, HelperMobileRepository repository,
+            HelperCategoryRepository categoryRepository, AdminAuditLogService auditLogService,
             HelperEligibilityService eligibility, HelperMobilePresenceStore presence,
             HelperMobileProperties properties, @Qualifier("helperMobileClock") Clock clock,
             EarningsService postedEarnings, @Value("${helper.reporting.zone:UTC}") String reportingZone) {
-        this.actors = actors; this.repository = repository; this.eligibility = eligibility;
+        this.actors = actors; this.repository = repository;
+        this.categoryRepository = categoryRepository; this.auditLogService = auditLogService;
+        this.eligibility = eligibility;
         this.presence = presence; this.properties = properties; this.clock = clock;
         this.postedEarnings=postedEarnings; this.reportingZone=reportingZone;
     }
@@ -48,6 +58,70 @@ public class HelperMobileService {
     public Profile updateProfile(Authentication auth, ProfileUpdate request) {
         long id = actors.requireHelper(auth, true);
         repository.updateDisplayName(id, request.fullName().trim());
+        return repository.profile(id);
+    }
+
+    @Transactional
+    public Categories categories(Authentication auth) {
+        long id = actors.requireOperationalHelper(auth, false);
+        return new Categories(
+                categoryRepository.activeOrderedByDisplayOrder(),
+                categoryRepository.selected(id)
+        );
+    }
+
+    @Transactional
+    public Profile updateCategories(Authentication auth, CategoriesUpdate request) {
+        // Lock order: (helper_profiles, users) FOR UPDATE FIRST, then sorted categories FOR SHARE, then helper_job_offers LAST (no booking locks).
+        long id = actors.requireOperationalHelper(auth, true);
+        if (request == null || request.categoryIds() == null || request.categoryIds().isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed",
+                    List.of(new ApiFieldError("category_ids", "At least one active category is required")));
+        }
+        if (request.categoryIds().size() > 100) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed",
+                    List.of(new ApiFieldError("category_ids", "Select up to 100 categories")));
+        }
+        List<Long> sortedRequested = request.categoryIds().stream().distinct().sorted().toList();
+        if (sortedRequested.size() != request.categoryIds().size()
+                || sortedRequested.stream().anyMatch(catId -> catId == null || catId <= 0)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed",
+                    List.of(new ApiFieldError("category_ids", "Positive unique category IDs are required")));
+        }
+
+        for (Long categoryId : sortedRequested) {
+            if (!categoryRepository.lockActive(categoryId)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed",
+                        List.of(new ApiFieldError("category_ids", "One or more selected categories are unavailable or inactive")));
+            }
+        }
+
+        List<Long> currentIds = categoryRepository.selectedIds(id);
+        Set<Long> currentSet = new LinkedHashSet<>(currentIds);
+        Set<Long> requestedSet = new LinkedHashSet<>(sortedRequested);
+        if (currentSet.equals(requestedSet)) {
+            return repository.profile(id);
+        }
+
+        List<Long> added = sortedRequested.stream().filter(catId -> !currentSet.contains(catId)).toList();
+        List<Long> removed = currentIds.stream().filter(catId -> !requestedSet.contains(catId)).toList();
+
+        if (!removed.isEmpty()) {
+            categoryRepository.removeCategories(id, removed);
+        }
+        if (!added.isEmpty()) {
+            categoryRepository.addCategories(id, added);
+        }
+
+        int withdrawnOffers = repository.withdrawPendingOffersForCategories(id, removed, clock.instant());
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("added", added);
+        metadata.put("removed", removed);
+        metadata.put("categoryIds", sortedRequested);
+        metadata.put("withdrawnOffers", withdrawnOffers);
+        auditLogService.logAction(id, "HELPER_SELF_CATEGORIES_UPDATED", "HELPER", id, metadata);
+
         return repository.profile(id);
     }
 

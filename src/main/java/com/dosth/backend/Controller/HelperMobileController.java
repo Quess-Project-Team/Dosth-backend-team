@@ -25,6 +25,16 @@ public class HelperMobileController {
         return ok(service.updateProfile(auth, request));
     }
 
+    @GetMapping("/me/categories")
+    public ResponseEntity<Categories> categories(Authentication auth) {
+        return ok(service.categories(auth));
+    }
+
+    @PutMapping("/me/categories")
+    public ResponseEntity<Profile> updateCategories(Authentication auth, @Valid @RequestBody CategoriesUpdate request) {
+        return ok(service.updateCategories(auth, request));
+    }
+
     @GetMapping("/me/dashboard")
     public ResponseEntity<Dashboard> dashboard(Authentication auth) { return ok(service.dashboard(auth)); }
 

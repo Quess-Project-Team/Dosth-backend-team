@@ -10,6 +10,8 @@ import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -29,6 +31,39 @@ public final class HelperMobileDtos {
                 OffsetDateTime updatedAt, String accountStatus) {
             this(helperId, fullName, phone, photoObjectKey, approvalStatus, kycStatus, ratingAverage,
                     ratingCount, acceptanceRate, categories, createdAt, updatedAt, accountStatus, false, null);
+        }
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Categories(List<Category> available, List<Category> selected) {}
+
+    public record CategoriesUpdate(List<Long> categoryIds) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static CategoriesUpdate parse(JsonNode body) {
+            fields(body, Set.of("category_ids"));
+            JsonNode array = body.get("category_ids");
+            if (array == null || array.isNull() || !array.isArray()) {
+                throw invalid("category_ids", "A list of category IDs is required");
+            }
+            if (array.isEmpty()) {
+                throw invalid("category_ids", "At least one active category is required");
+            }
+            if (array.size() > 100) {
+                throw invalid("category_ids", "Select up to 100 categories");
+            }
+            List<Long> ids = new ArrayList<>();
+            Set<Long> seen = new HashSet<>();
+            for (JsonNode element : array) {
+                if (element == null || !element.isIntegralNumber() || !element.canConvertToLong() || element.longValue() <= 0) {
+                    throw invalid("category_ids", "Positive category IDs are required");
+                }
+                long value = element.longValue();
+                if (!seen.add(value)) {
+                    throw invalid("category_ids", "Duplicate categories are not allowed");
+                }
+                ids.add(value);
+            }
+            return new CategoriesUpdate(List.copyOf(ids));
         }
     }
 
