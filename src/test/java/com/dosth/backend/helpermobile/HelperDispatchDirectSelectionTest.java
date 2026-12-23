@@ -46,7 +46,7 @@ class HelperDispatchDirectSelectionTest {
         when(jdbc.queryForObject(contains("assignment_mode='DIRECT'"), eq(Boolean.class), eq(1L))).thenReturn(true);
         when(jdbc.queryForList(contains("SELECT selected_helper_id"), eq(1L)))
                 .thenReturn(List.of(Map.of("selected_helper_id", 91L)));
-        when(jdbc.queryForList(contains("SELECT t.id AS task_id"), eq(1L), eq(9L)))
+        when(jdbc.queryForList(contains("SELECT t.id AS task_id"), eq(now.toString()), eq(now.toString()), eq(1L), eq(9L)))
                 .thenReturn(List.of(Map.of("task_id", 11L, "configuration_id", 19L)));
         when(jdbc.queryForObject(contains("status='OPEN'"), eq(Boolean.class), eq(1L))).thenReturn(false);
         when(jdbc.queryForObject(contains("SELECT EXISTS(SELECT 1 FROM helper_dispatch_attempts WHERE booking_id=?)"),
@@ -57,7 +57,7 @@ class HelperDispatchDirectSelectionTest {
 
     @Test void createsOneOfferForQuotedHelperAndTimeoutNeverStartsAutomaticSearch() {
         dispatch.dispatch(1);
-        verify(eligibility).requireEligible(eq(91L), eq(9L), eq(11L), eq(19L), any(), any(), eq(BigDecimal.ONE), eq(now));
+        verify(eligibility).requireEligible(eq(91L), eq(9L), eq(11L), eq(Long.valueOf(19L)), any(), any(), eq(BigDecimal.ONE), eq(now));
         verify(jdbc).update(contains("INSERT INTO helper_job_offers"), eq(40L), eq(1L), eq(91L),
                 any(OffsetDateTime.class), any(OffsetDateTime.class));
         verify(events).emit(1L, 91L, "dispatch.request", now);
@@ -69,5 +69,20 @@ class HelperDispatchDirectSelectionTest {
         verify(events, never()).emit(eq(1L), isNull(), eq("dispatch.work"), any(Instant.class));
         verify(events).emit(1L, 2L, "booking.no_helper", now);
         assertThat(booking.helperId()).isNull();
+    }
+
+    @Test void createsExclusiveOfferWhenNoPublishedConfigurationExists() {
+        java.util.Map<String, Object> fallbackRow = new java.util.HashMap<>();
+        fallbackRow.put("task_id", 11L);
+        fallbackRow.put("configuration_id", null);
+        when(jdbc.queryForList(contains("SELECT t.id AS task_id"), eq(now.toString()), eq(now.toString()), eq(1L), eq(9L)))
+                .thenReturn(List.of(fallbackRow));
+
+        dispatch.dispatch(1);
+        verify(eligibility).requireEligible(eq(91L), eq(9L), eq(11L), isNull(), any(), any(), eq(BigDecimal.ONE), eq(now));
+        verify(jdbc).update(contains("INSERT INTO helper_job_offers"), eq(40L), eq(1L), eq(91L),
+                any(OffsetDateTime.class), any(OffsetDateTime.class));
+        verify(events).emit(1L, 91L, "dispatch.request", now);
+        verify(nearby, never()).search(anyLong(), anyDouble(), anyDouble(), anyDouble(), anyInt(), anySet(), any());
     }
 }

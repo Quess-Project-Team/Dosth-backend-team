@@ -37,30 +37,60 @@ public class DirectBookingEligibility {
 
     public void requireEligible(long helperId, long categoryId, long taskId, long configurationId,
             BigDecimal latitude, BigDecimal longitude, BigDecimal durationHours, Instant now) {
+        requireEligible(helperId, categoryId, taskId, Long.valueOf(configurationId), latitude, longitude, durationHours, now);
+    }
+
+    public void requireEligible(long helperId, long categoryId, long taskId, Long configurationId,
+            BigDecimal latitude, BigDecimal longitude, BigDecimal durationHours, Instant now) {
         if (helperId <= 0) throw bad("INVALID_SELECTED_HELPER", "A positive selectedHelperId is required");
         requireDirectBookingEnabled();
         var helper = helpers.check(helperId);
         if (!helper.eligible()) throw new ApiException(HttpStatus.CONFLICT, "DIRECT_HELPER_INELIGIBLE",
                 "The selected helper does not meet current account and KYC requirements");
 
-        boolean taskEligible = Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(
-                    SELECT 1 FROM helper_categories hc
-                    JOIN helper_profiles hp ON hp.user_id=hc.helper_id
-                    JOIN users u ON u.id=hp.user_id
-                    JOIN categories c ON c.id=hc.category_id AND c.active
-                    JOIN tasks t ON t.category_id=c.id AND t.active
-                    JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
-                    JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
-                        AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
-                        AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
-                        AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
-                    WHERE hc.helper_id=? AND c.id=? AND t.id=? AND sc.id=?
-                      AND u.role='HELPER' AND u.status='ACTIVE' AND hp.approval_status='APPROVED'
-                )
-                """, Boolean.class, now.toString(), now.toString(), helperId, categoryId, taskId, configurationId));
+        boolean taskEligible;
+        if (configurationId != null) {
+            taskEligible = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(
+                        SELECT 1 FROM helper_categories hc
+                        JOIN helper_profiles hp ON hp.user_id=hc.helper_id
+                        JOIN users u ON u.id=hp.user_id
+                        JOIN categories c ON c.id=hc.category_id AND c.active
+                        JOIN tasks t ON t.category_id=c.id AND t.active
+                        JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
+                        JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                            AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
+                            AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
+                            AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
+                        WHERE hc.helper_id=? AND c.id=? AND t.id=? AND sc.id=?
+                          AND u.role='HELPER' AND u.status='ACTIVE' AND hp.approval_status='APPROVED'
+                    )
+                    """, Boolean.class, now.toString(), now.toString(), helperId, categoryId, taskId, configurationId));
+        } else {
+            taskEligible = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(
+                        SELECT 1 FROM helper_categories hc
+                        JOIN helper_profiles hp ON hp.user_id=hc.helper_id
+                        JOIN users u ON u.id=hp.user_id
+                        JOIN categories c ON c.id=hc.category_id AND c.active
+                        JOIN tasks t ON t.category_id=c.id AND t.active
+                        WHERE hc.helper_id=? AND c.id=? AND t.id=?
+                          AND u.role='HELPER' AND u.status='ACTIVE' AND hp.approval_status='APPROVED'
+                          AND NOT EXISTS(
+                              SELECT 1 FROM service_configurations sc
+                              JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                                  AND r.configuration_id=sc.id AND r.state='PUBLISHED'
+                                  AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
+                                  AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
+                              WHERE sc.task_id=t.id AND sc.active
+                          )
+                    )
+                    """, Boolean.class, helperId, categoryId, taskId, now.toString(), now.toString()));
+        }
         if (!taskEligible) throw new ApiException(HttpStatus.CONFLICT, "DIRECT_TASK_NOT_ELIGIBLE",
-                "The selected helper is not authorized for this currently published task");
+                configurationId != null
+                        ? "The selected helper is not authorized for this currently published task"
+                        : "The selected helper is not authorized for this task under fallback direct booking");
 
         var current = presence.read(helperId, now);
         var location = current.location();
@@ -104,23 +134,18 @@ public class DirectBookingEligibility {
     public void requireDirectBookingEnabled() { requirePolicy(); }
 
     /**
-     * Bounded set-based live location, exact task, PostGIS coverage and conflict check used by discovery.
-     * It takes no row locks; a returned listing is advisory and every write path still revalidates.
+     * Bounded set-based discovery check without a Service Configuration prerequisite.
+     * Direct quote, confirmation and dispatch retain the stricter requireEligible check.
      */
-    public List<CandidateDecision> evaluateCandidates(Collection<LiveCandidate> candidates,
-            long categoryId, long taskId, long configurationId, BigDecimal latitude,
-            BigDecimal longitude, BigDecimal durationHours, Instant now) {
+    public List<CandidateDecision> evaluateDiscoveryCandidates(Collection<LiveCandidate> candidates,
+            long categoryId, long taskId, BigDecimal latitude, BigDecimal longitude, Instant now) {
         requirePolicy();
         if (candidates == null || candidates.isEmpty()) return List.of();
         if (candidates.size() > 250) throw new IllegalArgumentException("Discovery eligibility batch exceeds 250 Helpers");
-        if (categoryId <= 0 || taskId <= 0 || configurationId <= 0 || latitude == null || longitude == null
+        if (categoryId <= 0 || taskId <= 0 || latitude == null || longitude == null
                 || latitude.abs().compareTo(new BigDecimal("90")) > 0
                 || longitude.abs().compareTo(new BigDecimal("180")) > 0) throw bad("INVALID_SERVICE_LOCATION", "A valid service and location are required");
-        long durationSeconds = durationHours == null ? 0
-                : durationHours.multiply(BigDecimal.valueOf(3600)).setScale(0, RoundingMode.CEILING).longValueExact();
-        if (durationHours != null && durationSeconds <= 0) throw bad("INVALID_SERVICE_DURATION", "Service duration must be positive");
-        Instant end = durationHours == null ? now.plusSeconds(1)
-                : now.plusSeconds(durationSeconds).plus(workflow.travelBuffer());
+        Instant end = now.plusSeconds(1);
 
         List<LiveCandidate> valid = new ArrayList<>();
         for (LiveCandidate candidate : candidates) {
@@ -132,12 +157,12 @@ public class DirectBookingEligibility {
         if (valid.isEmpty()) return List.of();
 
         String values = String.join(",", java.util.Collections.nCopies(valid.size(), "(?::bigint,?::double precision,?::double precision)"));
-        List<Object> args = new ArrayList<>(valid.size() * 3 + 10);
+        List<Object> args = new ArrayList<>(valid.size() * 3 + 8);
         for (LiveCandidate candidate : valid) {
             args.add(candidate.helperId()); args.add(candidate.longitude()); args.add(candidate.latitude());
         }
         args.add(longitude.doubleValue()); args.add(latitude.doubleValue());
-        args.add(now.toString()); args.add(now.toString()); args.add(categoryId); args.add(taskId); args.add(configurationId);
+        args.add(categoryId); args.add(taskId);
         args.add(workflow.radiusMeters()); args.add(now.toString()); args.add(end.toString()); args.add(now.toString());
 
         return jdbc.query("""
@@ -150,12 +175,7 @@ public class DirectBookingEligibility {
                     JOIN users u ON u.id=hp.user_id
                     JOIN categories c ON c.id=hc.category_id AND c.active
                     JOIN tasks t ON t.category_id=c.id AND t.active
-                    JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
-                    JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
-                        AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
-                        AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
-                        AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
-                    WHERE hc.helper_id=candidate.helper_id AND c.id=? AND t.id=? AND sc.id=?
+                    WHERE hc.helper_id=candidate.helper_id AND c.id=? AND t.id=?
                         AND u.role='HELPER' AND u.status='ACTIVE' AND hp.approval_status='APPROVED'
                 ) AS task_eligible,
                 ST_DWithin(ST_SetSRID(ST_MakePoint(candidate.longitude,candidate.latitude),4326)::geography,

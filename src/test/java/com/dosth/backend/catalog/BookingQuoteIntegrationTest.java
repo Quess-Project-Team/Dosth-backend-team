@@ -44,6 +44,6 @@ class BookingQuoteIntegrationTest extends CatalogApiTestSupport {
   assertThat(db.queryForObject("SELECT context_snapshot->>'assignmentMode' FROM dynamic_booking_quotes WHERE id=?",String.class,id)).isEqualTo("DIRECT");
   assertThat(db.queryForObject("SELECT context_snapshot->>'selectedHelperId' FROM dynamic_booking_quotes WHERE id=?",String.class,id)).isEqualTo(Long.toString(selected));
   var read=quotes.read(customer,id);assertThat(read.assignmentMode()).isEqualTo("DIRECT");assertThat(read.selectedHelperId()).isEqualTo(selected);
-  verify(directEligibility,times(2)).requireEligible(eq(selected),eq(ids[0]),eq(ids[1]),anyLong(),any(BigDecimal.class),any(BigDecimal.class),any(BigDecimal.class),any(Instant.class));
+  verify(directEligibility,times(2)).requireEligible(eq(selected),eq(ids[0]),eq(ids[1]),any(Long.class),any(BigDecimal.class),any(BigDecimal.class),any(BigDecimal.class),any(Instant.class));
  }
 }

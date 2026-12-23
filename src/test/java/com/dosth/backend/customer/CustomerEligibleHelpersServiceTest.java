@@ -6,7 +6,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.dynamic.DirectBookingEligibility;
+import com.dosth.backend.dynamic.DirectBookingFallbackPricing;
 import com.dosth.backend.service.CustomerEligibleHelpersService;
 import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperMobilePresenceStore;
@@ -71,8 +71,8 @@ class CustomerEligibleHelpersServiceTest {
                 8L, new HelperMobilePresenceStore.Presence(false, null, null),
                 9L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), stale),
                 10L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), fresh)));
-        when(directEligibility.evaluateCandidates(any(Collection.class), eq(1L), eq(2L), eq(19L),
-                eq(new BigDecimal("20")), eq(new BigDecimal("85")), isNull(), eq(NOW)))
+        when(directEligibility.evaluateDiscoveryCandidates(any(Collection.class), eq(1L), eq(2L),
+                eq(new BigDecimal("20")), eq(new BigDecimal("85")), eq(NOW)))
                 .thenAnswer(invocation -> {
                     Collection<DirectBookingEligibility.LiveCandidate> located = invocation.getArgument(0);
                     return located.stream().map(candidate -> new DirectBookingEligibility.CandidateDecision(
@@ -94,6 +94,39 @@ class CustomerEligibleHelpersServiceTest {
         assertThat(first.content().getFirst().directBookingEligible()).isTrue();
         assertThat(second.content()).extracting("helperId").containsExactly(7L);
         assertThat(second.content().getFirst().approximateDistanceMeters()).isEqualTo(200);
+    }
+
+    @Test
+    void listsAvailableHelpersWithFallbackPricingWhenSupported() {
+        DirectBookingFallbackPricing fallback = mock(DirectBookingFallbackPricing.class);
+        when(fallback.isDirectBookingAvailable(1L, 2L, NOW)).thenReturn(true);
+        var withFallback = new CustomerEligibleHelpersService(jdbc, helperEligibility, presence,
+                directEligibility, fallback,
+                new HelperMobileProperties(Duration.ofSeconds(120), Duration.ofSeconds(60),
+                        Duration.ofSeconds(30), "dosth:helper-mobile:test:"),
+                environment, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        var page = withFallback.list(101, 1, 2, new BigDecimal("20"), new BigDecimal("85"), 0, 20);
+
+        assertThat(page.content()).extracting("helperId").containsExactly(10L, 7L);
+        assertThat(page.content()).allSatisfy(helper -> {
+            assertThat(helper.availableNow()).isTrue();
+            assertThat(helper.directBookingEligible()).isTrue();
+        });
+    }
+
+    @Test
+    void listsAvailableHelpersWithoutPublishedConfigurationButDoesNotPromiseDirectBooking() {
+        when(jdbc.queryForObject(contains("FROM service_configurations sc"), eq(Boolean.class),
+                any(Object[].class))).thenReturn(false);
+
+        var page = service.list(101, 1, 2, new BigDecimal("20"), new BigDecimal("85"), 0, 20);
+
+        assertThat(page.content()).extracting("helperId").containsExactly(10L, 7L);
+        assertThat(page.content()).allSatisfy(helper -> {
+            assertThat(helper.availableNow()).isTrue();
+            assertThat(helper.directBookingEligible()).isFalse();
+        });
     }
 
     @Test
@@ -139,15 +172,9 @@ class CustomerEligibleHelpersServiceTest {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             @SuppressWarnings("unchecked") RowMapper<Object> mapper = invocation.getArgument(1);
-            if (sql.contains("FROM service_configurations sc")) {
-                var result = mock(java.sql.ResultSet.class);
-                when(result.getLong("configuration_id")).thenReturn(19L);
-                when(result.getBoolean("supports_instant")).thenReturn(true);
-                return List.of(mapper.mapRow(result, 0));
-            }
             if (sql.contains("FROM helper_categories hc")) {
                 Object[] args = (Object[]) invocation.getRawArguments()[2];
-                if (((Number) args[5]).longValue() != 0) return List.of();
+                if (((Number) args[2]).longValue() != 0) return List.of();
                 return List.of(candidate(mapper, 7), candidate(mapper, 8), candidate(mapper, 9), candidate(mapper, 10));
             }
             throw new AssertionError("Unexpected discovery SQL: " + sql);
