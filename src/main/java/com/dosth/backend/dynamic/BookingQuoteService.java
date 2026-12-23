@@ -22,7 +22,10 @@ public class BookingQuoteService {
  }
  private final com.dosth.backend.promotions.PromotionalDiscounts discounts;private final DynamicBookingClock time;private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final DynamicPricingEngine pricing;private final DynamicFieldValidation fields;private final CustomerCatalogRepository catalog;
  private final DirectBookingEligibility directEligibility;
- public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility){this.discounts=discounts;this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;this.directEligibility=directEligibility;}
+ private final DirectBookingFallbackPricing fallbackPricing;
+ public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility){this(db,json,env,pricing,fields,catalog,time,discounts,directEligibility,null);}
+ @org.springframework.beans.factory.annotation.Autowired
+ public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility,DirectBookingFallbackPricing fallbackPricing){this.discounts=discounts;this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;this.directEligibility=directEligibility;this.fallbackPricing=fallbackPricing;}
  private ApiException unavailable(){return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"QUOTE_POLICY_UNAPPROVED","Quote policy is not approved or configured");}
  private ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"SERVICE_CONFIGURATION_NOT_FOUND","Published configuration unavailable");}
  @Transactional(isolation=Isolation.REPEATABLE_READ) public Quote create(long customer,Request request){
@@ -48,42 +51,63 @@ public class BookingQuoteService {
    require(!horizon.isNegative()&&!horizon.isZero()&&request.scheduledAt()!=null&&request.scheduledAt().isAfter(now)&&!request.scheduledAt().isAfter(now.plus(horizon)),"Invalid scheduled time");
   }else require(request.scheduledAt()==null,"Instant booking must not include scheduledAt");
   var rows=db.queryForList("SELECT s.id AS configuration_id,r.* FROM service_configurations s JOIN service_configuration_revisions r ON r.id=s.published_revision_id AND r.configuration_id=s.id JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id WHERE c.id=? AND t.id=? AND c.active AND t.active AND s.active AND r.state='PUBLISHED' AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)",category,task,now.toString(),now.toString());
-  if(rows.isEmpty())throw missing();var row=rows.getFirst();int schema=((Number)row.get("schema_version")).intValue();require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").canConvertToInt()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
-  require(Boolean.TRUE.equals(row.get(request.bookingMode().equals("INSTANT")?"supports_instant":"supports_scheduled")),"Booking mode unavailable for this service");
-  JsonNode definition;try{definition=json.readTree(row.get("definition").toString());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored configuration",e);}
+  Long configurationId;Long revisionId;int schema;String model;JsonNode definition;String pricingSource;
+  if(!rows.isEmpty()){
+   var row=rows.getFirst();configurationId=((Number)row.get("configuration_id")).longValue();revisionId=((Number)row.get("id")).longValue();
+   schema=((Number)row.get("schema_version")).intValue();require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").canConvertToInt()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
+   require(Boolean.TRUE.equals(row.get(request.bookingMode().equals("INSTANT")?"supports_instant":"supports_scheduled")),"Booking mode unavailable for this service");
+   try{definition=json.readTree(row.get("definition").toString());}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored configuration",e);}
+   model=(String)row.get("pricing_model");pricingSource=DirectBookingFallbackPricing.SOURCE_SERVICE_CONFIGURATION;
+  }else if(fallbackPricing!=null&&assignmentMode.equals("DIRECT")&&request.bookingMode().equals("INSTANT")){
+   if(!env.getProperty("dynamic.booking.pricing-approved",Boolean.class,false))throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"DYNAMIC_PRICING_POLICY_UNAPPROVED","Dynamic pricing policy has not been approved");
+   var fallbackDef=fallbackPricing.buildFallbackDefinition(category,task,now).orElseThrow(this::missing);
+   configurationId=null;revisionId=null;schema=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
+   require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").canConvertToInt()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
+   definition=fallbackDef;model="HOURLY";pricingSource=DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK;
+  }else throw missing();
   ObjectNode normalized=json.createObjectNode();for(String key:List.of("categoryId","taskId","schemaVersion","durationHours","quantity","packageId"))if(draft.has(key))normalized.set(key,draft.get(key).deepCopy());normalized.set("fieldValues",fields.validate(definition.path("fields"),draft.path("fieldValues")));
-  String model=(String)row.get("pricing_model");var price=pricing.price(category,model,definition,normalized);require(price.totalMinor()<=999999999999L,"Amount exceeds booking and billing storage capacity");
-  if(assignmentMode.equals("DIRECT"))directEligibility.requireEligible(request.selectedHelperId(),category,task,
-      ((Number)row.get("configuration_id")).longValue(),request.latitude(),request.longitude(),serviceDuration(model,normalized,definition),now);
+  var price=pricing.price(category,model,definition,normalized);require(price.totalMinor()<=999999999999L,"Amount exceeds booking and billing storage capacity");
+  if(assignmentMode.equals("DIRECT"))directEligibility.requireEligible(request.selectedHelperId().longValue(),category,task,
+      configurationId,request.latitude(),request.longitude(),serviceDuration(model,normalized,definition),now);
   var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);ObjectNode rateSnapshot=json.valueToTree(rate);
   var rateVersions=db.queryForList("SELECT id,effective_from FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);if(!rateVersions.isEmpty())rateSnapshot.set("rateVersion",json.valueToTree(rateVersions.getFirst()));
   com.dosth.backend.promotions.PromotionalDiscounts.Selection promotion=null;if(request.offerId()!=null){promotion=discounts.apply(customer,request.offerId(),request,model,normalized,price,rate.commissionPercent());price=promotion.price();}
   UUID id=UUID.randomUUID();ObjectNode context=json.valueToTree(request);context.set("bookingDraft",normalized);if(promotion!=null){context.set("offerSnapshot",promotion.snapshot());context.set("appliedOffer",promotion.applied());}
-  db.update("INSERT INTO dynamic_booking_quotes(id,customer_id,configuration_id,revision_id,pricing_model,booking_mode,context_snapshot,configuration_snapshot,rate_snapshot,breakdown,created_at,expires_at) VALUES (?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::timestamptz,?::timestamptz)",id,customer,row.get("configuration_id"),row.get("id"),model,request.bookingMode(),context.toString(),definition.toString(),rateSnapshot.toString(),json.valueToTree(price).toString(),now.toString(),expiry.toString());
+  db.update("INSERT INTO dynamic_booking_quotes(id,customer_id,configuration_id,revision_id,pricing_source,pricing_model,booking_mode,context_snapshot,configuration_snapshot,rate_snapshot,breakdown,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::timestamptz,?::timestamptz)",id,customer,configurationId,revisionId,pricingSource,model,request.bookingMode(),context.toString(),definition.toString(),rateSnapshot.toString(),json.valueToTree(price).toString(),now.toString(),expiry.toString());
   return new Quote(id.toString(),schema,category,task,model,request.bookingMode(),now,expiry,price,promotion==null?null:promotion.applied(),assignmentMode,request.selectedHelperId());
  }
  @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ) public Quote read(long customer,UUID id){
   if(!env.getProperty("dynamic.booking.quote-policy-approved",Boolean.class,false))throw unavailable();
   if(db.queryForList("SELECT id FROM users WHERE id=? AND role='CUSTOMER' AND status='ACTIVE'",Long.class,customer).isEmpty())throw new ApiException(HttpStatus.FORBIDDEN,"ACTIVE_CUSTOMER_REQUIRED","Active Customer required");
-  var rows=db.queryForList("SELECT q.*,r.schema_version FROM dynamic_booking_quotes q JOIN service_configuration_revisions r ON r.id=q.revision_id WHERE q.id=? AND q.customer_id=?",id,customer);
+  var rows=db.queryForList("SELECT q.*,r.schema_version FROM dynamic_booking_quotes q LEFT JOIN service_configuration_revisions r ON r.id=q.revision_id WHERE q.id=? AND q.customer_id=?",id,customer);
   if(rows.isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"QUOTE_NOT_FOUND","Quote not found");var q=rows.getFirst();Instant expiry=((java.sql.Timestamp)q.get("expires_at")).toInstant();
   if(!time.now().isBefore(expiry))throw new ApiException(HttpStatus.GONE,"QUOTE_EXPIRED","Create a fresh quote");
   if(!q.get("state").equals("OPEN"))throw new ApiException(HttpStatus.CONFLICT,"QUOTE_UNAVAILABLE","Quote is no longer available");
   try{
    var context=json.readTree(q.get("context_snapshot").toString());var draft=context.path("bookingDraft");long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
-   boolean current=Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM service_configurations s JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id JOIN service_configuration_revisions r ON r.id=s.published_revision_id WHERE s.id=? AND s.published_revision_id=? AND s.active AND c.active AND t.active AND t.id=? AND c.id=? AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz))",Boolean.class,q.get("configuration_id"),q.get("revision_id"),task,category,time.now().toString(),time.now().toString()));
-   if(!current)throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Service configuration changed; create a fresh quote");
+   Instant now=time.now();
+   String pricingSource=q.get("pricing_source")==null?DirectBookingFallbackPricing.SOURCE_SERVICE_CONFIGURATION:q.get("pricing_source").toString();
+   Long configurationId=q.get("configuration_id")==null?null:((Number)q.get("configuration_id")).longValue();
+   int schemaVersion;
+   if(DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK.equals(pricingSource)){
+    if(fallbackPricing==null||!fallbackPricing.supportsInstantFallback(category,task,now))throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Service configuration or fallback rate changed; create a fresh quote");
+    schemaVersion=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
+   }else{
+    boolean current=Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM service_configurations s JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id JOIN service_configuration_revisions r ON r.id=s.published_revision_id WHERE s.id=? AND s.published_revision_id=? AND s.active AND c.active AND t.active AND t.id=? AND c.id=? AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz))",Boolean.class,q.get("configuration_id"),q.get("revision_id"),task,category,now.toString(),now.toString()));
+    if(!current)throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Service configuration changed; create a fresh quote");
+    schemaVersion=((Number)q.get("schema_version")).intValue();
+   }
    String assignmentMode=context.path("assignmentMode").asText("AUTOMATIC").toUpperCase(Locale.ROOT);
    Long selectedHelperId=context.path("selectedHelperId").canConvertToLong()&&context.path("selectedHelperId").isIntegralNumber()?context.path("selectedHelperId").asLong():null;
    if(assignmentMode.equals("DIRECT"))directEligibility.requireEligible(selectedHelperId==null?0:selectedHelperId,category,task,
-       ((Number)q.get("configuration_id")).longValue(),context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),
-       serviceDuration(q.get("pricing_model").toString(),draft,json.readTree(q.get("configuration_snapshot").toString())),time.now());
+       configurationId,context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),
+       serviceDuration(q.get("pricing_model").toString(),draft,json.readTree(q.get("configuration_snapshot").toString())),now);
    var savedRate=json.readTree(q.get("rate_snapshot").toString());var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);
    var versions=db.queryForList("SELECT id FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);
    boolean sameVersion=versions.isEmpty()?!savedRate.has("rateVersion"):savedRate.has("rateVersion")&&savedRate.path("rateVersion").path("id").asLong()==((Number)versions.getFirst().get("id")).longValue();
    if(!sameVersion||savedRate.path("hourlyRate").decimalValue().compareTo(rate.hourlyRate())!=0||savedRate.path("minimumHours").decimalValue().compareTo(rate.minimumHours())!=0||savedRate.path("commissionPercent").decimalValue().compareTo(rate.commissionPercent())!=0)throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Rate changed; create a fresh quote");
    if(context.hasNonNull("offerSnapshot")){var request=new Request(draft,q.get("booking_mode").toString(),context.path("addressText").asText(),context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null,context.path("offerId").asText());discounts.verify(customer,context.path("offerSnapshot"),request,q.get("pricing_model").toString(),draft,savedRate.path("commissionPercent").decimalValue());}
-   return new Quote(id.toString(),((Number)q.get("schema_version")).intValue(),category,task,(String)q.get("pricing_model"),(String)q.get("booking_mode"),((java.sql.Timestamp)q.get("created_at")).toInstant(),expiry,json.treeToValue(json.readTree(q.get("breakdown").toString()),DynamicPricingEngine.Price.class),context.hasNonNull("appliedOffer")?context.path("appliedOffer"):null,assignmentMode,selectedHelperId);
+   return new Quote(id.toString(),schemaVersion,category,task,(String)q.get("pricing_model"),(String)q.get("booking_mode"),((java.sql.Timestamp)q.get("created_at")).toInstant(),expiry,json.treeToValue(json.readTree(q.get("breakdown").toString()),DynamicPricingEngine.Price.class),context.hasNonNull("appliedOffer")?context.path("appliedOffer"):null,assignmentMode,selectedHelperId);
   }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored quote snapshot",e);}
  }
  private static BigDecimal serviceDuration(String model,JsonNode draft,JsonNode definition){

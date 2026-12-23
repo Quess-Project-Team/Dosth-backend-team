@@ -7,6 +7,7 @@ import com.dosth.backend.dto.CustomerPreviousHelperDtos.EligibleCategory;
 import com.dosth.backend.dto.CustomerPreviousHelperDtos.EligibleTask;
 import com.dosth.backend.dto.CustomerPreviousHelperDtos.PreviousHelperResponse;
 import com.dosth.backend.dto.ProfilePictureUrls;
+import com.dosth.backend.dynamic.DirectBookingFallbackPricing;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -74,11 +75,20 @@ public class CustomerPreviousHelpersService {
     private final JdbcTemplate jdbc;
     private final HelperMobilePresenceStore presence;
     private final HelperEligibilityService eligibility;
+    private final DirectBookingFallbackPricing fallbackPricing;
     private final Clock clock;
 
     public CustomerPreviousHelpersService(JdbcTemplate jdbc, HelperMobilePresenceStore presence,
             HelperEligibilityService eligibility, @Qualifier("helperMobileClock") Clock clock) {
-        this.jdbc = jdbc; this.presence = presence; this.eligibility = eligibility; this.clock = clock;
+        this(jdbc, presence, eligibility, null, clock);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CustomerPreviousHelpersService(JdbcTemplate jdbc, HelperMobilePresenceStore presence,
+            HelperEligibilityService eligibility, DirectBookingFallbackPricing fallbackPricing,
+            @Qualifier("helperMobileClock") Clock clock) {
+        this.jdbc = jdbc; this.presence = presence; this.eligibility = eligibility;
+        this.fallbackPricing = fallbackPricing; this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -160,27 +170,49 @@ public class CustomerPreviousHelpersService {
         String marks = ids.stream().map(ignored -> "?").collect(Collectors.joining(","));
         String sql = """
                 SELECT hc.helper_id,c.id AS category_id,c.name AS category_name,t.id AS task_id,t.name AS task_name,
-                       sc.id AS configuration_id,r.schema_version
+                       sc.id AS configuration_id,r.schema_version,r.supports_instant
                 FROM helper_categories hc
                 JOIN categories c ON c.id=hc.category_id AND c.active
                 JOIN tasks t ON t.category_id=c.id AND t.active
-                JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
-                JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
-                    AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
+                LEFT JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
+                LEFT JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                    AND r.configuration_id=sc.id AND r.state='PUBLISHED'
                     AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
                     AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
                 WHERE hc.helper_id IN (""" + marks + ") ORDER BY hc.helper_id,c.id,t.id";
         List<Object> args = new ArrayList<>(); args.add(now.toString()); args.add(now.toString()); args.addAll(ids);
-        record TaskRow(long helperId,long categoryId,String categoryName,long taskId,String taskName,long configurationId,int schemaVersion){}
-        List<TaskRow> rows = jdbc.query(sql, (rs,n) -> new TaskRow(rs.getLong("helper_id"), rs.getLong("category_id"),
-                rs.getString("category_name"), rs.getLong("task_id"), rs.getString("task_name"),
-                rs.getLong("configuration_id"), rs.getInt("schema_version")), args.toArray());
+        record TaskRow(long helperId,long categoryId,String categoryName,long taskId,String taskName,Long configurationId,Integer schemaVersion,Boolean supportsInstant){}
+        List<TaskRow> rows = jdbc.query(sql, (rs,n) -> {
+            long rawCfg = rs.getLong("configuration_id");
+            Long cfgId = rs.wasNull() ? null : rawCfg;
+            int rawSchema = rs.getInt("schema_version");
+            Integer schemaVer = rs.wasNull() ? null : rawSchema;
+            boolean rawInstant = rs.getBoolean("supports_instant");
+            Boolean instant = rs.wasNull() ? null : rawInstant;
+            return new TaskRow(rs.getLong("helper_id"), rs.getLong("category_id"),
+                    rs.getString("category_name"), rs.getLong("task_id"), rs.getString("task_name"),
+                    cfgId, schemaVer, instant);
+        }, args.toArray());
         Map<Long,Map<Long,List<EligibleTask>>> grouped = new LinkedHashMap<>();
         Map<Long,Map<Long,String>> names = new HashMap<>();
+        Map<String,Boolean> fallbackCache = new HashMap<>();
         for (TaskRow row : rows) {
+            Long cfgId = row.configurationId();
+            int schemaVer;
+            if (row.supportsInstant() != null) {
+                if (!Boolean.TRUE.equals(row.supportsInstant())) continue;
+                schemaVer = row.schemaVersion() == null ? DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION : row.schemaVersion();
+            } else {
+                String cacheKey = row.categoryId() + ":" + row.taskId();
+                boolean allowed = fallbackCache.computeIfAbsent(cacheKey,
+                        ignored -> fallbackPricing != null && fallbackPricing.supportsInstantFallback(row.categoryId(), row.taskId(), now));
+                if (!allowed) continue;
+                cfgId = null;
+                schemaVer = DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
+            }
             grouped.computeIfAbsent(row.helperId(), ignored -> new LinkedHashMap<>())
                     .computeIfAbsent(row.categoryId(), ignored -> new ArrayList<>())
-                    .add(new EligibleTask(row.taskId(),row.taskName(),row.configurationId(),row.schemaVersion()));
+                    .add(new EligibleTask(row.taskId(),row.taskName(),cfgId,schemaVer));
             names.computeIfAbsent(row.helperId(), ignored -> new HashMap<>()).put(row.categoryId(), row.categoryName());
         }
         Map<Long,List<EligibleCategory>> result = new LinkedHashMap<>();

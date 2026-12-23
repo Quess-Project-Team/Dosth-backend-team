@@ -48,11 +48,47 @@ class BookingQuoteDirectAssignmentTest {
 
         assertThat(quote.assignmentMode()).isEqualTo("DIRECT");
         assertThat(quote.selectedHelperId()).isEqualTo(SELECTED_HELPER);
-        verify(eligibility).requireEligible(eq(SELECTED_HELPER), eq(3L), eq(11L), eq(19L),
+        verify(eligibility).requireEligible(eq(SELECTED_HELPER), eq(3L), eq(11L), eq(Long.valueOf(19L)),
                 eq(LATITUDE), eq(LONGITUDE), eq(BigDecimal.ONE), eq(NOW));
         JsonNode context = json.readTree(jdbc.savedContext);
         assertThat(context.path("assignmentMode").asText()).isEqualTo("DIRECT");
         assertThat(context.path("selectedHelperId").asLong()).isEqualTo(SELECTED_HELPER);
+    }
+
+    @Test
+    void instantDirectFallbackQuoteSucceedsWithoutPublishedConfiguration() throws Exception {
+        QuoteJdbc jdbc = new QuoteJdbc(false);
+        DirectBookingEligibility eligibility = mock(DirectBookingEligibility.class);
+        DynamicPricingEngine pricing = mock(DynamicPricingEngine.class);
+        when(pricing.price(eq(3L), eq("HOURLY"), any(JsonNode.class), any(JsonNode.class)))
+                .thenReturn(new DynamicPricingEngine.Price("INR", 30000, 600, 108, 0, 30708, List.of()));
+        CustomerCatalogRepository catalog = mock(CustomerCatalogRepository.class);
+        when(catalog.getCategoryFormConfig(3L)).thenReturn(java.util.Optional.of(
+                new CategoryFormConfigResponse(3L, "Cleaning", new BigDecimal("300.00"),
+                        BigDecimal.ONE, BigDecimal.TEN, true, true)));
+        DirectBookingFallbackPricing fallback = mock(DirectBookingFallbackPricing.class);
+        ObjectMapper json = new ObjectMapper();
+        var fallbackDef = json.createObjectNode().put("currency", "INR");
+        fallbackDef.putObject("duration").put("minimum", 1).put("maximum", 24).put("step", 0.5)
+                .put("defaultValue", 1).put("unitLabel", "hours");
+        fallbackDef.putArray("fields");
+        when(fallback.buildFallbackDefinition(eq(3L), eq(11L), eq(NOW)))
+                .thenReturn(java.util.Optional.of(fallbackDef));
+
+        MockEnvironment env = environment().withProperty("dynamic.booking.pricing-approved", "true");
+        BookingQuoteService service = new BookingQuoteService(jdbc, json, env, pricing, new DynamicFieldValidation(),
+                catalog, new DynamicBookingClock(Clock.fixed(NOW, ZoneOffset.UTC)),
+                mock(PromotionalDiscounts.class), eligibility, fallback);
+
+        BookingQuoteService.Quote quote = service.create(CUSTOMER, request("INSTANT", "DIRECT", SELECTED_HELPER, null));
+        assertThat(quote.assignmentMode()).isEqualTo("DIRECT");
+        assertThat(quote.selectedHelperId()).isEqualTo(SELECTED_HELPER);
+        assertThat(quote.pricingModel()).isEqualTo("HOURLY");
+        assertThat(jdbc.savedConfigurationId).isNull();
+        assertThat(jdbc.savedRevisionId).isNull();
+        assertThat(jdbc.savedPricingSource).isEqualTo(DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK);
+        verify(eligibility).requireEligible(eq(SELECTED_HELPER), eq(3L), eq(11L), isNull(),
+                eq(LATITUDE), eq(LONGITUDE), eq(BigDecimal.ONE), eq(NOW));
     }
 
     @Test
@@ -101,7 +137,14 @@ class BookingQuoteDirectAssignmentTest {
     }
 
     private static final class QuoteJdbc extends JdbcTemplate {
+        private final boolean hasPublished;
         private String savedContext;
+        private Object savedConfigurationId;
+        private Object savedRevisionId;
+        private Object savedPricingSource;
+
+        private QuoteJdbc() { this(true); }
+        private QuoteJdbc(boolean hasPublished) { this.hasPublished = hasPublished; }
 
         @Override
         public <T> List<T> queryForList(String sql, Class<T> elementType, Object... args) {
@@ -114,8 +157,9 @@ class BookingQuoteDirectAssignmentTest {
         @Override
         public List<Map<String, Object>> queryForList(String sql, Object... args) {
             if (sql.contains("SELECT s.id AS configuration_id")) {
-                return List.of(Map.of("configuration_id", 19L, "id", 21L, "schema_version", 1,
-                        "supports_instant", true, "definition", "{\"fields\":[]}", "pricing_model", "HOURLY"));
+                return hasPublished ? List.of(Map.of("configuration_id", 19L, "id", 21L, "schema_version", 1,
+                        "supports_instant", true, "definition", "{\"fields\":[]}", "pricing_model", "HOURLY"))
+                        : List.of();
             }
             if (sql.contains("SELECT id,effective_from FROM category_rates")) return List.of();
             throw new AssertionError("Unexpected SQL in quote unit test: " + sql);
@@ -124,7 +168,10 @@ class BookingQuoteDirectAssignmentTest {
         @Override
         public int update(String sql, Object... args) {
             if (sql.contains("INSERT INTO dynamic_booking_quotes")) {
-                savedContext = (String) args[6];
+                savedConfigurationId = args[2];
+                savedRevisionId = args[3];
+                savedPricingSource = args[4];
+                savedContext = (String) args[7];
                 return 1;
             }
             throw new AssertionError("Unexpected update in quote unit test: " + sql);
