@@ -58,7 +58,8 @@ public class HelperMobileRepository {
                     version = ProfilePictureUrls.versionToken(r.getString("photo_sha256"));
                 }
             }
-            return new Profile(id, r.getString("full_name"), r.getString("phone"),
+            String nickname = hasColumn(meta, "nickname") ? r.getString("nickname") : null;
+            return new Profile(id, r.getString("full_name"), nickname, r.getString("phone"),
                     r.getString("photo_object_key"), r.getString("approval_status"), r.getString("kyc_status"),
                     r.getBigDecimal("rating_average"), r.getInt("rating_count"), r.getBigDecimal("acceptance_rate"),
                     categories.selected(id), r.getObject("created_at", OffsetDateTime.class),
@@ -77,9 +78,9 @@ public class HelperMobileRepository {
         return false;
     }
 
-    public void updateDisplayName(long id, String name) {
-        int changed = jdbc.update("UPDATE helper_profiles SET full_name=?,updated_at=now() WHERE user_id=? AND full_name IS DISTINCT FROM ?",
-                name, id, name);
+    public void updateNickname(long id, String nickname) {
+        int changed = jdbc.update("UPDATE helper_profiles SET nickname=?,updated_at=now() WHERE user_id=? AND nickname IS DISTINCT FROM ?",
+                nickname, id, nickname);
         if (changed > 0) jdbc.update("""
                 INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id)
                 VALUES (?,'HELPER_SELF_PROFILE_UPDATED','HELPER',?)

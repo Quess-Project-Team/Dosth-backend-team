@@ -47,7 +47,7 @@ public class HelperMobileService {
     @Transactional
     public Profile updateProfile(Authentication auth, ProfileUpdate request) {
         long id = actors.requireHelper(auth, true);
-        repository.updateDisplayName(id, request.fullName().trim());
+        repository.updateNickname(id, request.nickname());
         return repository.profile(id);
     }
 

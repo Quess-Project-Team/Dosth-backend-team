@@ -91,20 +91,22 @@ class HelperMobileApiIntegrationTest {
         long helper = helper(true);
         jdbc.update("UPDATE helper_kyc_applications SET full_legal_name='Synthetic Legal Identity' WHERE helper_id=?", helper);
         mvc.perform(as(patch("/api/v1/helpers/me/profile").contentType("application/json")
-                        .content("{\"full_name\":\" Updated Display \"}"), helper, "HELPER"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.full_name").value("Updated Display"))
+                        .content("{\"nickname\":\"Shiva\"}"), helper, "HELPER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value("Shiva"))
+                .andExpect(jsonPath("$.full_name").value("Synthetic Helper"))
                 .andExpect(jsonPath("$.approval_status").value("APPROVED"));
         assertThat(jdbc.queryForObject("SELECT full_legal_name FROM helper_kyc_applications WHERE helper_id=?", String.class, helper)).isEqualTo("Synthetic Legal Identity");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE actor_user_id=? AND action='HELPER_SELF_PROFILE_UPDATED'", Long.class, helper)).isEqualTo(1);
         mvc.perform(as(patch("/api/v1/helpers/me/profile").contentType("application/json")
-                .content("{\"full_name\":\"Updated Display\"}"), helper, "HELPER")).andExpect(status().isOk());
+                .content("{\"nickname\":\"Shiva\"}"), helper, "HELPER")).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE actor_user_id=? AND action='HELPER_SELF_PROFILE_UPDATED'", Long.class, helper)).isEqualTo(1);
     }
 
     @Test void profileMassAssignmentAndInvalidNamesAreRejectedWithoutMutation() throws Exception {
         long helper = helper(false);
-        for (String body : new String[]{"{\"full_name\":\"\"}", "{\"phone\":\"changed\"}",
-                "{\"full_name\":\"Changed\",\"rating_average\":5}", "{\"full_name\":null}"}) {
+        for (String body : new String[]{"{\"full_name\":\"Changed\"}", "{\"nickname\":\"\"}", "{\"nickname\":\"shiva123\"}",
+                "{\"nickname\":\"Shiva Kumar\"}", "{\"nickname\":\"Shiva@123\"}", "{\"phone\":\"changed\"}",
+                "{\"nickname\":\"Shiva\",\"rating_average\":5}", "{\"nickname\":null}"}) {
             mvc.perform(as(patch("/api/v1/helpers/me/profile").contentType("application/json").content(body), helper, "HELPER"))
                     .andExpect(status().isBadRequest());
         }
@@ -331,11 +333,11 @@ class HelperMobileApiIntegrationTest {
         long helper = helper(false);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             CountDownLatch start = new CountDownLatch(1);
-            Future<Profile> first = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("First Display")); });
-            Future<Profile> second = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("Second Display")); });
+            Future<Profile> first = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("FirstNick")); });
+            Future<Profile> second = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("SecondNick")); });
             start.countDown();
             first.get(15, TimeUnit.SECONDS); second.get(15, TimeUnit.SECONDS);
-            assertThat(jdbc.queryForObject("SELECT full_name FROM helper_profiles WHERE user_id=?", String.class, helper)).isIn("First Display", "Second Display");
+            assertThat(jdbc.queryForObject("SELECT nickname FROM helper_profiles WHERE user_id=?", String.class, helper)).isIn("FirstNick", "SecondNick");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE actor_user_id=? AND action='HELPER_SELF_PROFILE_UPDATED'", Long.class, helper)).isEqualTo(2);
         } finally { cleanupCommitted(helper); }
     }

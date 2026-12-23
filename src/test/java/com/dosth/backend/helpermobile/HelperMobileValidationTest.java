@@ -46,21 +46,31 @@ class HelperMobileValidationTest {
             assertThatThrownBy(()->json.readValue(body,Start.class)).isInstanceOf(Exception.class);
     }
 
-    @Test void profileUpdatesCannotMassAssignProtectedOrUnknownFields() {
-        for (String body : new String[]{"{}", "[]", "{\"full_name\":null}",
-                "{\"full_name\":\"Allowed\",\"approval_status\":\"APPROVED\"}",
-                "{\"full_name\":\"Allowed\",\"photo_object_key\":\"private\"}",
-                "{\"full_name\":\"Line\\nBreak\"}"}) {
+    @Test void profileUpdatesCannotMassAssignProtectedOrUnknownFieldsOrFullName() {
+        for (String body : new String[]{"{}", "[]", "{\"nickname\":null}",
+                "{\"full_name\":\"New Name\"}",
+                "{\"nickname\":\"Shiva\",\"full_name\":\"New Name\"}",
+                "{\"nickname\":\"Shiva\",\"approval_status\":\"APPROVED\"}",
+                "{\"nickname\":\"Shiva\",\"photo_object_key\":\"private\"}",
+                "{\"nickname\":\"Line\\nBreak\"}"}) {
             assertThatThrownBy(() -> json.readValue(body, ProfileUpdate.class)).isInstanceOf(Exception.class);
         }
     }
 
-    @Test void displayNameValidationRejectsBlankAndOverlongNames() throws Exception {
+    @Test void nicknameValidationAcceptsAlphabetsOnlyAndRejectsInvalidValues() throws Exception {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            assertThat(validator.validate(json.readValue("{\"full_name\":\"  \"}", ProfileUpdate.class))).isNotEmpty();
-            assertThat(validator.validate(new ProfileUpdate("x".repeat(151)))).isNotEmpty();
-            assertThat(validator.validate(json.readValue("{\"full_name\":\" Valid Name \"}", ProfileUpdate.class))).isEmpty();
+            for (String valid : new String[]{"Shiva", "SivaChowdary", "SHIVA"}) {
+                ProfileUpdate parsed = json.readValue("{\"nickname\":\"" + valid + "\"}", ProfileUpdate.class);
+                assertThat(parsed.nickname()).isEqualTo(valid);
+                assertThat(validator.validate(parsed)).isEmpty();
+            }
+            for (String invalid : new String[]{"", "  ", "shiva123", "Shiva@123", "Shiva Kumar",
+                    "Shiva_Dev", "12345", " Shiva", "Shiva ", "x".repeat(51)}) {
+                assertThatThrownBy(() -> json.readValue("{\"nickname\":\"" + invalid + "\"}", ProfileUpdate.class))
+                        .isInstanceOf(Exception.class);
+                assertThat(validator.validate(new ProfileUpdate(invalid))).isNotEmpty();
+            }
         }
     }
 
