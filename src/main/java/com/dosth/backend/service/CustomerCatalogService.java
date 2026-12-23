@@ -4,8 +4,10 @@ import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryFormConfigResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.CategoryItemResponse;
 import com.dosth.backend.dto.CustomerMobileDtos.TaskItemResponse;
+import com.dosth.backend.dynamic.DirectBookingFallbackPricing;
 import com.dosth.backend.repository.CustomerCatalogRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import java.time.Instant;
 import java.util.Comparator;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,14 +28,23 @@ public class CustomerCatalogService {
 
     private final CustomerCatalogRepository catalogRepository;
     private final HelperEligibilityService helperEligibility;
+    private final DirectBookingFallbackPricing fallbackPricing;
 
     @Autowired
+    public CustomerCatalogService(CustomerCatalogRepository catalogRepository,
+            HelperEligibilityService helperEligibility,
+            DirectBookingFallbackPricing fallbackPricing) {
+        this.catalogRepository = catalogRepository;
+        this.helperEligibility = helperEligibility;
+        this.fallbackPricing = fallbackPricing;
+    }
+
     public CustomerCatalogService(CustomerCatalogRepository catalogRepository, HelperEligibilityService helperEligibility) {
-        this.catalogRepository = catalogRepository; this.helperEligibility = helperEligibility;
+        this(catalogRepository, helperEligibility, null);
     }
 
     public CustomerCatalogService(CustomerCatalogRepository catalogRepository) {
-        this(catalogRepository, null);
+        this(catalogRepository, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -65,7 +76,10 @@ public class CustomerCatalogService {
         var state = helperEligibility.check(helperId);
         if (!state.eligible()) throw new ApiException(HttpStatus.CONFLICT, "HELPER_NOT_ELIGIBLE",
                 "The helper does not meet current account and KYC requirements");
+        Instant now = Instant.now();
         return catalogRepository.listEligibleTasksForHelper(categoryId, helperId).stream()
+                .filter(task -> fallbackPricing == null
+                        || fallbackPricing.isDirectBookingAvailable(categoryId, task.id(), now))
                 .sorted(TASK_ORDER)
                 .toList();
     }

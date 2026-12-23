@@ -34,7 +34,9 @@ public class BookingConfirmationService {
   var initial=db.queryForList("SELECT configuration_id,context_snapshot,pricing_model FROM dynamic_booking_quotes WHERE id=? AND customer_id=?",request.quoteId(),customer);if(initial.isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"QUOTE_NOT_FOUND","Quote not found");
   try{
    JsonNode context=json.readTree(initial.getFirst().get("context_snapshot").toString()),draft=context.path("bookingDraft");long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
-   db.queryForList("SELECT id FROM categories WHERE id=? FOR SHARE",category);db.queryForList("SELECT id FROM tasks WHERE id=? AND category_id=? FOR SHARE",task,category);db.queryForList("SELECT id FROM service_configurations WHERE id=? FOR SHARE",initial.getFirst().get("configuration_id"));
+   db.queryForList("SELECT id FROM categories WHERE id=? FOR SHARE",category);db.queryForList("SELECT id FROM tasks WHERE id=? AND category_id=? FOR SHARE",task,category);
+   Object configurationId=initial.getFirst().get("configuration_id");
+   if(configurationId!=null)db.queryForList("SELECT id FROM service_configurations WHERE id=? FOR SHARE",configurationId);
    redemption.lock(context,initial.getFirst().get("pricing_model").toString());
    var row=db.queryForList("SELECT * FROM dynamic_booking_quotes WHERE id=? AND customer_id=? FOR UPDATE",request.quoteId(),customer).getFirst();
    var quote=quotes.read(customer,request.quoteId());

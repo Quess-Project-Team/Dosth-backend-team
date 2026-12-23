@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.dosth.backend.dto.HelperMobileDtos.Location;
+import com.dosth.backend.dynamic.DirectBookingFallbackPricing;
 import com.dosth.backend.service.CustomerPreviousHelpersService;
 import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperMobilePresenceStore;
@@ -65,6 +66,30 @@ class CustomerPreviousHelpersServiceTest {
         assertThat(recent.content().getFirst().eligibilityReasons()).contains("LOCATION_STALE");
     }
 
+    @Test void includesFallbackTaskWhenNoPublishedConfigurationExists() throws Exception {
+        FixtureJdbc jdbc = new FixtureJdbc(true, false);
+        HelperMobilePresenceStore presence = mock(HelperMobilePresenceStore.class);
+        Location freshLocation = new Location(20, 85, 5, NOW.minusSeconds(5), NOW.minusSeconds(5), NOW.plusSeconds(55));
+        when(presence.readAll(anyCollection(), eq(NOW)))
+                .thenReturn(Map.of(7L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(120), freshLocation)));
+        HelperEligibilityService eligibility = mock(HelperEligibilityService.class);
+        when(eligibility.check(7L)).thenReturn(new HelperEligibilityService.Eligibility(true, List.of()));
+        DirectBookingFallbackPricing fallback = mock(DirectBookingFallbackPricing.class);
+        when(fallback.supportsInstantFallback(3L, 11L, NOW)).thenReturn(true);
+        var service = new CustomerPreviousHelpersService(jdbc, presence, eligibility, fallback,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        var available = service.list(41, "AVAILABLE_NOW", 0, 10);
+
+        assertThat(available.content()).hasSize(1);
+        assertThat(available.content().getFirst().bookingEligible()).isTrue();
+        assertThat(available.content().getFirst().eligibleCategories()).hasSize(1);
+        var task = available.content().getFirst().eligibleCategories().getFirst().tasks().getFirst();
+        assertThat(task.taskId()).isEqualTo(11L);
+        assertThat(task.configurationId()).isNull();
+        assertThat(task.schemaVersion()).isEqualTo(DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION);
+    }
+
     private static CustomerPreviousHelpersService service(FixtureJdbc jdbc,
             HelperMobilePresenceStore presence, HelperEligibilityService eligibility) {
         return new CustomerPreviousHelpersService(jdbc, presence, eligibility,
@@ -73,11 +98,17 @@ class CustomerPreviousHelpersServiceTest {
 
     private static final class FixtureJdbc extends JdbcTemplate {
         private final boolean includeRows;
+        private final boolean publishedTask;
         private String historySql;
         private Object[] historyArgs;
 
         private FixtureJdbc(boolean includeRows) {
+            this(includeRows, true);
+        }
+
+        private FixtureJdbc(boolean includeRows, boolean publishedTask) {
             this.includeRows = includeRows;
+            this.publishedTask = publishedTask;
         }
 
         @Override public <T> T queryForObject(String sql, Class<T> type, Object... args) {
@@ -90,7 +121,7 @@ class CustomerPreviousHelpersServiceTest {
             historyArgs = args;
             if (!includeRows) return List.of();
             try {
-                return List.of(mapper.mapRow(sql.startsWith("SELECT hc.helper_id") ? taskRow() : historyRow(), 0));
+                return List.of(mapper.mapRow(sql.startsWith("SELECT hc.helper_id") ? taskRow(publishedTask) : historyRow(), 0));
             } catch (SQLException e) {
                 throw new AssertionError(e);
             }
@@ -120,15 +151,24 @@ class CustomerPreviousHelpersServiceTest {
             return row;
         }
 
-        private static ResultSet taskRow() throws SQLException {
+        private static ResultSet taskRow(boolean published) throws SQLException {
             ResultSet row = mock(ResultSet.class);
             when(row.getLong("helper_id")).thenReturn(7L);
             when(row.getLong("category_id")).thenReturn(3L);
             when(row.getString("category_name")).thenReturn("Cleaning");
             when(row.getLong("task_id")).thenReturn(11L);
             when(row.getString("task_name")).thenReturn("Deep clean");
-            when(row.getLong("configuration_id")).thenReturn(19L);
-            when(row.getInt("schema_version")).thenReturn(1);
+            if (published) {
+                when(row.getLong("configuration_id")).thenReturn(19L);
+                when(row.getInt("schema_version")).thenReturn(1);
+                when(row.getBoolean("supports_instant")).thenReturn(true);
+                when(row.wasNull()).thenReturn(false);
+            } else {
+                when(row.getLong("configuration_id")).thenReturn(0L);
+                when(row.getInt("schema_version")).thenReturn(0);
+                when(row.getBoolean("supports_instant")).thenReturn(false);
+                when(row.wasNull()).thenReturn(true);
+            }
             return row;
         }
     }

@@ -212,14 +212,20 @@ public class HelperDispatchService {
     private void requireDirectTaskEligible(long helper,Booking b,Instant now){
         if(directEligibility==null)throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"DIRECT_DISPATCH_UNAVAILABLE","Direct assignment validation is unavailable");
         var task=jdbc.queryForList("""
-            SELECT t.id AS task_id,sc.id AS configuration_id
+            SELECT t.id AS task_id,r.configuration_id AS configuration_id
             FROM booking_items bi JOIN tasks t ON t.id=bi.task_id
-            JOIN service_configurations sc ON sc.task_id=t.id
+            LEFT JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
+            LEFT JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                AND r.configuration_id=sc.id AND r.state='PUBLISHED'
+                AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
+                AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
             WHERE bi.booking_id=? AND t.category_id=? ORDER BY bi.id LIMIT 1
-            """,b.id(),b.categoryId());
+            """,now.toString(),now.toString(),b.id(),b.categoryId());
         if(task.isEmpty())throw new ApiException(HttpStatus.CONFLICT,"DIRECT_TASK_NOT_ELIGIBLE","The booked task is no longer available");
+        Object rawConfigId=task.getFirst().get("configuration_id");
+        Long configurationId=rawConfigId==null?null:((Number)rawConfigId).longValue();
         directEligibility.requireEligible(helper,b.categoryId(),((Number)task.getFirst().get("task_id")).longValue(),
-                ((Number)task.getFirst().get("configuration_id")).longValue(),java.math.BigDecimal.valueOf(b.latitude()),
+                configurationId,java.math.BigDecimal.valueOf(b.latitude()),
                 java.math.BigDecimal.valueOf(b.longitude()),b.estimatedHours(),now);
     }
     private void requireOffered(long helper,long booking){

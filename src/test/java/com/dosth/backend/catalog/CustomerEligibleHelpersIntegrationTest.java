@@ -62,10 +62,14 @@ class CustomerEligibleHelpersIntegrationTest extends CatalogApiTestSupport {
     }
 
     private long publishedTask(long category) throws Exception {
+        return publishedTask(category, true);
+    }
+
+    private long publishedTask(long category, boolean supportsInstant) throws Exception {
         long task = task(category, true);
         configurations.draft(admin, category, task, new ServiceConfigurationManagement.Draft(
                 "HOURLY", json.readTree("{\"currency\":\"INR\",\"duration\":{\"minimum\":1,\"maximum\":4,\"step\":0.5,\"defaultValue\":1,\"unitLabel\":\"hours\"},\"fields\":[]}"),
-                true, false, null, null, 0));
+                supportsInstant, !supportsInstant, null, null, 0));
         long revision = db.queryForObject("""
                 SELECT r.id FROM service_configuration_revisions r
                 JOIN service_configurations s ON s.id=r.configuration_id WHERE s.task_id=?
@@ -174,18 +178,141 @@ class CustomerEligibleHelpersIntegrationTest extends CatalogApiTestSupport {
                 .andExpect(jsonPath("$.totalElements").value(0));
     }
 
-    @Test void rejectsWrongTaskCategoryAndRequiresPublishedService() throws Exception {
+    @Test void rejectsWrongTaskCategoryAndAllowsAnUnpublishedService() throws Exception {
         long category = category(true), task = publishedTask(category);
         long otherCategory = category(true), unpublishedTask = task(otherCategory, true);
         String customer = customerToken();
         api.perform(request(customer, category, unpublishedTask, 0, 20))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TASK_SELECTION"));
         api.perform(request(customer, otherCategory, unpublishedTask, 0, 20))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SERVICE_CONFIGURATION_NOT_FOUND"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
         api.perform(request(customer, category, task, 333, 30))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
         api.perform(request(customer, category, task, 334, 30))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_PAGE"));
+    }
+
+    @Test void returnsEligibleHelperWithoutPublishedConfigurationButDirectQuoteStillRequiresIt() throws Exception {
+        long category = category(true), task = task(category, true);
+        long available = helper(category, true, 20.001, Instant.now().minusSeconds(1));
+        long customer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+        String token = AdminTestSupport.generateToken(encoder, issuer, appAudience, customer, "CUSTOMER");
+
+        api.perform(request(token, category, task, 0, 20))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].helperId").value(available))
+                .andExpect(jsonPath("$.content[0].availableNow").value(true))
+                .andExpect(jsonPath("$.content[0].directBookingEligible").value(false));
+        assertThatThrownBy(() -> quotes.create(customer, quoteRequest(category, task, "DIRECT", available)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("SERVICE_CONFIGURATION_NOT_FOUND"));
+    }
+
+    @Test void directBookingWithoutPublishedConfigWorksWithCategoryRateFallbackAndIsExclusive() throws Exception {
+        long category = category(true), task = task(category, true);
+        db.update("""
+                INSERT INTO category_rates(category_id, hourly_rate, minimum_hours, commission_percent, effective_from)
+                VALUES (?, 350.00, 1.00, 10.00, now() - interval '1 hour')
+                """, category);
+        Instant locationTime = Instant.now().minusSeconds(1);
+        long selected = helper(category, true, 20.001, locationTime);
+        long other = helper(category, true, 20.002, locationTime);
+        long customer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+        String token = AdminTestSupport.generateToken(encoder, issuer, appAudience, customer, "CUSTOMER");
+
+        api.perform(request(token, category, task, 0, 20))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].helperId").value(selected))
+                .andExpect(jsonPath("$.content[0].availableNow").value(true))
+                .andExpect(jsonPath("$.content[0].directBookingEligible").value(true));
+
+        var quote = quotes.create(customer, quoteRequest(category, task, "DIRECT", selected));
+        assertThat(quote.assignmentMode()).isEqualTo("DIRECT");
+        assertThat(quote.selectedHelperId()).isEqualTo(selected);
+        assertThat(quote.pricingModel()).isEqualTo("HOURLY");
+        var quoteRow = db.queryForMap(
+                "SELECT pricing_source, configuration_id, revision_id FROM dynamic_booking_quotes WHERE id=?",
+                UUID.fromString(quote.quoteId()));
+        assertThat(quoteRow.get("pricing_source")).isEqualTo("CATEGORY_RATE_FALLBACK");
+        assertThat(quoteRow.get("configuration_id")).isNull();
+        assertThat(quoteRow.get("revision_id")).isNull();
+
+        var receipt = confirmations.confirm(customer,
+                new BookingConfirmationService.Request(UUID.fromString(quote.quoteId()), UUID.randomUUID().toString()));
+        assertThat(receipt.assignmentMode()).isEqualTo("DIRECT");
+        assertThat(receipt.selectedHelperId()).isEqualTo(selected);
+
+        dispatch.dispatch(receipt.bookingId());
+        assertThat(db.queryForList("SELECT helper_id FROM helper_job_offers WHERE booking_id=?",
+                Long.class, receipt.bookingId())).containsExactly(selected);
+        assertThatThrownBy(() -> dispatch.accept(helperAuthentication(other), receipt.bookingId()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("JOB_OFFER_NOT_FOUND"));
+        dispatch.reject(helperAuthentication(selected), receipt.bookingId());
+        dispatch.timeout(receipt.bookingId());
+        assertThat(db.queryForObject("SELECT status::text FROM bookings WHERE id=?", String.class,
+                receipt.bookingId())).isEqualTo("NO_HELPER");
+        assertThat(db.queryForList("SELECT helper_id FROM helper_job_offers WHERE booking_id=?",
+                Long.class, receipt.bookingId())).containsExactly(selected);
+    }
+
+    @Test void fallbackQuoteBecomesStaleWhenAdminPublishesConfiguration() throws Exception {
+        long category = category(true), task = task(category, true);
+        db.update("""
+                INSERT INTO category_rates(category_id, hourly_rate, minimum_hours, commission_percent, effective_from)
+                VALUES (?, 300.00, 1.00, 10.00, now() - interval '1 hour')
+                """, category);
+        long selected = helper(category, true, 20.001, Instant.now().minusSeconds(1));
+        long customer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+
+        var quote = quotes.create(customer, quoteRequest(category, task, "DIRECT", selected));
+        configurations.draft(admin, category, task, new ServiceConfigurationManagement.Draft(
+                "HOURLY", json.readTree("{\"currency\":\"INR\",\"duration\":{\"minimum\":1,\"maximum\":4,\"step\":0.5,\"defaultValue\":1,\"unitLabel\":\"hours\"},\"fields\":[]}"),
+                true, false, null, null, 0));
+        long revision = db.queryForObject("""
+                SELECT r.id FROM service_configuration_revisions r
+                JOIN service_configurations s ON s.id=r.configuration_id WHERE s.task_id=?
+                """, Long.class, task);
+        configurations.publish(admin, category, task, revision, 1);
+
+        assertThatThrownBy(() -> quotes.read(customer, UUID.fromString(quote.quoteId())))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("QUOTE_STALE"));
+    }
+
+    @Test void helperScopedCategoryTasksSupportFallbackPricingAndRespectInstantRestrictions() throws Exception {
+        long category = category(true), fallbackTask = task(category, true), restrictedTask = publishedTask(category, false);
+        db.update("""
+                INSERT INTO category_rates(category_id, hourly_rate, minimum_hours, commission_percent, effective_from)
+                VALUES (?, 250.00, 1.00, 10.00, now() - interval '1 hour')
+                """, category);
+        long approvedHelper = helper(category, true, 20.001, Instant.now().minusSeconds(1));
+        long unapprovedHelper = helper(category, false, 20.001, Instant.now().minusSeconds(1));
+        String customer = customerToken();
+
+        api.perform(get("/api/v1/categories/{id}/tasks", category)
+                .param("helperId", Long.toString(approvedHelper))
+                .header("Authorization", "Bearer " + customer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(fallbackTask));
+
+        api.perform(get("/api/v1/categories/{id}/tasks", category)
+                .param("helperId", Long.toString(unapprovedHelper))
+                .header("Authorization", "Bearer " + customer))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("HELPER_NOT_ELIGIBLE"));
+    }
+
+    @Test void scheduledOnlyConfigurationDoesNotHideAvailableHelpers() throws Exception {
+        long category = category(true), task = publishedTask(category, false);
+        long available = helper(category, true, 20.001, Instant.now().minusSeconds(1));
+
+        api.perform(request(customerToken(), category, task, 0, 20))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].helperId").value(available))
+                .andExpect(jsonPath("$.content[0].availableNow").value(true))
+                .andExpect(jsonPath("$.content[0].directBookingEligible").value(false));
     }
 
     @Test void requiresCustomerRoleAndAuthentication() throws Exception {
