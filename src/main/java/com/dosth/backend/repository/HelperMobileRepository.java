@@ -87,6 +87,23 @@ public class HelperMobileRepository {
                 """, id, id);
     }
 
+    public int withdrawPendingOffersForCategories(long helperId, List<Long> removedCategoryIds, Instant now) {
+        if (removedCategoryIds == null || removedCategoryIds.isEmpty()) {
+            return 0;
+        }
+        var args = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource()
+                .addValue("helperId", helperId)
+                .addValue("now", now.atOffset(ZoneOffset.UTC))
+                .addValue("categoryIds", removedCategoryIds);
+        return named.update("""
+                UPDATE helper_job_offers
+                SET status = 'WITHDRAWN', responded_at = :now
+                WHERE helper_id = :helperId
+                  AND status = 'PENDING'
+                  AND booking_id IN (SELECT id FROM bookings WHERE category_id IN (:categoryIds))
+                """, args);
+    }
+
     public boolean hasActiveCategory(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE hc.helper_id=? AND c.active)",Boolean.class,id));
     }

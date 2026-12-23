@@ -34,6 +34,7 @@ public class HelperMobileConfiguration {
             JwtAuthenticationConverter converter,HelperApiSecurity errors,
             UrlBasedCorsConfigurationSource corsConfigurationSource) throws Exception {
         http.securityMatcher("/api/v1/helpers/me/profile", "/api/v1/helpers/me/dashboard",
+                        "/api/v1/helpers/me/categories",
                         "/api/v1/helpers/me/earnings", "/api/v1/helpers/me/reviews", "/api/v1/helpers/availability", "/api/v1/helpers/location")
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(AbstractHttpConfigurer::disable)
