@@ -7,6 +7,8 @@ public record AdminDisputeDetailResponse(
         DisputeInfo dispute,
         List<String> allowedNextStatuses,
         AdminBookingDetailResponse.BookingInfo booking,
+        AdminBookingDetailResponse.CustomerInfo customer,
+        AdminBookingDetailResponse.HelperInfo helper,
         EvidencePack evidence
 ) {
     public record DisputeInfo(
@@ -18,7 +20,9 @@ public record AdminDisputeDetailResponse(
             Long resolvedBy,
             OffsetDateTime resolvedAt,
             OffsetDateTime createdAt,
-            AdminDisputeListItemResponse.RaisedByInfo raisedBy
+            AdminDisputeListItemResponse.RaisedByInfo raisedBy,
+            String category,
+            String raisedAtBookingStatus
     ) {}
 
     public record EvidencePack(

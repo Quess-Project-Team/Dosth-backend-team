@@ -49,7 +49,7 @@ public class HelperWorkflowController {
     @PostMapping("/bookings/{id}/complete") public ResponseEntity<HelperBookingViewService.View> complete(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.complete(a,id)));}
     @PostMapping("/bookings/{id}/overtime-requests") public ResponseEntity<OvertimeResult> overtime(Authentication a,@PathVariable long id,@Valid @RequestBody Overtime r){return ok(overtime.request(a,id,r.minutes()));}
     @PostMapping("/bookings/{id}/rating") public ResponseEntity<Created> rate(Authentication a,@PathVariable long id,@Valid @RequestBody Rating r){return ok(feedback.rate(a,id,r));}
-    @PostMapping("/bookings/{id}/disputes") public ResponseEntity<Created> dispute(Authentication a,@PathVariable long id,@Valid @RequestBody Dispute r){return ok(feedback.dispute(a,id,r.description()));}
+    @PostMapping("/bookings/{id}/disputes") public ResponseEntity<Created> dispute(Authentication a,@PathVariable long id,@Valid @RequestBody Dispute r){return ok(feedback.dispute(a,id,r.description(),r.category()));}
     @PutMapping("/me/devices/{installationId}") public ResponseEntity<DeviceResult> device(Authentication a,@PathVariable String installationId,@Valid @RequestBody Device r){return ok(devices.save(a,installationId,r));}
     @GetMapping("/helpers/me/availability-windows") public ResponseEntity<Windows> windows(Authentication a){return ok(new Windows(schedules.read(a)));}
     @PutMapping("/helpers/me/availability-windows") public ResponseEntity<Windows> windows(Authentication a,@Valid @RequestBody Windows r){return ok(new Windows(schedules.save(a,r.windows())));}

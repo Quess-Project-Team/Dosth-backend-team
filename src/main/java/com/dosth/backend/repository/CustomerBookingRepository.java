@@ -124,6 +124,19 @@ public class CustomerBookingRepository {
         return jdbc.query(sql, this::mapBookingDetail, bookingId).stream().findFirst();
     }
 
+    public boolean lockCustomerForShare(long customerId) {
+        return !jdbc.query(
+                "SELECT id FROM users WHERE id = ? AND role = 'CUSTOMER' AND status = 'ACTIVE' FOR SHARE",
+                (rs, rowNum) -> rs.getLong("id"),
+                customerId
+        ).isEmpty();
+    }
+
+    public Optional<CustomerBookingDetailResponse> findByIdForUpdate(long bookingId) {
+        String sql = select() + " WHERE b.id = ? FOR UPDATE OF b";
+        return jdbc.query(sql, this::mapBookingDetail, bookingId).stream().findFirst();
+    }
+
     public CustomerPageResponse<CustomerBookingDetailResponse> listCustomerBookings(
             Long customerId,
             String state,
@@ -252,20 +265,23 @@ public class CustomerBookingRepository {
         }, bookingId, customerId).stream().findFirst();
     }
 
-    public boolean hasDispute(long bookingId) {
+    public boolean hasActiveDispute(long bookingId, long raisedBy) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM disputes WHERE booking_id = ?)",
-                Boolean.class, bookingId
+                "SELECT EXISTS(SELECT 1 FROM disputes WHERE booking_id = ? AND raised_by = ? AND status IN ('OPEN'::dispute_status, 'IN_REVIEW'::dispute_status))",
+                Boolean.class, bookingId, raisedBy
         ));
     }
 
-    public void insertDispute(long bookingId, long customerId, String description) {
+    public void insertDispute(long bookingId, long customerId, String category, String bookingStatus, String description) {
         jdbc.update(
-                "INSERT INTO disputes (booking_id, raised_by, status, reason, created_at) VALUES (?, ?, 'OPEN'::dispute_status, ?, now())",
-                bookingId, customerId, description.trim()
+                """
+                INSERT INTO disputes (booking_id, raised_by, status, category, reason, raised_at_booking_status, created_at, updated_at)
+                VALUES (?, ?, 'OPEN'::dispute_status, ?, ?, ?::booking_status, now(), now())
+                """,
+                bookingId, customerId, category, description.trim(), bookingStatus
         );
         jdbc.update(
-                "INSERT INTO booking_events (booking_id, actor_user_id, event_type, occurred_at) VALUES (?, ?, 'dispute.raised', now())",
+                "INSERT INTO booking_events (booking_id, actor_user_id, event_type, occurred_at) VALUES (?, ?, 'dispute.created', now())",
                 bookingId, customerId
         );
     }

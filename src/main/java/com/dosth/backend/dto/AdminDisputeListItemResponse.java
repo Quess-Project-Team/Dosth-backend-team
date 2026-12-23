@@ -12,7 +12,9 @@ public record AdminDisputeListItemResponse(
         OffsetDateTime updatedAt,
         OffsetDateTime resolvedAt,
         String bookingStatus,
-        String categoryName
+        String categoryName,
+        String category,
+        String raisedAtBookingStatus
 ) {
     public record RaisedByInfo(
             Long userId,

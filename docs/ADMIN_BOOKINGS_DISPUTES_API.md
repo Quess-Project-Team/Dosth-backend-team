@@ -219,6 +219,7 @@ View the operational queue of open, under-review, and closed disputes.
 |---|---|---|---|---|
 | `status` | `String` | No | - | Filter by dispute status (`OPEN`, `IN_REVIEW`, `RESOLVED`, `REJECTED`). |
 | `raisedByRole` | `String` | No | - | Filter by role (`CUSTOMER` or `HELPER`). |
+| `category` | `String` | No | - | Filter by dispute category (`GENERAL`, `SAFETY`, `BEHAVIOR`, `SERVICE_QUALITY`, `BILLING_OVERTIME`, `DAMAGE`, `OTHER`). |
 | `bookingId` | `Long` | No | - | Filter by booking ID. |
 | `page` | `Integer` | No | `0` | Page index (>= 0). |
 | `size` | `Integer` | No | `20` | Page size (1 to 100). |
@@ -240,8 +241,10 @@ View the operational queue of open, under-review, and closed disputes.
       "createdAt": "2026-11-19T11:00:00Z",
       "updatedAt": "2026-11-19T11:00:00Z",
       "resolvedAt": null,
-      "bookingStatus": "DISPUTED",
-      "categoryName": "House Cleaning"
+      "bookingStatus": "STARTED",
+      "categoryName": "House Cleaning",
+      "category": "SERVICE_QUALITY",
+      "raisedAtBookingStatus": "STARTED"
     }
   ],
   "page": 0,
@@ -276,42 +279,52 @@ Retrieve comprehensive detail on a specific dispute, including full reason, full
 - **`REJECTED`** &rarr; `[]` (Terminal, immutable)
 
 ### Success Response (`200 OK`)
+(See also [BOOKING_DISPUTES_API.md](BOOKING_DISPUTES_API.md) for customer/helper creation and participant read contracts.)
+
 ```json
 {
-  "id": 14,
-  "bookingId": 101,
-  "status": "OPEN",
-  "allowedNextStatuses": ["IN_REVIEW", "RESOLVED", "REJECTED"],
-  "raisedBy": {
-    "userId": 42,
-    "role": "CUSTOMER",
-    "fullName": "Pooja Verma",
-    "maskedPhone": "+91 98***** 12"
+  "dispute": {
+    "id": 14,
+    "bookingId": 101,
+    "status": "OPEN",
+    "reason": "Helper left 30 minutes early before completing the cleaning tasks.",
+    "resolution": null,
+    "resolvedBy": null,
+    "resolvedAt": null,
+    "createdAt": "2026-11-19T11:00:00Z",
+    "raisedBy": {
+      "userId": 42,
+      "role": "CUSTOMER",
+      "fullName": "Pooja Verma"
+    },
+    "category": "SERVICE_QUALITY",
+    "raisedAtBookingStatus": "STARTED"
   },
-  "reason": "Helper left 30 minutes early before completing the cleaning tasks.",
-  "createdAt": "2026-11-19T11:00:00Z",
-  "updatedAt": "2026-11-19T11:00:00Z",
-  "resolution": null,
-  "resolvedBy": null,
-  "resolvedAt": null,
+  "allowedNextStatuses": ["IN_REVIEW", "RESOLVED", "REJECTED"],
   "booking": {
     "id": 101,
-    "status": "DISPUTED",
-    "categoryName": "House Cleaning",
-    "customer": {
-      "userId": 42,
-      "fullName": "Pooja Verma",
-      "maskedPhone": "+91 98***** 12"
-    },
-    "helper": {
-      "userId": 88,
-      "fullName": "Ramesh Kumar",
-      "maskedPhone": "+91 97***** 44"
-    },
-    "sessions": [],
-    "billingRecord": null,
+    "status": "STARTED",
+    "bookingType": "INSTANT",
+    "category": { "id": 1, "name": "House Cleaning" }
+  },
+  "customer": {
+    "id": 42,
+    "fullName": "Pooja Verma",
+    "maskedPhone": "+91******1234"
+  },
+  "helper": {
+    "id": 88,
+    "fullName": "Ramesh Kumar",
+    "maskedPhone": "+91******5678",
+    "approvalStatus": "APPROVED"
+  },
+  "evidence": {
+    "timeline": [],
+    "jobSession": null,
+    "bill": null,
     "payments": [],
-    "ratings": []
+    "ratings": [],
+    "otherDisputes": []
   }
 }
 ```
