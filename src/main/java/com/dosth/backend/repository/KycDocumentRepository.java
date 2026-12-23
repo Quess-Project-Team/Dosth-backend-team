@@ -13,6 +13,14 @@ public class KycDocumentRepository {
     public List<KycDocument> current(long helperId) {
         return jdbc.query("SELECT * FROM kyc_documents WHERE helper_id=? AND is_current AND deleted_at IS NULL ORDER BY document_type",this::map,helperId);
     }
+    /** Bulk read path for customer discovery; keeps the current-document predicate identical to current(long). */
+    public List<KycDocument> currentForHelpers(Collection<Long> helperIds) {
+        List<Long> ids=helperIds==null?List.of():helperIds.stream().filter(Objects::nonNull).filter(id->id>0).distinct().toList();
+        if(ids.isEmpty())return List.of();
+        String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
+        return jdbc.query("SELECT * FROM kyc_documents WHERE helper_id IN ("+placeholders+") AND is_current AND deleted_at IS NULL ORDER BY helper_id,document_type",
+                this::map,ids.toArray());
+    }
     public Optional<KycDocument> find(long helperId, long documentId) {
         return jdbc.query("SELECT * FROM kyc_documents WHERE helper_id=? AND id=? AND revision>0",this::map,helperId,documentId).stream().findFirst();
     }
