@@ -18,7 +18,7 @@ public final class HelperMobileDtos {
     private HelperMobileDtos() {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Profile(long helperId, String fullName, String phone, String photoObjectKey,
+    public record Profile(long helperId, String fullName, String nickname, String phone, String photoObjectKey,
             String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
             BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
             OffsetDateTime updatedAt, String accountStatus,
@@ -26,20 +26,40 @@ public final class HelperMobileDtos {
         public Profile(long helperId, String fullName, String phone, String photoObjectKey,
                 String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
                 BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
+                OffsetDateTime updatedAt, String accountStatus,
+                boolean hasProfilePicture, String profilePictureVersion) {
+            this(helperId, fullName, null, phone, photoObjectKey, approvalStatus, kycStatus, ratingAverage,
+                    ratingCount, acceptanceRate, categories, createdAt, updatedAt, accountStatus,
+                    hasProfilePicture, profilePictureVersion);
+        }
+        public Profile(long helperId, String fullName, String phone, String photoObjectKey,
+                String approvalStatus, String kycStatus, BigDecimal ratingAverage, int ratingCount,
+                BigDecimal acceptanceRate, List<Category> categories, OffsetDateTime createdAt,
                 OffsetDateTime updatedAt, String accountStatus) {
-            this(helperId, fullName, phone, photoObjectKey, approvalStatus, kycStatus, ratingAverage,
+            this(helperId, fullName, null, phone, photoObjectKey, approvalStatus, kycStatus, ratingAverage,
                     ratingCount, acceptanceRate, categories, createdAt, updatedAt, accountStatus, false, null);
         }
     }
 
-    public record ProfileUpdate(@NotBlank @Size(max = 150) String fullName) {
+    public record ProfileUpdate(
+            @NotBlank(message = "Nickname is required")
+            @Size(max = 50, message = "Nickname must not exceed 50 characters")
+            @Pattern(regexp = "^[A-Za-z]+$", message = "Nickname must contain only English alphabetic characters (A-Z, a-z)")
+            String nickname) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static ProfileUpdate parse(JsonNode body) {
-            fields(body, Set.of("full_name"));
-            JsonNode name = body.get("full_name");
-            if (name == null || !name.isTextual()) throw invalid("full_name", "A display name is required");
-            String value = name.textValue().trim();
-            if (value.chars().anyMatch(Character::isISOControl)) throw invalid("full_name", "Control characters are not allowed");
+            fields(body, Set.of("nickname"));
+            JsonNode nick = body.get("nickname");
+            if (nick == null || !nick.isTextual()) throw invalid("nickname", "Nickname is required");
+            String value = nick.textValue();
+            if (value.isBlank()) throw invalid("nickname", "Nickname is required");
+            if (value.chars().anyMatch(Character::isISOControl)) throw invalid("nickname", "Control characters are not allowed");
+            if (!value.matches("^[A-Za-z]+$")) {
+                throw invalid("nickname", "Nickname must contain only English alphabetic characters (A-Z, a-z)");
+            }
+            if (value.length() > 50) {
+                throw invalid("nickname", "Nickname must not exceed 50 characters");
+            }
             return new ProfileUpdate(value);
         }
     }
