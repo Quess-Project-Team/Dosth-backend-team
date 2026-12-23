@@ -25,7 +25,9 @@ import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.dto.HelperMobileDtos.Profile;
 import com.dosth.backend.dto.HelperRegisterRequest;
 import com.dosth.backend.entity.KycDocumentType;
+import com.dosth.backend.repository.HelperCategoryRepository;
 import com.dosth.backend.repository.HelperMobileRepository;
+import com.dosth.backend.service.AdminAuditLogService;
 import com.dosth.backend.service.EarningsService;
 import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperMobileActor;
@@ -57,6 +59,8 @@ class HelperProfileRestrictionsTest {
         HelperMobileService service = new HelperMobileService(
                 actors,
                 repository,
+                mock(HelperCategoryRepository.class),
+                mock(AdminAuditLogService.class),
                 mock(HelperEligibilityService.class),
                 mock(HelperMobilePresenceStore.class),
                 new HelperMobileProperties(Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofSeconds(30), "dosth:helper-mobile:"),
