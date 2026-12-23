@@ -38,7 +38,8 @@ class BookingConfirmationIntegrationTest extends CatalogApiTestSupport {
  @Test void directConfirmationRetainsTheQuotedHelperSeparatelyFromTheAcceptedHelper() throws Exception {
   var f=directFixture();String body="{\"quoteId\":\""+f.quote().quoteId()+"\",\"idempotencyKey\":\"direct-helper-selection\"}";
   var response=api.perform(post("/api/v1/bookings/confirm").header("Authorization","Bearer "+f.token()).contentType(MediaType.APPLICATION_JSON).content(body))
-      .andExpect(status().isOk()).andReturn();long id=json.readTree(response.getResponse().getContentAsString()).path("bookingId").asLong();
+      .andExpect(status().isOk()).andReturn();var payload=json.readTree(response.getResponse().getContentAsString());long id=payload.path("bookingId").asLong();
+  assertThat(payload.path("assignmentMode").asText()).isEqualTo("DIRECT");assertThat(payload.path("selectedHelperId").asLong()).isEqualTo(f.selectedHelper());
   var stored=db.queryForMap("SELECT assignment_mode,selected_helper_id,helper_id FROM bookings WHERE id=?",id);
   assertThat(stored.get("assignment_mode")).isEqualTo("DIRECT");assertThat(((Number)stored.get("selected_helper_id")).longValue()).isEqualTo(f.selectedHelper());assertThat(stored.get("helper_id")).isNull();
   var context=json.readTree(db.queryForObject("SELECT context_snapshot FROM dynamic_booking_quotes WHERE id=?",String.class,UUID.fromString(f.quote().quoteId())));
