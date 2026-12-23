@@ -333,11 +333,11 @@ class HelperMobileApiIntegrationTest {
         long helper = helper(false);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             CountDownLatch start = new CountDownLatch(1);
-            Future<Profile> first = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("First Display")); });
-            Future<Profile> second = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("Second Display")); });
+            Future<Profile> first = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("FirstNick")); });
+            Future<Profile> second = pool.submit(() -> { start.await(); return service.updateProfile(auth(helper), new ProfileUpdate("SecondNick")); });
             start.countDown();
             first.get(15, TimeUnit.SECONDS); second.get(15, TimeUnit.SECONDS);
-            assertThat(jdbc.queryForObject("SELECT full_name FROM helper_profiles WHERE user_id=?", String.class, helper)).isIn("First Display", "Second Display");
+            assertThat(jdbc.queryForObject("SELECT nickname FROM helper_profiles WHERE user_id=?", String.class, helper)).isIn("FirstNick", "SecondNick");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE actor_user_id=? AND action='HELPER_SELF_PROFILE_UPDATED'", Long.class, helper)).isEqualTo(2);
         } finally { cleanupCommitted(helper); }
     }

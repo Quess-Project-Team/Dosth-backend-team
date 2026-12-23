@@ -14,7 +14,7 @@ class HelperOperationalAuthorizationIntegrationTest extends HelperReadModelTestS
             for(String path:List.of("/api/v1/helpers/me/dashboard","/api/v1/helpers/me/earnings","/api/v1/helpers/me/reviews"))
                 mvc.perform(get(path).header("Authorization","Bearer "+token)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("HELPER_NOT_ELIGIBLE"));
             mvc.perform(get("/api/v1/helpers/me/profile").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.approval_status").value(approval));
-            mvc.perform(patch("/api/v1/helpers/me/profile").header("Authorization","Bearer "+token).contentType("application/json").content("{\"full_name\":\"Recovery Display Name\"}")).andExpect(status().isOk());
+            mvc.perform(patch("/api/v1/helpers/me/profile").header("Authorization","Bearer "+token).contentType("application/json").content("{\"nickname\":\"RecoveryName\"}")).andExpect(status().isOk());
             mvc.perform(get("/api/v1/helpers/me/kyc").header("Authorization","Bearer "+token)).andExpect(status().isOk());
             mvc.perform(post("/api/v1/helpers/availability").header("Authorization","Bearer "+token).contentType("application/json").content("{\"online\":false}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("OFFLINE"));
         }
