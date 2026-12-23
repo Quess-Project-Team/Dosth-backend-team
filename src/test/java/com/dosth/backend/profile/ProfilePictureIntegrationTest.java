@@ -41,12 +41,14 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -274,15 +276,35 @@ class ProfilePictureIntegrationTest {
         String approvedToken = appBearer(approvedHelper, "HELPER");
         String pendingToken = appBearer(pendingHelper, "HELPER");
 
-        // Both active helpers can upload/read own picture
+        // Helper profile-picture PUT and DELETE are disabled (405 Method Not Allowed)
         mockMvc.perform(multipart(HttpMethod.PUT, "/api/v1/helpers/me/profile-picture")
                         .file(pngFile(Color.CYAN, 500, 500))
                         .header("Authorization", approvedToken))
-                .andExpect(status().isCreated());
+                .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(delete("/api/v1/helpers/me/profile-picture")
+                        .header("Authorization", approvedToken))
+                .andExpect(status().isMethodNotAllowed());
         mockMvc.perform(multipart(HttpMethod.PUT, "/api/v1/helpers/me/profile-picture")
                         .file(pngFile(Color.YELLOW, 500, 500))
                         .header("Authorization", pendingToken))
-                .andExpect(status().isCreated());
+                .andExpect(status().isMethodNotAllowed());
+
+        // Seed stored pictures via internal service to verify read-only & public discovery gating
+        profilePictureService.uploadHelper(
+                new JwtAuthenticationToken(rawJwt(appAudience, approvedHelper, "HELPER"),
+                        List.of(new SimpleGrantedAuthority("ROLE_HELPER"))),
+                pngFile(Color.CYAN, 500, 500));
+        profilePictureService.uploadHelper(
+                new JwtAuthenticationToken(rawJwt(appAudience, pendingHelper, "HELPER"),
+                        List.of(new SimpleGrantedAuthority("ROLE_HELPER"))),
+                pngFile(Color.YELLOW, 500, 500));
+
+        // Own GET and HEAD remain preserved
+        mockMvc.perform(get("/api/v1/helpers/me/profile-picture").header("Authorization", approvedToken))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG));
+        mockMvc.perform(head("/api/v1/helpers/me/profile-picture").header("Authorization", approvedToken))
+                .andExpect(status().isOk());
 
         MvcResult selfProfile = mockMvc.perform(get("/api/v1/helpers/me/profile").header("Authorization", approvedToken))
                 .andExpect(status().isOk())
