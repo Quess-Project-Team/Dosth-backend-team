@@ -142,6 +142,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/maps/**").hasAnyRole("CUSTOMER", "HELPER")
                 .requestMatchers("/api/v1/payments/order", "/api/v1/payments/verify").hasRole("CUSTOMER")
                 .requestMatchers("/api/v1/bookings/*/bill").hasAnyRole("CUSTOMER", "HELPER", "ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/v1/bookings/*/disputes").hasAnyRole("CUSTOMER", "HELPER")
                 .requestMatchers("/api/v1/helpers/me/earnings").hasRole("HELPER")
 
                 // Admin profile & password change endpoints

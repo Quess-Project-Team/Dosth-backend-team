@@ -447,4 +447,150 @@ class AdminDisputeIntegrationTest {
         assertThat(postLedgerCount).isEqualTo(initialLedgerCount);
         assertThat(postRatingCount).isEqualTo(initialRatingCount);
     }
+
+    @Test
+    @DisplayName("API088 - Category filter works and legacy disputes (GENERAL, null raisedAtBookingStatus) render cleanly")
+    void adminListCategoryFilterAndLegacyRows() throws Exception {
+        String catName = AdminTestSupport.nextCategoryName();
+        Long catId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active) VALUES (?, 'Desc', true) RETURNING id",
+                Long.class, catName
+        );
+        createdCategoryIds.add(catId);
+
+        Long custId = AdminTestSupport.createCustomerUser(jdbcTemplate, "ACTIVE");
+        createdUserIds.add(custId);
+        jdbcTemplate.update("INSERT INTO customer_profiles (user_id, full_name) VALUES (?, 'Legacy Filter Customer')", custId);
+
+        Long bookingId = jdbcTemplate.queryForObject("""
+                INSERT INTO bookings (
+                    customer_id, category_id, booking_type, status,
+                    address_text, service_location, estimated_hours, hourly_rate_snapshot,
+                    minimum_hours_snapshot, commission_percent_snapshot, estimate_amount
+                ) VALUES (
+                    ?, ?, CAST('INSTANT' AS booking_type), CAST('STARTED' AS booking_status),
+                    '45 Park Ave', ST_SetSRID(ST_MakePoint(77.5946, 12.9716), 4326),
+                    2.0, 300.00, 1.0, 10.00, 600.00
+                ) RETURNING id
+                """, Long.class, custId, catId);
+        createdBookingIds.add(bookingId);
+
+        // Legacy row: default category GENERAL, raised_at_booking_status NULL
+        Long legacyDisputeId = jdbcTemplate.queryForObject("""
+                INSERT INTO disputes (booking_id, raised_by, status, reason)
+                VALUES (?, ?, CAST('OPEN' AS dispute_status), 'Legacy dispute row')
+                RETURNING id
+                """, Long.class, bookingId, custId);
+        createdDisputeIds.add(legacyDisputeId);
+
+        // Active-job dispute: category SAFETY, raised_at_booking_status STARTED
+        Long safetyDisputeId = jdbcTemplate.queryForObject("""
+                INSERT INTO disputes (booking_id, raised_by, status, category, reason, raised_at_booking_status)
+                VALUES (?, ?, CAST('IN_REVIEW' AS dispute_status), 'SAFETY', 'Active job safety dispute', CAST('STARTED' AS booking_status))
+                RETURNING id
+                """, Long.class, bookingId, custId);
+        createdDisputeIds.add(safetyDisputeId);
+
+        // Filter by category=SAFETY on bookingId -> returns only safetyDisputeId and statusCounts for SAFETY
+        mockMvc.perform(get("/api/v1/admin/disputes")
+                        .param("bookingId", bookingId.toString())
+                        .param("category", "SAFETY")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].id").value(safetyDisputeId))
+                .andExpect(jsonPath("$.content[0].category").value("SAFETY"))
+                .andExpect(jsonPath("$.content[0].raisedAtBookingStatus").value("STARTED"))
+                .andExpect(jsonPath("$.statusCounts.OPEN").value(0))
+                .andExpect(jsonPath("$.statusCounts.IN_REVIEW").value(1));
+
+        // Legacy row appears when filtering GENERAL with null raisedAtBookingStatus
+        mockMvc.perform(get("/api/v1/admin/disputes")
+                        .param("bookingId", bookingId.toString())
+                        .param("category", "GENERAL")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].id").value(legacyDisputeId))
+                .andExpect(jsonPath("$.content[0].category").value("GENERAL"))
+                .andExpect(jsonPath("$.content[0].raisedAtBookingStatus").value(org.hamcrest.Matchers.nullValue()));
+
+        // Invalid category filter -> 400 INVALID_PARAMETER
+        mockMvc.perform(get("/api/v1/admin/disputes")
+                        .param("category", "INVALID_CATEGORY")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAdminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+    }
+
+    @Test
+    @DisplayName("API089 - Dispute detail exposes category, raisedAtBookingStatus, and masked customer and helper phones without full phones")
+    void disputeDetailExposesCategoryRaisedStatusAndMaskedPartyDetails() throws Exception {
+        String catName = AdminTestSupport.nextCategoryName();
+        Long catId = jdbcTemplate.queryForObject(
+                "INSERT INTO categories (name, description, active) VALUES (?, 'Desc', true) RETURNING id",
+                Long.class, catName
+        );
+        createdCategoryIds.add(catId);
+
+        String customerPhone = AdminTestSupport.nextPhoneNumber();
+        Long custId = jdbcTemplate.queryForObject("""
+                INSERT INTO users (phone, role, status)
+                VALUES (?, CAST('CUSTOMER' AS user_role), CAST('ACTIVE' AS user_status))
+                RETURNING id
+                """, Long.class, customerPhone);
+        createdUserIds.add(custId);
+        jdbcTemplate.update("INSERT INTO customer_profiles (user_id, full_name) VALUES (?, 'Meera Nair')", custId);
+
+        String helperPhone = AdminTestSupport.nextPhoneNumber();
+        Long helpId = jdbcTemplate.queryForObject("""
+                INSERT INTO users (phone, role, status)
+                VALUES (?, CAST('HELPER' AS user_role), CAST('ACTIVE' AS user_status))
+                RETURNING id
+                """, Long.class, helperPhone);
+        createdUserIds.add(helpId);
+        jdbcTemplate.update(
+                "INSERT INTO helper_profiles (user_id, full_name, approval_status) VALUES (?, 'Vikram Rao', CAST('APPROVED' AS helper_approval_status))",
+                helpId
+        );
+
+        Long bookingId = jdbcTemplate.queryForObject("""
+                INSERT INTO bookings (
+                    customer_id, helper_id, category_id, booking_type, status,
+                    address_text, service_location, estimated_hours, hourly_rate_snapshot,
+                    minimum_hours_snapshot, commission_percent_snapshot, estimate_amount
+                ) VALUES (
+                    ?, ?, ?, CAST('INSTANT' AS booking_type), CAST('STARTED' AS booking_status),
+                    '22 Residency Rd', ST_SetSRID(ST_MakePoint(77.5946, 12.9716), 4326),
+                    2.0, 300.00, 1.0, 10.00, 600.00
+                ) RETURNING id
+                """, Long.class, custId, helpId, catId);
+        createdBookingIds.add(bookingId);
+
+        Long disputeId = jdbcTemplate.queryForObject("""
+                INSERT INTO disputes (booking_id, raised_by, status, category, reason, raised_at_booking_status)
+                VALUES (?, ?, CAST('OPEN' AS dispute_status), 'BILLING_OVERTIME', 'Overtime dispute while active', CAST('STARTED' AS booking_status))
+                RETURNING id
+                """, Long.class, bookingId, custId);
+        createdDisputeIds.add(disputeId);
+
+        String responseBody = mockMvc.perform(get("/api/v1/admin/disputes/" + disputeId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + activeAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dispute.category").value("BILLING_OVERTIME"))
+                .andExpect(jsonPath("$.dispute.raisedAtBookingStatus").value("STARTED"))
+                .andExpect(jsonPath("$.customer.id").value(custId))
+                .andExpect(jsonPath("$.customer.fullName").value("Meera Nair"))
+                .andExpect(jsonPath("$.customer.maskedPhone").isString())
+                .andExpect(jsonPath("$.helper.id").value(helpId))
+                .andExpect(jsonPath("$.helper.fullName").value("Vikram Rao"))
+                .andExpect(jsonPath("$.helper.maskedPhone").isString())
+                .andExpect(jsonPath("$.helper.approvalStatus").value("APPROVED"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertThat(responseBody).doesNotContain(customerPhone);
+        assertThat(responseBody).doesNotContain(helperPhone);
+    }
 }

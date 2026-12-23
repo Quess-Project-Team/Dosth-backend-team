@@ -1,5 +1,6 @@
 package com.dosth.backend.dto;
 
+import com.dosth.backend.service.DisputeRules;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -54,7 +55,12 @@ public final class HelperWorkflowDtos {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record OvertimeResult(long id,long bookingId,int minutes,String status,Instant expiresAt){}
     public record Rating(@Min(1) @Max(5) int score,@Size(max=2000) String comment){}
-    public record Dispute(@NotBlank @Size(max=2000) String description){}
+    public record Dispute(
+            @NotBlank @Size(max=2000) String description,
+            @Pattern(regexp=DisputeRules.CATEGORY_REGEX,message=DisputeRules.INVALID_CATEGORY_MESSAGE) String category
+    ){
+        public Dispute(String description){this(description,null);}
+    }
     public record Cancel(@NotBlank @Size(max=500) String reason){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record AssignmentCancellation(@NotBlank @Size(max=500) String reason,@NotNull @Min(0) Integer expectedGeneration,

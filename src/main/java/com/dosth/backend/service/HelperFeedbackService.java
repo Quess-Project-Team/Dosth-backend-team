@@ -36,12 +36,22 @@ public class HelperFeedbackService {
         bookings.event(booking,actor.id(),"rating.created",clock.instant());return new Created(id);
     }
     @Transactional public Created dispute(Authentication auth,long booking,String description){
-        var actor=actors.operationalParticipant(auth,true);finished(actor,booking);
+        return dispute(auth,booking,description,null);
+    }
+    @Transactional public Created dispute(Authentication auth,long booking,String description,String rawCategory){
+        var actor=actors.operationalParticipant(auth,true);
         if(description==null||description.isBlank()||description.length()>2000)throw invalid();
-        var existing=jdbc.query("SELECT id FROM disputes WHERE booking_id=? AND raised_by=? AND status IN ('OPEN','IN_REVIEW')",(r,n)->r.getLong(1),booking,actor.id());
-        if(!existing.isEmpty())throw conflict();
-        long id=jdbc.queryForObject("INSERT INTO disputes(booking_id,raised_by,reason) VALUES (?,?,?) RETURNING id",Long.class,booking,actor.id(),description.trim());
-        bookings.event(booking,actor.id(),"dispute.created",clock.instant());return new Created(id);
+        String category=DisputeRules.normalizeCreateCategory(rawCategory);
+        var b=bookings.owned(actor,booking,true);
+        if(!DisputeRules.isBookingStatusEligible(b.status()))throw conflict();
+        var existing=jdbc.query("SELECT id FROM disputes WHERE booking_id=? AND raised_by=? AND status IN ('OPEN'::dispute_status,'IN_REVIEW'::dispute_status)",(r,n)->r.getLong(1),booking,actor.id());
+        if(!existing.isEmpty())throw new ApiException(HttpStatus.CONFLICT,"DISPUTE_EXISTS","A dispute has already been submitted for this booking");
+        Instant now=clock.instant();
+        long id=jdbc.queryForObject("""
+            INSERT INTO disputes(booking_id,raised_by,status,category,reason,raised_at_booking_status,created_at,updated_at)
+            VALUES (?,?,'OPEN'::dispute_status,?,?,?::booking_status,?,?) RETURNING id
+            """,Long.class,booking,actor.id(),category,description.trim(),b.status(),at(now),at(now));
+        bookings.event(booking,actor.id(),"dispute.created",now);return new Created(id);
     }
     private Booking finished(HelperWorkflowActor.Actor a,long id){var b=bookings.owned(a,id,true);if(b.helperId()==null||b.endedAt()==null||!Set.of("COMPLETED","PAID","DISPUTED").contains(b.status()))throw conflict();return b;}
     private ApiException invalid(){return new ApiException(HttpStatus.BAD_REQUEST,"INVALID_FEEDBACK","Check feedback fields");}

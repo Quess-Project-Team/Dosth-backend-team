@@ -40,6 +40,7 @@ public class AdminDisputeController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) List<String> status,
             @RequestParam(required = false) String raisedByRole,
+            @RequestParam(required = false) String category,
             @RequestParam(required = false) Long bookingId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
@@ -47,7 +48,7 @@ public class AdminDisputeController {
             @RequestParam(required = false, defaultValue = "DESC") String direction
     ) {
         return ResponseEntity.ok(adminDisputeService.listDisputes(
-                page, size, status, raisedByRole, bookingId, createdFrom, createdTo, sortBy, direction
+                page, size, status, raisedByRole, category, bookingId, createdFrom, createdTo, sortBy, direction
         ));
     }
 

@@ -68,6 +68,22 @@ public class AdminDisputeService {
             String sortBy,
             String direction
     ) {
+        return listDisputes(page, size, statuses, raisedByRole, null, bookingId, createdFrom, createdTo, sortBy, direction);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminDisputePageResponse listDisputes(
+            int page,
+            int size,
+            List<String> statuses,
+            String raisedByRole,
+            String category,
+            Long bookingId,
+            LocalDate createdFrom,
+            LocalDate createdTo,
+            String sortBy,
+            String direction
+    ) {
         if (page < 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PARAMETER", "Page must be greater than or equal to 0");
         }
@@ -88,6 +104,7 @@ public class AdminDisputeService {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PARAMETER", "Invalid raisedByRole: " + raisedByRole);
             }
         }
+        String normalizedCategory = DisputeRules.normalizeFilterCategory(category);
 
         if (createdFrom != null && createdTo != null) {
             if (createdFrom.isAfter(createdTo)) {
@@ -114,6 +131,10 @@ public class AdminDisputeService {
         if (raisedByRole != null && !raisedByRole.isBlank()) {
             baseWhere.append(" AND u.role = CAST(? AS user_role)");
             baseParams.add(raisedByRole.trim().toUpperCase(Locale.ROOT));
+        }
+        if (normalizedCategory != null) {
+            baseWhere.append(" AND d.category = ?");
+            baseParams.add(normalizedCategory);
         }
         if (bookingId != null) {
             baseWhere.append(" AND d.booking_id = ?");
@@ -183,7 +204,8 @@ public class AdminDisputeService {
             SELECT d.id, d.booking_id, d.status::text as status, d.raised_by, u.role::text as raised_by_role,
                    COALESCE(cp.full_name, hp.full_name) as raised_by_name,
                    d.reason, d.created_at, d.resolved_at,
-                   b.status::text as booking_status, c.name as category_name
+                   b.status::text as booking_status, c.name as category_name,
+                   d.category, d.raised_at_booking_status::text as raised_at_booking_status
             FROM disputes d
             JOIN bookings b ON b.id = d.booking_id
             JOIN categories c ON c.id = b.category_id
@@ -232,7 +254,9 @@ public class AdminDisputeService {
                 resolvedAt != null ? resolvedAt : createdAt,
                 resolvedAt,
                 bookingStatus,
-                categoryName
+                categoryName,
+                rs.getString("category"),
+                rs.getString("raised_at_booking_status")
         );
     }
 
@@ -241,7 +265,8 @@ public class AdminDisputeService {
         String disputeSql = """
             SELECT d.id, d.booking_id, d.status::text as status, d.raised_by, u.role::text as raised_by_role,
                    COALESCE(cp.full_name, hp.full_name) as raised_by_name,
-                   d.reason, d.resolution, d.resolved_by, d.resolved_at, d.created_at
+                   d.reason, d.resolution, d.resolved_by, d.resolved_at, d.created_at,
+                   d.category, d.raised_at_booking_status::text as raised_at_booking_status
             FROM disputes d
             JOIN users u ON u.id = d.raised_by
             LEFT JOIN customer_profiles cp ON cp.user_id = d.raised_by
@@ -263,7 +288,9 @@ public class AdminDisputeService {
                             rs.getLong("raised_by"),
                             rs.getString("raised_by_role"),
                             rs.getString("raised_by_name")
-                    )
+                    ),
+                    rs.getString("category"),
+                    rs.getString("raised_at_booking_status")
             );
         }, id);
 
@@ -319,6 +346,8 @@ public class AdminDisputeService {
                 disputeInfo,
                 allowedNextStatuses,
                 bookingDetail.booking(),
+                bookingDetail.customer(),
+                bookingDetail.helper(),
                 evidencePack
         );
     }
@@ -397,7 +426,8 @@ public class AdminDisputeService {
             SET status = CAST(? AS dispute_status),
                 resolution = COALESCE(?, resolution),
                 resolved_by = COALESCE(?, resolved_by),
-                resolved_at = COALESCE(?, resolved_at)
+                resolved_at = COALESCE(?, resolved_at),
+                updated_at = ?
             WHERE id = ? AND status = CAST(? AS dispute_status)
             """;
 
@@ -407,6 +437,7 @@ public class AdminDisputeService {
                 finalResolution,
                 finalResolvedBy,
                 finalResolvedAt,
+                now,
                 id,
                 currentStatus
         );

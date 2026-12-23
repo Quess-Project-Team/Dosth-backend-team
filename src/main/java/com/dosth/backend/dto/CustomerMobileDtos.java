@@ -1,5 +1,6 @@
 package com.dosth.backend.dto;
 
+import com.dosth.backend.service.DisputeRules;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
@@ -292,8 +293,13 @@ public final class CustomerMobileDtos {
 
     // Feedback DTOs
     public record CustomerDisputeRequest(
-            @NotBlank @Size(max = 2000) String description
-    ) {}
+            @NotBlank @Size(max = 2000) String description,
+            @Pattern(regexp = DisputeRules.CATEGORY_REGEX, message = DisputeRules.INVALID_CATEGORY_MESSAGE) String category
+    ) {
+        public CustomerDisputeRequest(String description) {
+            this(description, null);
+        }
+    }
 
     public record CustomerRatingRequest(
             @NotNull @Min(1) @Max(5) Integer score,

@@ -362,23 +362,30 @@ public class CustomerBookingService {
     @Transactional
     public void createDispute(Long customerId, long bookingId, CustomerDisputeRequest request) {
         validateActiveCustomer(customerId);
+        String category = DisputeRules.normalizeCreateCategory(request.category());
+        String description = request.description() != null ? request.description().trim() : "";
 
-        CustomerBookingDetailResponse booking = bookingRepository.findById(bookingId)
+        // Keep global lock order: identity row FIRST, then bookings FOR UPDATE.
+        if (!bookingRepository.lockCustomerForShare(customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Customer account is not active");
+        }
+
+        CustomerBookingDetailResponse booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "Booking not found"));
 
         if (!booking.customerId().equals(customerId)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have access to this booking");
         }
 
-        if (!Set.of("COMPLETED", "PAID", "CANCELLED").contains(booking.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, "DISPUTE_NOT_ELIGIBLE", "Disputes can only be raised for completed, paid, or cancelled bookings");
+        if (!DisputeRules.isBookingStatusEligible(booking.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "DISPUTE_NOT_ELIGIBLE", "Disputes can only be raised for started, completed, paid, disputed, or cancelled bookings");
         }
 
-        if (bookingRepository.hasDispute(bookingId)) {
+        if (bookingRepository.hasActiveDispute(bookingId, customerId)) {
             throw new ApiException(HttpStatus.CONFLICT, "DISPUTE_EXISTS", "A dispute has already been submitted for this booking");
         }
 
-        bookingRepository.insertDispute(bookingId, customerId, request.description());
+        bookingRepository.insertDispute(bookingId, customerId, category, booking.status(), description);
     }
 
     @Transactional
