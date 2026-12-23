@@ -60,7 +60,7 @@ public class CustomerEligibleHelpersService {
             BigDecimal latitude, BigDecimal longitude, int page, int size) {
         validateRequest(categoryId, taskId, latitude, longitude, page, size);
         long offset = (long) page * size;
-        if (offset + size > MAX_RESULT_WINDOW) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE",
+        if (offset >= MAX_RESULT_WINDOW) throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAGE",
                 "Requested page is outside the supported result window");
         if (!environment.getProperty("dynamic.booking.quote-policy-approved", Boolean.class, false)) {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "QUOTE_POLICY_UNAPPROVED",
@@ -110,7 +110,7 @@ public class CustomerEligibleHelpersService {
         if (!service.supportsInstant()) throw new ApiException(HttpStatus.CONFLICT, "DIRECT_BOOKING_UNAVAILABLE",
                 "This task is not currently available for instant direct booking");
 
-        int resultWindow = (int) (offset + size);
+        int resultWindow = (int) Math.min(offset + size, MAX_RESULT_WINDOW);
         PriorityQueue<Ranked> best = new PriorityQueue<>(resultWindow, RANKING.reversed());
         long[] total = {0};
         long lastHelperId = 0;
@@ -124,11 +124,12 @@ public class CustomerEligibleHelpersService {
         }
 
         List<Ranked> retained = best.stream().sorted(RANKING).toList();
-        int from = (int) Math.min(total[0], offset);
-        int to = (int) Math.min(total[0], offset + size);
+        long accessible = Math.min(total[0], MAX_RESULT_WINDOW);
+        int from = (int) Math.min(accessible, offset);
+        int to = (int) Math.min(accessible, offset + size);
         List<EligibleHelper> content = retained.subList(from, to).stream()
                 .map(CustomerEligibleHelpersService::response).toList();
-        int totalPages = (int) Math.min(Integer.MAX_VALUE, (total[0] + size - 1) / size);
+        int totalPages = (int) ((accessible + size - 1) / size);
         return new CustomerPageResponse<>(content, page, size, total[0], totalPages,
                 page == 0, page >= totalPages - 1);
     }

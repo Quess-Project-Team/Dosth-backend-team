@@ -89,10 +89,11 @@ public class DirectBookingEligibility {
                 SELECT EXISTS(
                     SELECT 1 FROM bookings b WHERE b.helper_id=?
                       AND b.status IN ('ASSIGNED','EN_ROUTE','STARTED')
-                      AND (b.status='STARTED' OR COALESCE(b.scheduled_at,b.assigned_at,b.created_at)<=?)
+                      AND (b.status='STARTED' OR COALESCE(b.scheduled_at,b.assigned_at,b.created_at)<=?::timestamptz)
                 ) OR EXISTS(
                     SELECT 1 FROM helper_booking_reservations r WHERE r.helper_id=?
-                      AND r.released_at IS NULL AND r.occupied_start<? AND r.occupied_end>?
+                      AND r.released_at IS NULL AND r.occupied_start<?::timestamptz
+                      AND r.occupied_end>?::timestamptz
                 )
                 """, Boolean.class, helperId, now.toString(), helperId, end.toString(), now.toString()));
         if (busy) throw new ApiException(HttpStatus.CONFLICT, "HELPER_UNAVAILABLE",

@@ -12,7 +12,7 @@ The endpoint requires an authenticated active Customer. It lists Helpers for one
 | `taskId` | yes | Active task belonging to `categoryId` |
 | `latitude` | yes | Customer service location latitude, from -90 through 90 |
 | `longitude` | yes | Customer service location longitude, from -180 through 180 |
-| `page` | no | Zero based page; default `0`; returned positions are limited to the first 10,000 eligible results |
+| `page` | no | Zero based page; default `0`; returned positions are limited to the first 10,000 eligible results, including a partial final page |
 | `size` | no | Page size from 1 through 100; default `20` |
 
 Example:
@@ -69,6 +69,8 @@ The service must be active, the task and category must be active, and the curren
 Redis presence must have an unexpired online lease. GPS must be present, valid, no later than the server clock, and within the configured mobile location age. PostGIS compares the live Helper coordinates to the requested service location using the configured `helper.workflows.radius-meters`. The Helper must have no active booking or unreleased reservation that conflicts with availability now. Results are distance ranked with Helper ID as the stable tie breaker.
 
 The endpoint reads candidates in keyset batches of 250, checks KYC in a database batch, reads Redis presence through a pipeline, and evaluates coverage and booking conflicts through a bounded PostGIS/database query. It does not call a third party maps API. Discovery is an availability snapshot; the quote, confirmation and offer acceptance paths revalidate eligibility and do not fall back to another Helper if the selected Helper becomes unavailable. The live Redis coordinates are checked with the same PostGIS geography distance rules as nearby matching. Discovery uses the live coordinate batch as its PostGIS input because the stored helper-location GiST index represents a throttled snapshot and cannot safely prune Helpers who moved since that snapshot. No schema or index migration is needed.
+
+`totalElements` counts every eligible Helper, including matches beyond the 10,000-result window. `totalPages` and `last` describe the pages that can be retrieved within that window. Clients cannot page beyond 10,000 results; changing the service location may change which Helpers rank inside the window.
 
 ## Direct booking handoff
 
