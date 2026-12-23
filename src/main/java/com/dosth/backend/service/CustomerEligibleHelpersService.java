@@ -6,6 +6,7 @@ import com.dosth.backend.dto.CustomerMobileDtos.CustomerPageResponse;
 import com.dosth.backend.dto.CustomerEligibleHelperDtos.EligibleHelper;
 import com.dosth.backend.dto.ProfilePictureUrls;
 import com.dosth.backend.dynamic.DirectBookingEligibility;
+import com.dosth.backend.dynamic.DirectBookingFallbackPricing;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -21,7 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Service-wise customer discovery using the same server-side rules as direct booking. */
+/** Service-wise Helper discovery; direct quotes independently revalidate booking requirements. */
 @Service
 public class CustomerEligibleHelpersService {
     private static final int CANDIDATE_BATCH_SIZE = 250;
@@ -29,7 +30,6 @@ public class CustomerEligibleHelpersService {
     private static final Comparator<Ranked> RANKING = Comparator.comparingDouble(Ranked::exactDistanceMeters)
             .thenComparingLong(value -> value.candidate().helperId());
 
-    private record ServiceSelection(long configurationId, boolean supportsInstant) {}
     private record Candidate(long helperId, String displayName, String photoObjectKey, String photoMediaType,
             long photoSizeBytes, String photoSha256, BigDecimal rating, int reviewCount) {}
     private record Ranked(Candidate candidate, double exactDistanceMeters) {}
@@ -38,6 +38,7 @@ public class CustomerEligibleHelpersService {
     private final HelperEligibilityService helperEligibility;
     private final HelperMobilePresenceStore presence;
     private final DirectBookingEligibility directEligibility;
+    private final DirectBookingFallbackPricing fallbackPricing;
     private final HelperMobileProperties mobile;
     private final Environment environment;
     private final Clock clock;
@@ -46,10 +47,19 @@ public class CustomerEligibleHelpersService {
             HelperMobilePresenceStore presence, DirectBookingEligibility directEligibility,
             HelperMobileProperties mobile, Environment environment,
             @Qualifier("helperMobileClock") Clock clock) {
+        this(jdbc, helperEligibility, presence, directEligibility, null, mobile, environment, clock);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CustomerEligibleHelpersService(JdbcTemplate jdbc, HelperEligibilityService helperEligibility,
+            HelperMobilePresenceStore presence, DirectBookingEligibility directEligibility,
+            DirectBookingFallbackPricing fallbackPricing, HelperMobileProperties mobile, Environment environment,
+            @Qualifier("helperMobileClock") Clock clock) {
         this.jdbc = jdbc;
         this.helperEligibility = helperEligibility;
         this.presence = presence;
         this.directEligibility = directEligibility;
+        this.fallbackPricing = fallbackPricing;
         this.mobile = mobile;
         this.environment = environment;
         this.clock = clock;
@@ -89,36 +99,31 @@ public class CustomerEligibleHelpersService {
         }
 
         Instant now = clock.instant();
-        List<ServiceSelection> services = jdbc.query("""
-                SELECT sc.id AS configuration_id,r.supports_instant
-                FROM service_configurations sc
-                JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
-                    AND r.configuration_id=sc.id AND r.state='PUBLISHED'
-                    AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
-                    AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
-                JOIN tasks t ON t.id=sc.task_id AND t.id=? AND t.category_id=? AND t.active
-                JOIN categories c ON c.id=t.category_id AND c.active
-                WHERE sc.active
-                ORDER BY sc.id
-                """, (rs, row) -> new ServiceSelection(rs.getLong("configuration_id"),
-                        rs.getBoolean("supports_instant")),
-                now.toString(), now.toString(), taskId, categoryId);
-        if (services.isEmpty()) throw new ApiException(HttpStatus.NOT_FOUND, "SERVICE_CONFIGURATION_NOT_FOUND",
-                "Published service configuration unavailable");
-        if (services.size() != 1) throw new IllegalStateException("Multiple current published configurations for one task");
-        ServiceSelection service = services.getFirst();
-        if (!service.supportsInstant()) throw new ApiException(HttpStatus.CONFLICT, "DIRECT_BOOKING_UNAVAILABLE",
-                "This task is not currently available for instant direct booking");
+        boolean directBookingConfigured = fallbackPricing != null
+                ? fallbackPricing.isDirectBookingAvailable(categoryId, taskId, now)
+                : Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(
+                        SELECT 1
+                        FROM service_configurations sc
+                        JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                            AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
+                            AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
+                            AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
+                        JOIN tasks t ON t.id=sc.task_id AND t.id=? AND t.category_id=? AND t.active
+                        JOIN categories c ON c.id=t.category_id AND c.active
+                        WHERE sc.active
+                        )
+                        """, Boolean.class, now.toString(), now.toString(), taskId, categoryId));
 
         int resultWindow = (int) Math.min(offset + size, MAX_RESULT_WINDOW);
         PriorityQueue<Ranked> best = new PriorityQueue<>(resultWindow, RANKING.reversed());
         long[] total = {0};
         long lastHelperId = 0;
         while (true) {
-            List<Candidate> batch = candidates(categoryId, taskId, service.configurationId(), now, lastHelperId);
+            List<Candidate> batch = candidates(categoryId, taskId, lastHelperId);
             if (batch.isEmpty()) break;
             lastHelperId = batch.getLast().helperId();
-            addEligible(batch, categoryId, taskId, service.configurationId(), latitude, longitude, now,
+            addEligible(batch, categoryId, taskId, latitude, longitude, now,
                     best, total, resultWindow);
             if (batch.size() < CANDIDATE_BATCH_SIZE) break;
         }
@@ -128,24 +133,19 @@ public class CustomerEligibleHelpersService {
         int from = (int) Math.min(accessible, offset);
         int to = (int) Math.min(accessible, offset + size);
         List<EligibleHelper> content = retained.subList(from, to).stream()
-                .map(CustomerEligibleHelpersService::response).toList();
+                .map(ranked -> response(ranked, directBookingConfigured)).toList();
         int totalPages = (int) ((accessible + size - 1) / size);
         return new CustomerPageResponse<>(content, page, size, total[0], totalPages,
                 page == 0, page >= totalPages - 1);
     }
 
-    private List<Candidate> candidates(long categoryId, long taskId, long configurationId, Instant now, long lastHelperId) {
+    private List<Candidate> candidates(long categoryId, long taskId, long lastHelperId) {
         return jdbc.query("""
                 SELECT hp.user_id AS helper_id,hp.full_name,hp.photo_object_key,hp.photo_media_type,
                        hp.photo_size_bytes,hp.photo_sha256,hp.rating_average,hp.rating_count
                 FROM helper_categories hc
                 JOIN categories c ON c.id=hc.category_id AND c.id=? AND c.active
                 JOIN tasks t ON t.id=? AND t.category_id=c.id AND t.active
-                JOIN service_configurations sc ON sc.task_id=t.id AND sc.id=? AND sc.active
-                JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
-                    AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
-                    AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
-                    AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
                 JOIN helper_profiles hp ON hp.user_id=hc.helper_id AND hp.approval_status='APPROVED'
                 JOIN users u ON u.id=hp.user_id AND u.role='HELPER' AND u.status='ACTIVE'
                 WHERE hp.user_id>? ORDER BY hp.user_id LIMIT ?
@@ -156,11 +156,11 @@ public class CustomerEligibleHelpersService {
                             rs.getString("photo_object_key"), rs.getString("photo_media_type"), pictureSize,
                             rs.getString("photo_sha256"), rs.getBigDecimal("rating_average"),
                             rs.getInt("rating_count"));
-                }, categoryId, taskId, configurationId, now.toString(), now.toString(), lastHelperId,
+                }, categoryId, taskId, lastHelperId,
                 CANDIDATE_BATCH_SIZE);
     }
 
-    private void addEligible(List<Candidate> candidates, long categoryId, long taskId, long configurationId,
+    private void addEligible(List<Candidate> candidates, long categoryId, long taskId,
             BigDecimal latitude, BigDecimal longitude, Instant now, PriorityQueue<Ranked> best,
             long[] total, int resultWindow) {
         Map<Long, HelperEligibilityService.Eligibility> kycs = helperEligibility.checkAll(
@@ -185,8 +185,8 @@ public class CustomerEligibleHelpersService {
 
         Map<Long, Candidate> byId = candidates.stream().collect(java.util.stream.Collectors.toMap(
                 Candidate::helperId, candidate -> candidate));
-        for (DirectBookingEligibility.CandidateDecision decision : directEligibility.evaluateCandidates(
-                located, categoryId, taskId, configurationId, latitude, longitude, null, now)) {
+        for (DirectBookingEligibility.CandidateDecision decision : directEligibility.evaluateDiscoveryCandidates(
+                located, categoryId, taskId, latitude, longitude, now)) {
             if (decision.taskEligible() && decision.covered() && !decision.busy()) {
                 Candidate candidate = byId.get(decision.helperId());
                 if (candidate != null) {
@@ -202,7 +202,7 @@ public class CustomerEligibleHelpersService {
         }
     }
 
-    private static EligibleHelper response(Ranked ranked) {
+    private static EligibleHelper response(Ranked ranked, boolean directBookingConfigured) {
         Candidate candidate = ranked.candidate();
         boolean completePicture = candidate.photoSizeBytes() > 0 && candidate.photoObjectKey() != null
                 && candidate.photoMediaType() != null;
@@ -210,7 +210,7 @@ public class CustomerEligibleHelpersService {
         String url = version == null ? null : ProfilePictureUrls.publicHelperPicture(candidate.helperId(), candidate.photoSha256());
         long approximateDistance = Math.max(0, Math.round(ranked.exactDistanceMeters() / 100.0) * 100);
         return new EligibleHelper(candidate.helperId(), candidate.displayName(), url, version,
-                candidate.rating(), candidate.reviewCount(), approximateDistance, true, true);
+                candidate.rating(), candidate.reviewCount(), approximateDistance, true, directBookingConfigured);
     }
 
     private static void validateRequest(long categoryId, long taskId, BigDecimal latitude,

@@ -66,6 +66,15 @@ class DirectBookingEligibilityTest {
         assertCode("HELPER_LOCATION_STALE");
     }
 
+    @Test void acceptsFallbackDirectEligibilityWithoutConfigurationId() {
+        eligibility.requireEligible(7, 3, 11, (Long) null, new BigDecimal("20.001"), new BigDecimal("85.001"),
+                BigDecimal.ONE, now);
+        assertThat(jdbc.taskChecked).isTrue();
+        assertThat(jdbc.lastTaskSql).contains("NOT EXISTS(");
+        assertThat(jdbc.coverageChecked).isTrue();
+        assertThat(jdbc.conflictChecked).isTrue();
+    }
+
     @Test void rejectsCoverageAndBookingConflictsWithoutProviderCalls() {
         jdbc.covered = false;
         assertCode("HELPER_OUT_OF_COVERAGE");
@@ -87,10 +96,11 @@ class DirectBookingEligibilityTest {
         boolean taskChecked;
         boolean coverageChecked;
         boolean conflictChecked;
+        String lastTaskSql;
 
         @Override public <T> T queryForObject(String sql, Class<T> type, Object... args) {
             Object value;
-            if (sql.contains("FROM helper_categories hc")) { taskChecked = true; value = taskEligible; }
+            if (sql.contains("FROM helper_categories hc")) { taskChecked = true; lastTaskSql = sql; value = taskEligible; }
             else if (sql.contains("ST_DWithin")) { coverageChecked = true; value = covered; }
             else if (sql.contains("FROM bookings b WHERE b.helper_id=?")) { conflictChecked = true; value = busy; }
             else throw new AssertionError("Unexpected SQL in direct eligibility unit test");
