@@ -8,13 +8,20 @@ import com.dosth.backend.service.HelperMobilePresenceStore;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** Shared server-side checks for quoting and reconfirming an instant direct assignment. */
+/** Shared server-side checks for quotation, discovery and reconfirming an instant direct assignment. */
 @Service
 public class DirectBookingEligibility {
+    public record LiveCandidate(long helperId, double latitude, double longitude) {}
+    public record CandidateDecision(long helperId, boolean taskEligible, boolean covered,
+            boolean busy, double distanceMeters) {}
+
     private final JdbcTemplate jdbc;
     private final HelperEligibilityService helpers;
     private final HelperMobilePresenceStore presence;
@@ -31,13 +38,11 @@ public class DirectBookingEligibility {
     public void requireEligible(long helperId, long categoryId, long taskId, long configurationId,
             BigDecimal latitude, BigDecimal longitude, BigDecimal durationHours, Instant now) {
         if (helperId <= 0) throw bad("INVALID_SELECTED_HELPER", "A positive selectedHelperId is required");
-        if (!workflow.enabled() || !workflow.policyApproved()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "DIRECT_DISPATCH_UNAVAILABLE",
-                    "Approved instant dispatch is not active");
-        }
+        requireDirectBookingEnabled();
         var helper = helpers.check(helperId);
         if (!helper.eligible()) throw new ApiException(HttpStatus.CONFLICT, "DIRECT_HELPER_INELIGIBLE",
                 "The selected helper does not meet current account and KYC requirements");
+
         boolean taskEligible = Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(
                     SELECT 1 FROM helper_categories hc
@@ -67,6 +72,7 @@ public class DirectBookingEligibility {
             throw new ApiException(HttpStatus.CONFLICT, "HELPER_LOCATION_STALE",
                     "The selected helper needs a fresh GPS location");
         }
+
         boolean covered = Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT ST_DWithin(
                     ST_SetSRID(ST_MakePoint(?,?),4326)::geography,
@@ -83,14 +89,100 @@ public class DirectBookingEligibility {
                 SELECT EXISTS(
                     SELECT 1 FROM bookings b WHERE b.helper_id=?
                       AND b.status IN ('ASSIGNED','EN_ROUTE','STARTED')
-                      AND (b.status='STARTED' OR COALESCE(b.scheduled_at,b.assigned_at,b.created_at)<=?)
+                      AND (b.status='STARTED' OR COALESCE(b.scheduled_at,b.assigned_at,b.created_at)<=?::timestamptz)
                 ) OR EXISTS(
                     SELECT 1 FROM helper_booking_reservations r WHERE r.helper_id=?
-                      AND r.released_at IS NULL AND r.occupied_start<? AND r.occupied_end>?
+                      AND r.released_at IS NULL AND r.occupied_start<?::timestamptz
+                      AND r.occupied_end>?::timestamptz
                 )
                 """, Boolean.class, helperId, now.toString(), helperId, end.toString(), now.toString()));
         if (busy) throw new ApiException(HttpStatus.CONFLICT, "HELPER_UNAVAILABLE",
                 "The selected helper has a conflicting booking or reservation");
+    }
+
+    /** Fails closed when direct dispatch has not been explicitly enabled and approved. */
+    public void requireDirectBookingEnabled() { requirePolicy(); }
+
+    /**
+     * Bounded set-based live location, exact task, PostGIS coverage and conflict check used by discovery.
+     * It takes no row locks; a returned listing is advisory and every write path still revalidates.
+     */
+    public List<CandidateDecision> evaluateCandidates(Collection<LiveCandidate> candidates,
+            long categoryId, long taskId, long configurationId, BigDecimal latitude,
+            BigDecimal longitude, BigDecimal durationHours, Instant now) {
+        requirePolicy();
+        if (candidates == null || candidates.isEmpty()) return List.of();
+        if (candidates.size() > 250) throw new IllegalArgumentException("Discovery eligibility batch exceeds 250 Helpers");
+        if (categoryId <= 0 || taskId <= 0 || configurationId <= 0 || latitude == null || longitude == null
+                || latitude.abs().compareTo(new BigDecimal("90")) > 0
+                || longitude.abs().compareTo(new BigDecimal("180")) > 0) throw bad("INVALID_SERVICE_LOCATION", "A valid service and location are required");
+        long durationSeconds = durationHours == null ? 0
+                : durationHours.multiply(BigDecimal.valueOf(3600)).setScale(0, RoundingMode.CEILING).longValueExact();
+        if (durationHours != null && durationSeconds <= 0) throw bad("INVALID_SERVICE_DURATION", "Service duration must be positive");
+        Instant end = durationHours == null ? now.plusSeconds(1)
+                : now.plusSeconds(durationSeconds).plus(workflow.travelBuffer());
+
+        List<LiveCandidate> valid = new ArrayList<>();
+        for (LiveCandidate candidate : candidates) {
+            if (candidate == null || candidate.helperId() <= 0 || !Double.isFinite(candidate.latitude())
+                    || Math.abs(candidate.latitude()) > 90 || !Double.isFinite(candidate.longitude())
+                    || Math.abs(candidate.longitude()) > 180) continue;
+            valid.add(candidate);
+        }
+        if (valid.isEmpty()) return List.of();
+
+        String values = String.join(",", java.util.Collections.nCopies(valid.size(), "(?::bigint,?::double precision,?::double precision)"));
+        List<Object> args = new ArrayList<>(valid.size() * 3 + 10);
+        for (LiveCandidate candidate : valid) {
+            args.add(candidate.helperId()); args.add(candidate.longitude()); args.add(candidate.latitude());
+        }
+        args.add(longitude.doubleValue()); args.add(latitude.doubleValue());
+        args.add(now.toString()); args.add(now.toString()); args.add(categoryId); args.add(taskId); args.add(configurationId);
+        args.add(workflow.radiusMeters()); args.add(now.toString()); args.add(end.toString()); args.add(now.toString());
+
+        return jdbc.query("""
+            WITH candidates(helper_id,longitude,latitude) AS (VALUES %s),
+            target AS (SELECT ST_SetSRID(ST_MakePoint(?,?),4326)::geography point)
+            SELECT candidate.helper_id,
+                EXISTS(
+                    SELECT 1 FROM helper_categories hc
+                    JOIN helper_profiles hp ON hp.user_id=hc.helper_id
+                    JOIN users u ON u.id=hp.user_id
+                    JOIN categories c ON c.id=hc.category_id AND c.active
+                    JOIN tasks t ON t.category_id=c.id AND t.active
+                    JOIN service_configurations sc ON sc.task_id=t.id AND sc.active
+                    JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
+                        AND r.configuration_id=sc.id AND r.state='PUBLISHED' AND r.supports_instant
+                        AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz)
+                        AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)
+                    WHERE hc.helper_id=candidate.helper_id AND c.id=? AND t.id=? AND sc.id=?
+                        AND u.role='HELPER' AND u.status='ACTIVE' AND hp.approval_status='APPROVED'
+                ) AS task_eligible,
+                ST_DWithin(ST_SetSRID(ST_MakePoint(candidate.longitude,candidate.latitude),4326)::geography,
+                    target.point,?) AS covered,
+                ST_Distance(ST_SetSRID(ST_MakePoint(candidate.longitude,candidate.latitude),4326)::geography,
+                    target.point) AS distance_meters,
+                (EXISTS(
+                    SELECT 1 FROM bookings b WHERE b.helper_id=candidate.helper_id
+                        AND b.status IN ('ASSIGNED','EN_ROUTE','STARTED')
+                        AND (b.status='STARTED' OR COALESCE(b.scheduled_at,b.assigned_at,b.created_at)<=?::timestamptz)
+                ) OR EXISTS(
+                    SELECT 1 FROM helper_booking_reservations reservation WHERE reservation.helper_id=candidate.helper_id
+                        AND reservation.released_at IS NULL AND reservation.occupied_start<?::timestamptz
+                        AND reservation.occupied_end>?::timestamptz
+                )) AS busy
+            FROM candidates candidate CROSS JOIN target
+            ORDER BY candidate.helper_id
+            """.formatted(values), (rs, rowNum) -> new CandidateDecision(rs.getLong("helper_id"),
+                rs.getBoolean("task_eligible"), rs.getBoolean("covered"), rs.getBoolean("busy"),
+                rs.getDouble("distance_meters")), args.toArray());
+    }
+
+    private void requirePolicy() {
+        if (!workflow.enabled() || !workflow.policyApproved()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "DIRECT_DISPATCH_UNAVAILABLE",
+                    "Approved instant dispatch is not active");
+        }
     }
 
     private static ApiException bad(String code, String message) {

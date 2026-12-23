@@ -15,7 +15,9 @@ import static com.dosth.backend.dynamic.ServiceConfigurationValidator.require;
 @Service
 public class BookingConfirmationService {
  public record Request(UUID quoteId,String idempotencyKey){}
- public record Result(long bookingId,String status,String quoteId,Instant createdAt){}
+ public record Result(long bookingId,String status,String quoteId,Instant createdAt,String assignmentMode,Long selectedHelperId){
+  public Result(long bookingId,String status,String quoteId,Instant createdAt){this(bookingId,status,quoteId,createdAt,"AUTOMATIC",null);}
+ }
  private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final BookingQuoteService quotes;private final DynamicPricingEngine pricing;private final CustomerBookingService bookings;private final Validator validator;private final DynamicBookingClock time;private final NonHourlyBookingPlacement nonHourly;private final com.dosth.backend.promotions.OfferRedemption redemption;
  public BookingConfirmationService(JdbcTemplate db,ObjectMapper json,Environment env,BookingQuoteService quotes,DynamicPricingEngine pricing,CustomerBookingService bookings,Validator validator,DynamicBookingClock time,NonHourlyBookingPlacement nonHourly,com.dosth.backend.promotions.OfferRedemption redemption){this.db=db;this.json=json;this.env=env;this.quotes=quotes;this.pricing=pricing;this.bookings=bookings;this.validator=validator;this.time=time;this.nonHourly=nonHourly;this.redemption=redemption;}
  private ApiException conflict(String code,String message){return new ApiException(HttpStatus.CONFLICT,code,message);}
@@ -59,7 +61,7 @@ public class BookingConfirmationService {
    var pinned=json.readTree(row.get("rate_snapshot").toString());var stored=db.queryForMap("SELECT hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot FROM bookings WHERE id=?",booking.id());
    for(var entry:Map.of("hourlyRate","hourly_rate_snapshot","minimumHours","minimum_hours_snapshot","commissionPercent","commission_percent_snapshot").entrySet())if(pinned.path(entry.getKey()).decimalValue().compareTo((java.math.BigDecimal)stored.get(entry.getValue()))!=0)throw conflict("QUOTE_STALE","Booking rate snapshot changed; request a fresh quote");
    if(!time.now().isBefore(quote.expiresAt()))throw new ApiException(HttpStatus.GONE,"QUOTE_EXPIRED","Quote expired before confirmation completed");
-   Result result=new Result(booking.id(),booking.status(),request.quoteId().toString(),booking.createdAt().toInstant());
+   Result result=new Result(booking.id(),booking.status(),request.quoteId().toString(),booking.createdAt().toInstant(),quote.assignmentMode(),quote.selectedHelperId());
    var snapshot=json.createObjectNode();for(String key:List.of("context_snapshot","configuration_snapshot","rate_snapshot","breakdown"))snapshot.set(key,json.readTree(row.get(key).toString()));
    if(!quote.pricingModel().equals("HOURLY")||context.hasNonNull("offerSnapshot")){
     var policy=snapshot.putObject("lifecyclePolicy");policy.put("commissionBasis","QUOTED_TOTAL");policy.set("commissionPercent",json.readTree(row.get("rate_snapshot").toString()).path("commissionPercent"));policy.put("overtime","DISABLED");policy.put("cancellation","PRE_SERVICE_NO_CHARGE");policy.put("refund","MANUAL_REVIEW");

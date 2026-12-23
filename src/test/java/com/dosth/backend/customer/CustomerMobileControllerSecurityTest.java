@@ -4,6 +4,7 @@ import com.dosth.backend.Controller.*;
 import com.dosth.backend.common.exception.GlobalExceptionHandler;
 import com.dosth.backend.config.SecurityConfig;
 import com.dosth.backend.dto.CustomerMobileDtos.*;
+import com.dosth.backend.dto.CustomerMobileDtos.CustomerPageResponse;
 import com.dosth.backend.service.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         CustomerBookingController.class,
         CustomerBookingLifecycleController.class,
         CustomerHelperDiscoveryController.class,
+        CustomerEligibleHelpersController.class,
         CustomerNotificationController.class,
         CustomerDeviceController.class
 })
@@ -64,6 +66,9 @@ class CustomerMobileControllerSecurityTest {
 
     @MockitoBean
     private CustomerHelperDiscoveryService discoveryService;
+
+    @MockitoBean
+    private CustomerEligibleHelpersService eligibleHelpersService;
 
     @MockitoBean
     private CustomerNotificationService notificationService;
@@ -128,6 +133,25 @@ class CustomerMobileControllerSecurityTest {
         mockMvc.perform(get("/api/v1/customers/me")
                         .header("Authorization", "Bearer helper-token"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void eligibleHelperDiscoveryRequiresCustomerAuthentication() throws Exception {
+        String path = "/api/v1/customers/me/eligible-helpers?categoryId=1&taskId=2&latitude=20&longitude=85";
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).header("Authorization", "Bearer helper-token"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void eligibleHelperDiscoveryServesCustomerWithoutCaching() throws Exception {
+        when(eligibleHelpersService.list(eq(101L), eq(1L), eq(2L), any(BigDecimal.class), any(BigDecimal.class), eq(0), eq(20)))
+                .thenReturn(new CustomerPageResponse<>(List.of(), 0, 20, 0, 0, true, true));
+        mockMvc.perform(get("/api/v1/customers/me/eligible-helpers?categoryId=1&taskId=2&latitude=20&longitude=85")
+                        .header("Authorization", "Bearer customer-token"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", "no-store"));
     }
 
     @Test
