@@ -46,11 +46,25 @@ public final class ProfilePictureUrls {
         return version == null ? null : "/api/v1/helpers/me/profile-picture?v=" + version;
     }
 
+    public record PublicPicture(String url, String version) {
+    }
+
     public static String publicHelperPicture(long helperId, String sha256) {
         String version = versionToken(sha256);
         if (helperId <= 0 || version == null) {
             return null;
         }
         return "/api/v1/public/helpers/" + helperId + "/profile-picture?v=" + version;
+    }
+
+    public static PublicPicture publicHelperPictureIfVisible(long helperId, long photoSizeBytes,
+            boolean photoSizePresent, String objectKey, String mediaType, String sha256,
+            String accountStatus, String approvalStatus) {
+        boolean completePicture = photoSizePresent && photoSizeBytes > 0
+                && objectKey != null && mediaType != null;
+        boolean publiclyVisible = "ACTIVE".equals(accountStatus) && "APPROVED".equals(approvalStatus);
+        String version = completePicture && publiclyVisible ? versionToken(sha256) : null;
+        String url = version == null ? null : publicHelperPicture(helperId, sha256);
+        return new PublicPicture(url, version);
     }
 }

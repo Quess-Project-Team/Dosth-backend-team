@@ -4,6 +4,7 @@ import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.config.HelperWorkflowProperties;
 import com.dosth.backend.service.HelperEligibilityService;
+import com.dosth.backend.service.HelperLocationFreshness;
 import com.dosth.backend.service.HelperMobilePresenceStore;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -96,26 +97,39 @@ public class DirectBookingEligibility {
         var location = current.location();
         if (!current.online()) throw new ApiException(HttpStatus.CONFLICT, "HELPER_OFFLINE",
                 "The selected helper is offline");
-        if (location == null || location.capturedAt().isAfter(now)
-                || !location.freshUntil().isAfter(now)
-                || location.capturedAt().plus(mobile.locationMaxAge()).isBefore(now)) {
+        if (!HelperLocationFreshness.isFresh(location, now, mobile)) {
             throw new ApiException(HttpStatus.CONFLICT, "HELPER_LOCATION_STALE",
                     "The selected helper needs a fresh GPS location");
         }
 
-        boolean covered = Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT ST_DWithin(
-                    ST_SetSRID(ST_MakePoint(?,?),4326)::geography,
-                    ST_SetSRID(ST_MakePoint(?,?),4326)::geography, ?)
-                """, Boolean.class, location.longitude(), location.latitude(),
-                longitude.doubleValue(), latitude.doubleValue(), workflow.radiusMeters()));
-        if (!covered) throw new ApiException(HttpStatus.CONFLICT, "HELPER_OUT_OF_COVERAGE",
-                "The selected helper is outside the configured service coverage");
+        if (!isWithinCoverage(location.latitude(), location.longitude(), latitude, longitude)) {
+            throw new ApiException(HttpStatus.CONFLICT, "HELPER_OUT_OF_COVERAGE",
+                    "The selected helper is outside the configured service coverage");
+        }
 
         long durationSeconds = durationHours.multiply(BigDecimal.valueOf(3600))
                 .setScale(0, RoundingMode.CEILING).longValueExact();
         Instant end = now.plusSeconds(durationSeconds).plus(workflow.travelBuffer());
-        boolean busy = Boolean.TRUE.equals(jdbc.queryForObject("""
+        if (hasBusyConflict(helperId, now, end)) {
+            throw new ApiException(HttpStatus.CONFLICT, "HELPER_UNAVAILABLE",
+                    "The selected helper has a conflicting booking or reservation");
+        }
+    }
+
+    /** Evaluates whether the live helper coordinates are within configured coverage radius of target coordinates. */
+    public boolean isWithinCoverage(double helperLatitude, double helperLongitude,
+            BigDecimal targetLatitude, BigDecimal targetLongitude) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT ST_DWithin(
+                    ST_SetSRID(ST_MakePoint(?,?),4326)::geography,
+                    ST_SetSRID(ST_MakePoint(?,?),4326)::geography, ?)
+                """, Boolean.class, helperLongitude, helperLatitude,
+                targetLongitude.doubleValue(), targetLatitude.doubleValue(), workflow.radiusMeters()));
+    }
+
+    /** Evaluates whether the helper has an active booking or unreleased reservation overlapping [start, end). */
+    public boolean hasBusyConflict(long helperId, Instant start, Instant end) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(
                     SELECT 1 FROM bookings b WHERE b.helper_id=?
                       AND b.status IN ('ASSIGNED','EN_ROUTE','STARTED')
@@ -125,9 +139,7 @@ public class DirectBookingEligibility {
                       AND r.released_at IS NULL AND r.occupied_start<?::timestamptz
                       AND r.occupied_end>?::timestamptz
                 )
-                """, Boolean.class, helperId, now.toString(), helperId, end.toString(), now.toString()));
-        if (busy) throw new ApiException(HttpStatus.CONFLICT, "HELPER_UNAVAILABLE",
-                "The selected helper has a conflicting booking or reservation");
+                """, Boolean.class, helperId, start.toString(), helperId, end.toString(), start.toString()));
     }
 
     /** Fails closed when direct dispatch has not been explicitly enabled and approved. */

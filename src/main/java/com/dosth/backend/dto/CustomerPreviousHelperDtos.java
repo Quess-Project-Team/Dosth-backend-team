@@ -37,4 +37,25 @@ public final class CustomerPreviousHelperDtos {
     public record EligibleCategory(Long categoryId, String categoryName, List<EligibleTask> tasks) {}
 
     public record EligibleTask(Long taskId, String taskName, Long configurationId, int schemaVersion) {}
+
+    public record RebookEligibilityResponse(
+            RebookHelperSummary helper,
+            boolean eligible,
+            List<String> reasons,
+            List<OfferedCategory> offeredCategories,
+            LastCompletedService lastCompletedService
+    ) {}
+
+    public record RebookHelperSummary(
+            Long id,
+            String fullName,
+            String profilePictureUrl,
+            String profilePictureVersion,
+            BigDecimal ratingAverage,
+            int ratingCount
+    ) {}
+
+    public record OfferedCategory(Long categoryId, String categoryName, List<OfferedTask> tasks) {}
+
+    public record OfferedTask(Long taskId, String taskName) {}
 }

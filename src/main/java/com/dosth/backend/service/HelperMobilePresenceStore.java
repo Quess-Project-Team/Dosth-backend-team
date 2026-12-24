@@ -80,7 +80,7 @@ public class HelperMobilePresenceStore {
             Instant captured = time(values, "captured_at");
             location = new Location(number(values, "latitude"), number(values, "longitude"),
                     number(values, "accuracy"), captured, time(values, "received_at"),
-                    captured.plus(properties.locationMaxAge()));
+                    HelperLocationFreshness.freshUntil(captured, now, properties.locationMaxAge()));
         }
         return new Presence(true, expires, location);
     }

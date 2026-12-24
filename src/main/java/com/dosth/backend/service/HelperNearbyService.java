@@ -65,7 +65,7 @@ public class HelperNearbyService {
             if(!eligible.eligible()){for(String reason:eligible.reasons())counts.merge(reason.toLowerCase(Locale.ROOT),1L,Long::sum);continue;}
             var state=presence.read(id,now);var location=state.location();
             if(!state.online()){counts.merge("presence_expired_or_missing",1L,Long::sum);continue;}
-            if(location==null||!location.freshUntil().isAfter(now)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
+            if(!HelperLocationFreshness.isFresh(location,now,properties)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
             positions.add(new Position(id,location.latitude(),location.longitude()));
         }
         if(positions.isEmpty()){pageDiagnostics(counts,began,0);return new CandidatePage(List.of(),cursor);}
@@ -126,7 +126,7 @@ public class HelperNearbyService {
                 if(!eligible.eligible()){for(String reason:eligible.reasons())counts.merge(reason.toLowerCase(java.util.Locale.ROOT),1L,Long::sum);continue;}
                 var state=presence.read(id,now);var location=state.location();
                 if(!state.online()){counts.merge("presence_expired_or_missing",1L,Long::sum);continue;}
-                if(location==null||!location.freshUntil().isAfter(now)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
+                if(!HelperLocationFreshness.isFresh(location,now,properties)){counts.merge("location_missing_or_stale",1L,Long::sum);continue;}
                 positions.add(new Position(id,location.latitude(),location.longitude()));
             }
             // Keep PR #21's batched PostGIS/reputation lookup without materializing all positions/results.

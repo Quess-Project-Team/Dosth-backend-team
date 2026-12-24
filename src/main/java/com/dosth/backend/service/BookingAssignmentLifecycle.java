@@ -30,6 +30,8 @@ public class BookingAssignmentLifecycle {
     private final HelperMobilePresenceStore presence;private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired
     private KycActorService administrativeActors;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     public BookingAssignmentLifecycle(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             BookingCancellationCleanup cleanup,HelperWorkflowEvents events,HelperWorkflowProperties policy,
             HelperMobilePresenceStore presence,@Qualifier("helperMobileClock") Clock clock){
@@ -162,8 +164,8 @@ public class BookingAssignmentLifecycle {
     }
     public void requireArrivalEvidence(long helper,long booking,Instant now){
         var state=presence.read(helper,now);var location=state.location();
-        if(!state.online()||location==null||!location.freshUntil().isAfter(now)||location.capturedAt().isAfter(now)
-            ||location.capturedAt().plus(policy.lifecycle().maxLocationAge()).isBefore(now)
+        Duration futureSkew=mobileProperties==null?HelperLocationFreshness.DEFAULT_FUTURE_SKEW:mobileProperties.locationFutureSkew();
+        if(!state.online()||!HelperLocationFreshness.isFresh(location,now,policy.lifecycle().maxLocationAge(),futureSkew)
             ||location.accuracyMeters()>policy.lifecycle().maxAccuracyMeters())
             throw conflict("ARRIVAL_LOCATION_REQUIRED","Recent online device location with acceptable accuracy is required");
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT ST_DWithin(service_location,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?) FROM bookings WHERE id=?",Boolean.class,

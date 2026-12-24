@@ -155,8 +155,9 @@ public class HelperMobileService {
         long id = actors.requireOperationalHelper(auth, true);
         requireEligible(id);
         Instant now = clock.instant();
-        if (request.capturedAt().isAfter(now) || !request.capturedAt().plus(properties.locationMaxAge()).isAfter(now)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "STALE_LOCATION", "Location must be recent and must not be in the future",
+        if (!HelperLocationFreshness.isFresh(request.capturedAt(), now, properties)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "STALE_LOCATION",
+                    "Location must be recent and within allowed clock skew",
                     List.of(new ApiFieldError("captured_at", "Use a recent device capture timestamp")));
         }
         var current = presence.read(id, now);
@@ -203,7 +204,7 @@ public class HelperMobileService {
         if (!reasons.isEmpty()) return state("OFFLINE", false, reasons, null, false, null,now);
         try {
             var state = presence.read(id, now);
-            boolean fresh = state.online() && state.location() != null && state.location().freshUntil().isAfter(now);
+            boolean fresh = state.online() && HelperLocationFreshness.isFresh(state.location(), now, properties);
             return state(state.online() ? "ONLINE" : "OFFLINE", true, List.of(), state.expiresAt(),
                     fresh, fresh ? state.location() : null,now);
         } catch (ApiException e) {
