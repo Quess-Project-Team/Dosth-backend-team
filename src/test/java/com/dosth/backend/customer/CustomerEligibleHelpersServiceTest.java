@@ -136,19 +136,19 @@ class CustomerEligibleHelpersServiceTest {
     }
 
     @Test
-    void returnsEmptyPageWhenHelpersHaveMissingOrFutureGps() {
-        var future = new Location(20, 85, 10, NOW.plusSeconds(5), NOW, NOW.plusSeconds(65));
+    void acceptsClockSkewWithinToleranceAndRejectsMissingOrBeyondSkewFutureGps() {
+        var skewed = new Location(20, 85, 10, NOW.plusSeconds(5), NOW, NOW.plusSeconds(60));
+        var tooFarFuture = new Location(20, 85, 10, NOW.plusSeconds(61), NOW, NOW.plusSeconds(60));
         when(presence.readAll(List.of(7L, 8L, 9L, 10L), NOW)).thenReturn(Map.of(
-                7L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), future),
+                7L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), tooFarFuture),
                 8L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), null),
                 9L, new HelperMobilePresenceStore.Presence(false, null, null),
-                10L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), null)));
+                10L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(60), skewed)));
 
         var page = service.list(101, 1, 2, new BigDecimal("20"), new BigDecimal("85"), 0, 20);
 
-        assertThat(page.content()).isEmpty();
-        assertThat(page.totalElements()).isZero();
-        assertThat(page.totalPages()).isZero();
+        assertThat(page.content()).extracting("helperId").containsExactly(10L);
+        assertThat(page.totalElements()).isEqualTo(1);
     }
 
     @Test

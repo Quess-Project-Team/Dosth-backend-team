@@ -160,7 +160,7 @@ class CustomerEligibleHelpersIntegrationTest extends CatalogApiTestSupport {
         long category = category(true), task = publishedTask(category);
         Instant fresh = Instant.now().minusSeconds(1);
         helper(category, true, null, fresh);
-        helper(category, true, 20.001, Instant.now().minusSeconds(90));
+        helper(category, true, 20.001, Instant.now().minusSeconds(125));
         helper(category, true, 21d, fresh);
         helper(category, false, 20.001, fresh);
         long busy = helper(category, true, 20.001, fresh);

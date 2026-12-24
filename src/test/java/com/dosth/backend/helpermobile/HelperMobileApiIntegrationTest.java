@@ -199,13 +199,28 @@ class HelperMobileApiIntegrationTest {
         long helper = helper(true);
         service.setAvailability(auth(helper), new AvailabilityRequest(true));
         for (String body : List.of(locationJson(91, 85, Instant.now().minusSeconds(1)),
-                locationJson(20, 181, Instant.now().minusSeconds(1)), locationJson(20, 85, Instant.now().minusSeconds(61)),
-                locationJson(20, 85, Instant.now().plusSeconds(60)), "{\"helper_id\":1}")) {
+                locationJson(20, 181, Instant.now().minusSeconds(1)), locationJson(20, 85, Instant.now().minusSeconds(121)),
+                locationJson(20, 85, Instant.now().plusSeconds(61)), "{\"helper_id\":1}")) {
             mvc.perform(as(post("/api/v1/helpers/location").contentType("application/json").content(body), helper, "HELPER"))
                     .andExpect(status().isBadRequest());
         }
-        Instant captured = Instant.now().minusSeconds(1);
-        service.updateLocation(auth(helper), new LocationRequest(20.0, 85.0, 5.0, captured));
+        mvc.perform(as(post("/api/v1/helpers/location").contentType("application/json")
+                        .content(locationJson(20, 85, Instant.now().plusSeconds(61))), helper, "HELPER"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("STALE_LOCATION"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("captured_at"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("Use a recent device capture timestamp"));
+
+        Instant skewed = Instant.now().plusSeconds(30);
+        Instant beforeSkewedCall = Instant.now();
+        mvc.perform(as(post("/api/v1/helpers/location").contentType("application/json")
+                        .content(locationJson(20, 85, skewed)), helper, "HELPER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.location_fresh").value(true));
+        assertThat(presence.read(helper, Instant.now()).location().freshUntil())
+                .isBeforeOrEqualTo(beforeSkewedCall.plusSeconds(125));
+
+        Instant captured = Instant.now().plusSeconds(30);
         mvc.perform(as(post("/api/v1/helpers/location").contentType("application/json").content(locationJson(20, 85, captured.minusSeconds(1))), helper, "HELPER"))
                 .andExpect(status().isConflict());
     }
@@ -271,8 +286,8 @@ class HelperMobileApiIntegrationTest {
         long assigned = booking(helper, "ASSIGNED");
         service.setAvailability(auth(helper), new AvailabilityRequest(true));
         redis.opsForHash().putAll(PREFIX + "presence:" + helper, Map.of("latitude", "20", "longitude", "85", "accuracy", "5",
-                "captured_at", Long.toString(Instant.now().minusSeconds(61).toEpochMilli()),
-                "received_at", Long.toString(Instant.now().minusSeconds(61).toEpochMilli())));
+                "captured_at", Long.toString(Instant.now().minusSeconds(121).toEpochMilli()),
+                "received_at", Long.toString(Instant.now().minusSeconds(121).toEpochMilli())));
         assertThat(service.setAvailability(auth(helper), new AvailabilityRequest(true)).locationFresh()).isFalse();
         service.setAvailability(auth(helper), new AvailabilityRequest(false));
         assertThat(jdbc.queryForObject("SELECT status::text FROM bookings WHERE id=?", String.class, assigned)).isEqualTo("ASSIGNED");
@@ -371,7 +386,7 @@ class HelperMobileApiIntegrationTest {
         mvc.perform(post("/api/v1/helpers/availability").header("Authorization","Bearer "+token(Long.toString(id),"HELPER",Instant.now().plusSeconds(300)))
             .contentType("application/json").content("{\"online\":true}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.server_time").isString())
-            .andExpect(jsonPath("$.presence_lease_seconds").value(120)).andExpect(jsonPath("$.location_max_age_seconds").value(60));
+            .andExpect(jsonPath("$.presence_lease_seconds").value(120)).andExpect(jsonPath("$.location_max_age_seconds").value(120));
         jdbc.update("UPDATE categories SET active=false WHERE id IN (SELECT category_id FROM helper_categories WHERE helper_id=?)",id);
         mvc.perform(post("/api/v1/helpers/availability").header("Authorization","Bearer "+token(Long.toString(id),"HELPER",Instant.now().plusSeconds(300)))
             .contentType("application/json").content("{\"online\":true}"))

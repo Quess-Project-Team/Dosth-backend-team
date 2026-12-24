@@ -86,7 +86,7 @@ Response shape:
 }
 ```
 
-`bookingEligible` means the helper currently passes account/KYC eligibility, is online with fresh GPS, and has at least one current published instant task in a helper-selected category. It cannot guarantee availability at an address; coverage and booking conflicts are checked again at quote and dispatch time. Category membership is not represented as a KYC-approved skill. Existing task-specific qualification or safety restrictions must continue to be enforced.
+`bookingEligible` means the helper currently passes account/KYC eligibility, is online with fresh GPS (`helper.mobile.location-future-skew` default `60s` ahead of server clock, `helper.mobile.location-max-age` default `120s` max age with future timestamps capped at server `now`), and has at least one current published instant task or eligible category-rate fallback task in a helper-selected category. It cannot guarantee availability at an address; coverage and booking conflicts are checked by `/helpers/{helperId}/rebook-eligibility`, at quote time, and at dispatch time. Category membership is not represented as a KYC-approved skill. Existing task-specific qualification or safety restrictions must continue to be enforced.
 
 Filter mapping:
 
@@ -95,6 +95,48 @@ Filter mapping:
 | Recent | `RECENT` | Most recent successfully completed service first |
 | Top Rated | `TOP_RATED` | Rating average, review count, then recency |
 | Available Now | `AVAILABLE_NOW` | Currently booking-eligible previous helpers, then recency |
+
+### 1b. Targeted Rebook Eligibility Check
+
+`GET /api/v1/customers/me/helpers/{helperId}/rebook-eligibility?latitude=12.9716&longitude=77.5946`
+
+- Authentication: `Authorization: Bearer <customer JWT>` with `ROLE_CUSTOMER`; active customer account required (`403 ACTIVE_CUSTOMER_REQUIRED` otherwise).
+- Read-only & caching: executes in `@Transactional(readOnly = true)` with zero row locks and returns `Cache-Control: no-store`.
+- Query parameters: required `latitude` (`-90..90`) and `longitude` (`-180..180`), validated to return `400 VALIDATION_ERROR` with `fieldErrors`.
+- History ownership: the customer must have at least one `COMPLETED` or `PAID` booking with a finished `job_sessions` row for `{helperId}`; otherwise returns `404 REBOOK_HELPER_NOT_FOUND` without exposing other customers' history or whether the helper exists.
+- Feature & policy gates: returns the same `503` codes as `/eligible-helpers` when disabled (`QUOTE_POLICY_UNAPPROVED`, `CONFIRMATION_POLICY_UNAPPROVED`, `DIRECT_DISPATCH_UNAVAILABLE`), or `503 HELPER_PRESENCE_UNAVAILABLE` if Redis cannot be read.
+- Evaluation & reason codes: collects all applicable reasons in order (`HELPER_NOT_FOUND`, `WRONG_ROLE`, `ACCOUNT_INACTIVE`, `HELPER_NOT_APPROVED`, `KYC_NOT_APPROVED`, `DOCUMENTS_NOT_APPROVED_OR_UNAVAILABLE`, `OFFLINE`, `LOCATION_STALE`, `OUT_OF_COVERAGE`, `BUSY`, `NO_ELIGIBLE_TASKS`). Location freshness allows up to `60s` clock skew (`helper.mobile.location-future-skew`) and `120s` max age (`helper.mobile.location-max-age`) with future capture times clamped to server `now`.
+- `offeredCategories`: uses the exact same offered category/task resolution as `/recent-helpers` (`{ categoryId, categoryName, tasks: [{ taskId, taskName }] }`).
+
+```json
+{
+  "helper": {
+    "id": 91,
+    "fullName": "Asha Kumar",
+    "profilePictureUrl": "/api/v1/public/helpers/91/profile-picture?v=0123456789abcdef",
+    "profilePictureVersion": "0123456789abcdef",
+    "ratingAverage": 4.8,
+    "ratingCount": 27
+  },
+  "eligible": false,
+  "reasons": ["OUT_OF_COVERAGE", "BUSY"],
+  "offeredCategories": [
+    {
+      "categoryId": 4,
+      "categoryName": "Home Cleaning",
+      "tasks": [
+        { "taskId": 12, "taskName": "Deep cleaning" }
+      ]
+    }
+  ],
+  "lastCompletedService": {
+    "categoryId": 4,
+    "categoryName": "Home Cleaning",
+    "taskIds": [12],
+    "taskNames": ["Deep cleaning"]
+  }
+}
+```
 
 ### 2. Helper-scoped task catalog
 

@@ -176,8 +176,7 @@ public class CustomerEligibleHelpersService {
             HelperMobilePresenceStore.Presence state = live.get(candidate.helperId());
             if (state == null || !state.online() || state.location() == null) continue;
             var location = state.location();
-            if (location.capturedAt().isAfter(now) || !location.freshUntil().isAfter(now)
-                    || location.capturedAt().plus(mobile.locationMaxAge()).isBefore(now)) continue;
+            if (!HelperLocationFreshness.isFresh(location, now, mobile)) continue;
             located.add(new DirectBookingEligibility.LiveCandidate(candidate.helperId(),
                     location.latitude(), location.longitude()));
         }

@@ -19,6 +19,8 @@ public class BookingRouteSnapshotService {
             Instant capturedAt,Instant freshUntil,double directMeters){}
     private final HelperWorkflowActor actors; private final HelperBookingRepository bookings;
     private final HelperMobilePresenceStore presence; private final JdbcTemplate jdbc; private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     public BookingRouteSnapshotService(HelperWorkflowActor actors,HelperBookingRepository bookings,HelperMobilePresenceStore presence,
             JdbcTemplate jdbc,@Qualifier("googleMapsClock") Clock clock){this.actors=actors;this.bookings=bookings;this.presence=presence;this.jdbc=jdbc;this.clock=clock;}
     @Transactional(isolation=Isolation.REPEATABLE_READ)
@@ -30,7 +32,7 @@ public class BookingRouteSnapshotService {
         if(eligible==null||eligible!=1)throw conflict("UNAUTHORIZED_ACTOR");
         int generation=jdbc.queryForObject("SELECT assignment_generation FROM bookings WHERE id=?",Integer.class,booking);
         Instant now=clock.instant();var p=presence.read(b.helperId(),now);var location=p.location();
-        if(!p.online()||location==null||location.capturedAt().isAfter(now)||!location.freshUntil().isAfter(now))throw conflict("STALE_LOCATION");
+        if(!p.online()||!HelperLocationFreshness.isFresh(location,now,mobileProperties))throw conflict("STALE_LOCATION");
         var origin=new Coordinates(location.latitude(),location.longitude());var destination=new Coordinates(b.latitude(),b.longitude());
         GoogleMapsClient.coordinates(origin);GoogleMapsClient.coordinates(destination);
         Double distance=jdbc.queryForObject("SELECT ST_Distance(ST_SetSRID(ST_MakePoint(?,?),4326)::geography,ST_SetSRID(ST_MakePoint(?,?),4326)::geography)",Double.class,origin.longitude(),origin.latitude(),destination.longitude(),destination.latitude());

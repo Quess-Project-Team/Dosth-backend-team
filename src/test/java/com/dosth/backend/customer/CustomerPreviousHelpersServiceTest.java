@@ -46,12 +46,12 @@ class CustomerPreviousHelpersServiceTest {
         assertThat(page.last()).isFalse();
     }
 
-    @Test void futureGpsIsNotReportedFreshOrIncludedByAvailableNow() throws Exception {
+    @Test void futureGpsBeyondSkewIsRejectedWhileWithinSkewIsFresh() throws Exception {
         FixtureJdbc jdbc = new FixtureJdbc(true);
         HelperMobilePresenceStore presence = mock(HelperMobilePresenceStore.class);
-        Location futureLocation = new Location(20, 85, 5, NOW.plusSeconds(1), NOW, NOW.plusSeconds(121));
-        var state = new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(120), futureLocation);
-        when(presence.readAll(anyCollection(), eq(NOW))).thenReturn(Map.of(7L, state));
+        Location beyondSkew = new Location(20, 85, 5, NOW.plusSeconds(61), NOW, NOW.plusSeconds(120));
+        when(presence.readAll(anyCollection(), eq(NOW)))
+                .thenReturn(Map.of(7L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(120), beyondSkew)));
         HelperEligibilityService eligibility = mock(HelperEligibilityService.class);
         when(eligibility.check(7L)).thenReturn(new HelperEligibilityService.Eligibility(true, List.of()));
         var service = service(jdbc, presence, eligibility);
@@ -65,6 +65,14 @@ class CustomerPreviousHelpersServiceTest {
         assertThat(recent.content().getFirst().gpsFresh()).isFalse();
         assertThat(recent.content().getFirst().bookingEligible()).isFalse();
         assertThat(recent.content().getFirst().eligibilityReasons()).contains("LOCATION_STALE");
+
+        Location withinSkew = new Location(20, 85, 5, NOW.plusSeconds(59), NOW, NOW.plusSeconds(120));
+        when(presence.readAll(anyCollection(), eq(NOW)))
+                .thenReturn(Map.of(7L, new HelperMobilePresenceStore.Presence(true, NOW.plusSeconds(120), withinSkew)));
+        var skewedAvailable = service.list(41, "AVAILABLE_NOW", 0, 10);
+        assertThat(skewedAvailable.content()).hasSize(1);
+        assertThat(skewedAvailable.content().getFirst().gpsFresh()).isTrue();
+        assertThat(skewedAvailable.content().getFirst().bookingEligible()).isTrue();
     }
 
     @Test void includesFallbackTaskWhenNoPublishedConfigurationExists() throws Exception {
