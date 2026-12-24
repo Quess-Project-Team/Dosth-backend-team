@@ -76,6 +76,8 @@ admin:
     max-attempts-per-ip: 20
 
 kyc:
+  profile-photo:
+    require-for-new-applications: ${DOSTH_KYC_PROFILE_PHOTO_REQUIRED:false}
   storage:
     root: ${DOSTH_KYC_UPLOAD_DIR:uploads/kyc}
     max-file-bytes: ${DOSTH_KYC_MAX_FILE_BYTES:5242880}

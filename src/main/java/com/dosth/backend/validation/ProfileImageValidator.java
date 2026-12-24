@@ -71,6 +71,19 @@ public class ProfileImageValidator {
             throw tooLarge("Profile picture exceeds configured size limit");
         }
 
+        return validate(source, file.getContentType());
+    }
+
+    /** Validates trusted in-process image bytes with the same limits used by profile uploads. */
+    public ValidatedProfileImage validate(byte[] source, String declaredType) {
+        long maxBytes = properties.getMaxFileBytes();
+        if (source == null || source.length == 0) {
+            throw invalid("A nonempty image file is required");
+        }
+        if (source.length > maxBytes) {
+            throw tooLarge("Profile picture exceeds configured size limit");
+        }
+
         boolean png = source.length >= PNG_MAGIC.length
                 && Arrays.equals(Arrays.copyOf(source, PNG_MAGIC.length), PNG_MAGIC);
         boolean jpeg = source.length >= 3
@@ -79,7 +92,7 @@ public class ProfileImageValidator {
                 && (source[2] & 255) == 255;
 
         String expectedType = png ? "image/png" : jpeg ? "image/jpeg" : null;
-        String declaredType = normalizeMediaType(file.getContentType());
+        declaredType = normalizeMediaType(declaredType);
         if (expectedType == null
                 || !expectedType.equalsIgnoreCase(declaredType)
                 || !isAllowedType(expectedType)) {

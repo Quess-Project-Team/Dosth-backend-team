@@ -1,5 +1,6 @@
 package com.dosth.backend.repository;
 import com.dosth.backend.entity.*;
+import com.dosth.backend.config.KycProfilePhotoProperties;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
@@ -10,13 +11,18 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class KycApplicationRepository {
     private final JdbcTemplate jdbc;
-    public KycApplicationRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final KycProfilePhotoProperties profilePhotoProperties;
+    public KycApplicationRepository(JdbcTemplate jdbc, KycProfilePhotoProperties profilePhotoProperties) {
+        this.jdbc = jdbc;
+        this.profilePhotoProperties = profilePhotoProperties;
+    }
     public Optional<KycApplication> find(long helperId) {
         return jdbc.query("SELECT * FROM helper_kyc_applications WHERE helper_id = ?", this::map, helperId).stream().findFirst();
     }
     /** Caller first locks helper/user, then application. Creates lazily inside the same transaction. */
     public KycApplication lockOrCreate(long helperId) {
-        jdbc.update("INSERT INTO helper_kyc_applications(helper_id) VALUES (?) ON CONFLICT DO NOTHING", helperId);
+        jdbc.update("INSERT INTO helper_kyc_applications(helper_id,profile_photo_required) VALUES (?,?) ON CONFLICT DO NOTHING",
+            helperId,profilePhotoProperties.isRequireForNewApplications());
         return jdbc.queryForObject("SELECT * FROM helper_kyc_applications WHERE helper_id = ? FOR UPDATE", this::map, helperId);
     }
     public void savePersonal(long id, Map<String,Object> p) {
@@ -28,6 +34,9 @@ public class KycApplicationRepository {
     }
     public void touch(long id) {
         jdbc.update("UPDATE helper_kyc_applications SET version=version+1,updated_at=now() WHERE helper_id=?", id);
+    }
+    public void requireProfilePhoto(long id) {
+        jdbc.update("UPDATE helper_kyc_applications SET profile_photo_required=true WHERE helper_id=?",id);
     }
     public void submit(long id) {
         jdbc.update("""
@@ -63,7 +72,8 @@ public class KycApplicationRepository {
         return new KycApplication(r.getLong("helper_id"),r.getString("full_legal_name"),
             r.getObject("date_of_birth",LocalDate.class),r.getString("address_line1"),r.getString("address_line2"),
             r.getString("city"),r.getString("state"),r.getString("pin_code"),
-            KycApplicationStatus.valueOf(r.getString("status")),r.getLong("version"),r.getInt("submission_number"),
+            KycApplicationStatus.valueOf(r.getString("status")),r.getBoolean("profile_photo_required"),
+            r.getLong("version"),r.getInt("submission_number"),
             r.getObject("reviewer_user_id",Long.class),r.getString("review_remarks"),
             r.getObject("submitted_at",OffsetDateTime.class),r.getObject("review_started_at",OffsetDateTime.class),
             r.getObject("reviewed_at",OffsetDateTime.class),r.getObject("created_at",OffsetDateTime.class),

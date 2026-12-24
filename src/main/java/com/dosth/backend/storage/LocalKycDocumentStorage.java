@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 @Component
 public class LocalKycDocumentStorage {
-    private static final Pattern KEY=Pattern.compile("helpers/[1-9][0-9]*/(government-id-front|government-id-back|address-proof|selfie-with-id)/[a-f0-9]{32}\\.(jpg|png)");
+    private static final Pattern KEY=Pattern.compile("helpers/[1-9][0-9]*/(government-id-front|government-id-back|address-proof|selfie-with-id|profile-photo)/[a-f0-9]{32}\\.(jpg|png)");
     private final Path root;
     public LocalKycDocumentStorage(KycStorageProperties properties) {
         try {

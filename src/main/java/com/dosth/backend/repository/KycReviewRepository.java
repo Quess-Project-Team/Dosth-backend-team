@@ -21,6 +21,16 @@ public class KycReviewRepository {
                 "categories",read(r.getString("categories")),"documents",read(r.getString("documents")),
                 "submitted_at",r.getObject("submitted_at",java.time.OffsetDateTime.class)),helperId);
     }
+    /** Returns only the document IDs snapshotted for this exact submitted application revision. */
+    public List<Long> submissionDocumentIds(long helperId,int submissionNumber) {
+        return jdbc.query("""
+            SELECT (d.document->>'document_id')::bigint
+            FROM kyc_submissions s
+            CROSS JOIN LATERAL jsonb_array_elements(s.documents) AS d(document)
+            WHERE s.helper_id=? AND s.submission_number=?
+            ORDER BY (d.document->>'document_id')::bigint
+            """,(r,n)->r.getLong(1),helperId,submissionNumber);
+    }
     public void event(long helperId,int number,long actor,String event,String from,String to,
             String remarks,Object decisions,Object corrections) {
         jdbc.update("""

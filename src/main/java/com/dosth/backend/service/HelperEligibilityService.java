@@ -72,8 +72,16 @@ public class HelperEligibilityService {
         if(!"ACTIVE".equals(accountStatus))reasons.add("ACCOUNT_INACTIVE");
         if(!"APPROVED".equals(approvalStatus))reasons.add("HELPER_NOT_APPROVED");
         if(!KycApplicationStatus.APPROVED.name().equals(kycStatus))reasons.add("KYC_NOT_APPROVED");
-        if(docs.size()!=4||docs.stream().anyMatch(d->d.status()!=KycDocumentStatus.APPROVED
-                ||!storage.usable(d.objectKey(),d.sizeBytes(),d.sha256())))reasons.add("DOCUMENTS_NOT_APPROVED_OR_UNAVAILABLE");
+        Set<KycDocumentType> foundRequired=new HashSet<>();
+        boolean invalidRequired=false;
+        for(KycDocument document:docs){
+            if(!KycDocumentType.bookingRequired().contains(document.documentType()))continue;
+            foundRequired.add(document.documentType());
+            if(document.status()!=KycDocumentStatus.APPROVED
+                    ||!storage.usable(document.objectKey(),document.sizeBytes(),document.sha256()))invalidRequired=true;
+        }
+        if(foundRequired.size()!=KycDocumentType.bookingRequired().size()||invalidRequired)
+            reasons.add("DOCUMENTS_NOT_APPROVED_OR_UNAVAILABLE");
         return new Eligibility(reasons.isEmpty(),List.copyOf(reasons));
     }
 }

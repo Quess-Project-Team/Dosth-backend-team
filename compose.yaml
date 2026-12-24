@@ -68,6 +68,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Run scripts/setup-dev.ps1}
       ADMIN_TOTP_ENCRYPTION_KEY: ${ADMIN_TOTP_ENCRYPTION_KEY:?Run scripts/setup-dev.ps1}
       DOSTH_KYC_UPLOAD_DIR: /app/uploads/kyc
+      DOSTH_KYC_PROFILE_PHOTO_REQUIRED: ${DOSTH_KYC_PROFILE_PHOTO_REQUIRED:-false}
       DOSTH_CATALOG_UPLOAD_DIR: /app/uploads/catalog
       DOSTH_PROFILE_UPLOAD_DIR: /app/uploads/profile-pictures
       DOSTH_CORS_ALLOWED_ORIGINS: "${DOSTH_CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174,http://localhost:3000,http://localhost:8081}"

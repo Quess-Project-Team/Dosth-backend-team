@@ -4,6 +4,7 @@ import com.dosth.backend.dto.*;
 import com.dosth.backend.entity.*;
 import com.dosth.backend.repository.*;
 import com.dosth.backend.storage.LocalKycDocumentStorage;
+import java.io.IOException;
 import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,10 +16,12 @@ public class KycReviewService {
     private final KycActorService actors;private final KycApplicationRepository applications;
     private final KycDocumentRepository documents;private final KycReviewRepository reviews;
     private final KycApplicationService responses;private final LocalKycDocumentStorage storage;private final JdbcTemplate jdbc;
+    private final ProfilePictureService profilePictures;
     public KycReviewService(KycActorService actors,KycApplicationRepository applications,KycDocumentRepository documents,
-            KycReviewRepository reviews,KycApplicationService responses,LocalKycDocumentStorage storage,JdbcTemplate jdbc){
+            KycReviewRepository reviews,KycApplicationService responses,LocalKycDocumentStorage storage,JdbcTemplate jdbc,
+            ProfilePictureService profilePictures){
         this.actors=actors;this.applications=applications;this.documents=documents;this.reviews=reviews;
-        this.responses=responses;this.storage=storage;this.jdbc=jdbc;
+        this.responses=responses;this.storage=storage;this.jdbc=jdbc;this.profilePictures=profilePictures;
     }
     @Transactional public KycQueueResponse queue(Authentication auth,KycApplicationStatus status,int page,int size){
         actors.admin(auth);
@@ -49,14 +52,29 @@ public class KycReviewService {
         var current=documents.current(helperId);
         Set<Long> ids=new HashSet<>(current.stream().map(KycDocument::id).toList());
         Set<Long> decided=new HashSet<>(request.documentDecisions().stream().map(KycDecisionRequest.DocumentDecision::documentId).toList());
-        if(ids.size()!=4||request.documentDecisions().size()!=4||decided.size()!=4||!ids.equals(decided))
-            throw KycException.invalid(Map.of("document_decisions","Decisions must match the four current submitted revisions"));
+        List<Long> submittedIds=reviews.submissionDocumentIds(helperId,app.submissionNumber());
+        Set<Long> submission=new HashSet<>(submittedIds);
+        if((ids.size()!=4&&ids.size()!=5)||request.documentDecisions().size()!=ids.size()
+                ||decided.size()!=ids.size()||submission.size()!=submittedIds.size()
+                ||!ids.equals(decided)||!ids.equals(submission))
+            throw KycException.invalid(Map.of("document_decisions","Decisions must match every document in the current submitted application"));
+        boolean hasProfilePhoto=current.stream().anyMatch(d->d.documentType()==KycDocumentType.PROFILE_PHOTO);
+        if(app.profilePhotoRequired()&&!hasProfilePhoto)
+            throw KycException.invalid(Map.of("documents.PROFILE_PHOTO","The required profile photograph is unavailable"));
         boolean rejected=request.documentDecisions().stream().anyMatch(d->d.status()==KycDocumentStatus.REJECTED);
         if("APPROVED".equals(request.decision())&&(rejected||!request.correctionFields().isEmpty()))
             throw KycException.invalid(Map.of("decision","Approval requires all documents approved and no corrections"));
         if("REJECTED".equals(request.decision())&&!rejected&&request.correctionFields().isEmpty())
             throw KycException.invalid(Map.of("correction_fields","Identify rejected documents or personal fields"));
         for(var d:current)if(!storage.usable(d.objectKey(),d.sizeBytes(),d.sha256()))throw new KycException(HttpStatus.CONFLICT,"A submitted document is unavailable");
+        if("APPROVED".equals(request.decision())){
+            var portrait=current.stream().filter(d->d.documentType()==KycDocumentType.PROFILE_PHOTO).findFirst().orElse(null);
+            if(portrait!=null){
+                try(var input=storage.open(portrait.objectKey(),portrait.sizeBytes(),portrait.sha256())){
+                    profilePictures.promoteApprovedKycPortrait(helperId,input.readAllBytes(),portrait.mediaType());
+                }catch(IOException e){throw KycException.unavailable();}
+            }
+        }
         for(var d:request.documentDecisions())documents.review(d.documentId(),d.status(),admin,d.reason());
         applications.decide(helperId,request.decision(),admin,request.remarks());applications.touch(helperId);
         jdbc.update("""

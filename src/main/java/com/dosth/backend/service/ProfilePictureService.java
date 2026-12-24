@@ -250,6 +250,30 @@ public class ProfilePictureService {
         scheduleAfterCommitDelete(previous.key());
     }
 
+    /** Called only from the authorized Admin KYC approval transaction. */
+    @Transactional
+    public void promoteApprovedKycPortrait(long helperId, byte[] source, String mediaType) {
+        if (helperId <= 0) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "HELPER_NOT_FOUND", "Helper profile not found");
+        }
+        ValidatedProfileImage validated = validator.validate(source, mediaType);
+        StoredPictureRow previous = lockHelper(helperId);
+        if (previous.hasCompleteMetadata()
+                && previous.sha256().trim().equalsIgnoreCase(validated.sha256())) {
+            return;
+        }
+
+        String newKey = storage.newKey(OwnerRole.HELPER, helperId);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        persistFileWithCleanup(newKey, validated.bytes(), previous.key());
+        jdbc.update("""
+                UPDATE helper_profiles
+                SET photo_object_key = ?, photo_media_type = ?, photo_size_bytes = ?,
+                    photo_sha256 = ?, photo_updated_at = ?, updated_at = ?
+                WHERE user_id = ?
+                """, newKey, validated.mediaType(), validated.sizeBytes(), validated.sha256(), now, now, helperId);
+    }
+
     @Transactional(readOnly = true)
     public Delivery readHelper(Authentication auth) {
         long helperId = helperActors.requireHelperReadOnly(auth);

@@ -5,6 +5,7 @@ import com.dosth.backend.dto.*;
 import com.dosth.backend.entity.*;
 import com.dosth.backend.repository.*;
 import com.dosth.backend.storage.LocalKycDocumentStorage;
+import com.dosth.backend.validation.ProfileImageValidator;
 import com.dosth.backend.validation.KycUploadValidator;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
@@ -23,30 +24,37 @@ public class KycDocumentService {
     private final KycFileCleanupRepository cleanup;
     private final KycReviewRepository reviews;
     private final KycUploadValidator validator;
+    private final ProfileImageValidator profileImageValidator;
     private final LocalKycDocumentStorage storage;
     private final KycStorageProperties properties;
     public KycDocumentService(KycActorService actors,KycApplicationRepository applications,KycDocumentRepository documents,
             KycFileCleanupRepository cleanup,KycReviewRepository reviews,KycUploadValidator validator,
-            LocalKycDocumentStorage storage,KycStorageProperties properties){
+            ProfileImageValidator profileImageValidator,LocalKycDocumentStorage storage,KycStorageProperties properties){
         this.actors=actors;this.applications=applications;this.documents=documents;this.cleanup=cleanup;
-        this.reviews=reviews;this.validator=validator;this.storage=storage;this.properties=properties;
+        this.reviews=reviews;this.validator=validator;this.profileImageValidator=profileImageValidator;
+        this.storage=storage;this.properties=properties;
     }
     @Transactional public KycDocumentResponse upload(Authentication auth,KycDocumentType type,long version,MultipartFile file){
         var helper=actors.helper(auth,true);var app=applications.lockOrCreate(helper.id());KycApplicationService.editable(app,version);
         var upload=validator.validate(file);
+        byte[] bytes=upload.bytes();String mediaType=upload.mediaType();String digest=upload.sha256();String extension=upload.extension();
+        if(type==KycDocumentType.PROFILE_PHOTO){
+            var normalized=profileImageValidator.validate(bytes,mediaType);
+            bytes=normalized.bytes();mediaType=normalized.mediaType();digest=normalized.sha256();extension="png";
+        }
         var old=documents.current(helper.id()).stream().filter(d->d.documentType()==type).findFirst().orElse(null);
         int revision=documents.nextRevision(helper.id(),type);
-        String key=storage.newKey(helper.id(),type,upload.extension());
+        String key=storage.newKey(helper.id(),type,extension);
         cleanup.reserve(key);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
             @Override public void afterCompletion(int status){
                 if(status!=STATUS_COMMITTED)try{storage.delete(key);}catch(KycException ignored){ /* durable reservation retries */ }
             }
         });
-        storage.write(key,upload.bytes());
+        storage.write(key,bytes);
         if(old!=null){documents.retire(old.id(),false);retireFile(old);}
-        long id=documents.insert(helper.id(),type,key,upload.originalFilename(),upload.mediaType(),upload.bytes().length,
-            upload.sha256(),revision,old==null?null:old.id());
+        long id=documents.insert(helper.id(),type,key,upload.originalFilename(),mediaType,bytes.length,
+            digest,revision,old==null?null:old.id());
         cleanup.cancel(key);applications.touch(helper.id());
         return KycApplicationService.document(documents.find(helper.id(),id).orElseThrow(),app.version()+1);
     }

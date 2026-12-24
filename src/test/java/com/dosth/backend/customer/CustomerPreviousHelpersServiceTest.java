@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.dosth.backend.dto.HelperMobileDtos.Location;
 import com.dosth.backend.dynamic.DirectBookingFallbackPricing;
+import com.dosth.backend.dto.ProfilePictureUrls;
 import com.dosth.backend.service.CustomerPreviousHelpersService;
 import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperMobilePresenceStore;
@@ -90,6 +91,22 @@ class CustomerPreviousHelpersServiceTest {
         assertThat(task.schemaVersion()).isEqualTo(DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION);
     }
 
+    @Test void returnsApprovedProfilePictureThroughTheExistingPreviousHelpersField() throws Exception {
+        FixtureJdbc jdbc = new FixtureJdbc(true, true, true);
+        HelperMobilePresenceStore presence = mock(HelperMobilePresenceStore.class);
+        when(presence.readAll(anyCollection(), eq(NOW))).thenReturn(Map.of());
+        HelperEligibilityService eligibility = mock(HelperEligibilityService.class);
+        when(eligibility.check(7L)).thenReturn(new HelperEligibilityService.Eligibility(true, List.of()));
+
+        var page = service(jdbc, presence, eligibility).list(41, "RECENT", 0, 10);
+
+        assertThat(page.content()).hasSize(1);
+        assertThat(page.content().getFirst().profilePictureUrl())
+                .isEqualTo(ProfilePictureUrls.publicHelperPicture(7L, "a".repeat(64)));
+        assertThat(page.content().getFirst().profilePictureVersion()).isNotBlank();
+        assertThat(page.content().getFirst().bookingEligible()).isFalse();
+    }
+
     private static CustomerPreviousHelpersService service(FixtureJdbc jdbc,
             HelperMobilePresenceStore presence, HelperEligibilityService eligibility) {
         return new CustomerPreviousHelpersService(jdbc, presence, eligibility,
@@ -99,16 +116,22 @@ class CustomerPreviousHelpersServiceTest {
     private static final class FixtureJdbc extends JdbcTemplate {
         private final boolean includeRows;
         private final boolean publishedTask;
+        private final boolean includePhoto;
         private String historySql;
         private Object[] historyArgs;
 
         private FixtureJdbc(boolean includeRows) {
-            this(includeRows, true);
+            this(includeRows, true, false);
         }
 
         private FixtureJdbc(boolean includeRows, boolean publishedTask) {
+            this(includeRows, publishedTask, false);
+        }
+
+        private FixtureJdbc(boolean includeRows, boolean publishedTask, boolean includePhoto) {
             this.includeRows = includeRows;
             this.publishedTask = publishedTask;
+            this.includePhoto = includePhoto;
         }
 
         @Override public <T> T queryForObject(String sql, Class<T> type, Object... args) {
@@ -121,17 +144,20 @@ class CustomerPreviousHelpersServiceTest {
             historyArgs = args;
             if (!includeRows) return List.of();
             try {
-                return List.of(mapper.mapRow(sql.startsWith("SELECT hc.helper_id") ? taskRow(publishedTask) : historyRow(), 0));
+                return List.of(mapper.mapRow(sql.startsWith("SELECT hc.helper_id") ? taskRow(publishedTask) : historyRow(includePhoto), 0));
             } catch (SQLException e) {
                 throw new AssertionError(e);
             }
         }
 
-        private static ResultSet historyRow() throws SQLException {
+        private static ResultSet historyRow(boolean includePhoto) throws SQLException {
             ResultSet row = mock(ResultSet.class);
             when(row.getLong("helper_id")).thenReturn(7L);
-            when(row.getLong("photo_size_bytes")).thenReturn(0L);
+            when(row.getLong("photo_size_bytes")).thenReturn(includePhoto ? 512L : 0L);
             when(row.wasNull()).thenReturn(false);
+            when(row.getString("photo_object_key")).thenReturn(includePhoto ? "helpers/7/profile.png" : null);
+            when(row.getString("photo_media_type")).thenReturn(includePhoto ? "image/png" : null);
+            when(row.getString("photo_sha256")).thenReturn(includePhoto ? "a".repeat(64) : null);
             when(row.getString("full_name")).thenReturn("Previous Helper");
             when(row.getString("account_status")).thenReturn("ACTIVE");
             when(row.getString("approval_status")).thenReturn("APPROVED");

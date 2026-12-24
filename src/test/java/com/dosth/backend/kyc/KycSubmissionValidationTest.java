@@ -1,6 +1,7 @@
 package com.dosth.backend.kyc;
 
 import com.dosth.backend.common.exception.KycException;
+import com.dosth.backend.config.KycProfilePhotoProperties;
 import com.dosth.backend.dto.KycApplicationResponse;
 import com.dosth.backend.entity.*;
 import com.dosth.backend.repository.*;
@@ -32,9 +33,10 @@ class KycSubmissionValidationTest {
     private final JdbcTemplate jdbc=mock(JdbcTemplate.class);
     private final Authentication authentication=mock(Authentication.class);
     private final KycPersonalValidator validator=new KycPersonalValidator();
+    private final KycProfilePhotoProperties profilePhotoProperties=new KycProfilePhotoProperties();
     private final KycActorService.Helper helper=new KycActorService.Helper(HELPER,"synthetic","ACTIVE","PENDING_APPROVAL");
     private final List<HelperCategoryRepository.Category> selected=List.of(new HelperCategoryRepository.Category(5,"Synthetic",true));
-    private final KycSubmissionService service=new KycSubmissionService(actors,applications,documents,categories,reviews,storage,validator,responses,jdbc);
+    private final KycSubmissionService service=new KycSubmissionService(actors,applications,documents,categories,reviews,storage,validator,responses,jdbc,profilePhotoProperties);
 
     @BeforeEach void otherwiseCompleteSubmission(){
         when(actors.helper(authentication,true)).thenReturn(helper);
@@ -111,6 +113,40 @@ class KycSubmissionValidationTest {
         assertThat(app.dateOfBirth()).isEqualTo(LocalDate.parse(dob));
     }
 
+    @Test void enabledRolloutRequiresProfilePhotoForNewApplicationPolicy(){
+        profilePhotoProperties.setRequireForNewApplications(true);
+        var app=application(Map.of(),KycApplicationStatus.DRAFT,true);
+        when(applications.lockOrCreate(HELPER)).thenReturn(app);
+        when(documents.current(HELPER)).thenReturn(coreDocuments());
+
+        assertThatThrownBy(()->service.submit(authentication,3))
+            .isInstanceOfSatisfying(KycException.class,e->assertThat(e.errors()).containsKey("documents.PROFILE_PHOTO"));
+
+        verifyNoSubmissionSideEffects();
+    }
+
+    @Test void enabledRolloutPreservesAnExistingDraftPolicy(){
+        profilePhotoProperties.setRequireForNewApplications(true);
+        var app=application(Map.of(),KycApplicationStatus.DRAFT,false);
+        when(applications.lockOrCreate(HELPER)).thenReturn(app);
+        when(documents.current(HELPER)).thenReturn(coreDocuments());
+        when(applications.find(HELPER)).thenReturn(Optional.of(app));
+        var expected=new KycApplicationResponse(HELPER,"synthetic",false,validator.personal(app),KycApplicationStatus.SUBMITTED,
+            4,1,null,null,null,null,selected,List.of(),List.of());
+        when(responses.response(helper,app)).thenReturn(expected);
+
+        assertThat(service.submit(authentication,3)).isSameAs(expected);
+
+        verify(applications).submit(HELPER);
+        verify(applications,never()).requireProfilePhoto(anyLong());
+    }
+
+    private List<KycDocument> coreDocuments(){
+        return KycDocumentType.bookingRequired().stream().map(type->new KycDocument(type.ordinal()+1L,HELPER,type,
+            "synthetic-key-"+type,"synthetic.png","image/png",12,"synthetic-checksum",1,true,
+            KycDocumentStatus.PENDING_APPROVAL,null,null,null,null,null,null)).toList();
+    }
+
     private void verifyNoSubmissionSideEffects(){
         verify(applications,never()).submit(anyLong());
         verify(applications,never()).touch(anyLong());
@@ -120,8 +156,11 @@ class KycSubmissionValidationTest {
     }
 
     private KycApplication application(Map<String,String> overrides){
+        return application(overrides,KycApplicationStatus.DRAFT,false);
+    }
+    private KycApplication application(Map<String,String> overrides,KycApplicationStatus status,boolean profilePhotoRequired){
         return new KycApplication(HELPER,overrides.getOrDefault("full_legal_name","Synthetic Legal Name"),LocalDate.parse(overrides.getOrDefault("date_of_birth","1995-01-01")),
             "Synthetic Street",null,overrides.getOrDefault("city","Synthetic City"),overrides.getOrDefault("state","Synthetic State"),
-            "560001",KycApplicationStatus.DRAFT,3,0,null,null,null,null,null,null,null);
+            "560001",status,profilePhotoRequired,3,status==KycApplicationStatus.DRAFT?0:1,null,null,null,null,null,null,null);
     }
 }
