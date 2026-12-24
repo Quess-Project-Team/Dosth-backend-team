@@ -49,7 +49,7 @@ class KycWorkflowIntegrationTest {
         var replacement=docs.upload(f.helper,rejectedApp.documents().getFirst().documentType(),rejectedApp.version(),LocalKycDocumentStorageTest.image());
         var second=submissions.submit(f.helper,replacement.applicationVersion());
         assertThat(second.submissionNumber()).isEqualTo(2);
-        assertThat(second.documents().stream().filter(d->d.status()==KycDocumentStatus.APPROVED)).hasSize(3);
+        assertThat(second.documents().stream().filter(d->d.status()==KycDocumentStatus.APPROVED)).hasSize(4);
         var secondReview=reviews.start(f.admin,f.id,new KycReviewRequest(second.version(),2));
         reviews.decide(f.admin,f.id,decision(secondReview,"APPROVED",null));
         assertThat(eligibility.check(f.id).eligible()).isTrue();
@@ -116,7 +116,7 @@ class KycWorkflowIntegrationTest {
     @Test void deletionCreatesTombstoneAndDoesNotPermitSubmission(){
         var f=prepared();var app=apps.own(f.helper);long doc=app.documents().getFirst().documentId();
         docs.delete(f.helper,doc,app.version());
-        assertThat(apps.own(f.helper).documents()).hasSize(3);
+        assertThat(apps.own(f.helper).documents()).hasSize(4);
         assertThatThrownBy(()->docs.ownContent(f.helper,doc)).isInstanceOf(KycException.class);
         assertThatThrownBy(()->submissions.submit(f.helper,apps.own(f.helper).version())).isInstanceOf(KycException.class);
     }

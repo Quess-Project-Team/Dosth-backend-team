@@ -39,6 +39,13 @@ class LocalKycDocumentStorageTest {
         storage.delete(key);
         assertThat(storage.usable(key,image.bytes().length,image.sha256())).isFalse();
     }
+    @Test void storesDedicatedProfilePhotoInPrivateKycNamespace()throws Exception{
+        var image=new KycUploadValidator(properties).validate(image());
+        String key=storage.newKey(2,KycDocumentType.PROFILE_PHOTO,image.extension());
+        assertThat(key).startsWith("helpers/2/profile-photo/");
+        storage.write(key,image.bytes());
+        assertThat(storage.open(key,image.bytes().length,image.sha256()).readAllBytes()).isEqualTo(image.bytes());
+    }
     @Test void rejectsSpoofedContent(){assertThatThrownBy(()->new KycUploadValidator(properties).validate(new MockMultipartFile("file","id.jpg","image/jpeg","fake".getBytes()))).hasMessageContaining("JPEG");}
     @Test void rejectsOversizedAndEmptyFiles(){
         properties.setMaxFileBytes(10);

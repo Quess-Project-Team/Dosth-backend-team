@@ -141,6 +141,6 @@ class KycPersonalValidatorTest {
     }
     private KycApplication application(String name,String city,String state,LocalDate dob){
         return new KycApplication(1,name,dob,"Test Street",null,city,state,"560001",
-            KycApplicationStatus.DRAFT,0,0,null,null,null,null,null,null,null);
+            KycApplicationStatus.DRAFT,false,0,0,null,null,null,null,null,null,null);
     }
 }

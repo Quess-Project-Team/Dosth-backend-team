@@ -69,6 +69,23 @@ class ProfileImageValidatorTest {
     }
 
     @Test
+    void validatesAlreadyReadKycBytesWithTheProfileImagePolicy() throws Exception {
+        byte[] source;
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            ImageIO.write(new BufferedImage(320, 640, BufferedImage.TYPE_INT_RGB), "png", output);
+            source = output.toByteArray();
+        }
+
+        var validated = validator.validate(source, "image/png");
+        BufferedImage result = ImageIO.read(new ByteArrayInputStream(validated.bytes()));
+
+        assertThat(validated.mediaType()).isEqualTo("image/png");
+        assertThat(result.getWidth()).isEqualTo(512);
+        assertThat(result.getHeight()).isEqualTo(512);
+        assertThat(validated.sha256()).isEqualTo(ProfileImageValidator.sha256(validated.bytes()));
+    }
+
+    @Test
     void stripsJpegExifAndCommentMetadataOnReencode() throws Exception {
         BufferedImage img = new BufferedImage(600, 600, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();

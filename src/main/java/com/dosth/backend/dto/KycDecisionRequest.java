@@ -16,7 +16,8 @@ public record KycDecisionRequest(long expectedVersion,int submissionNumber,Strin
         if(remarks!=null&&remarks.length()>2000)throw KycException.invalid(Map.of("remarks","Maximum 2000 characters"));
         if("REJECTED".equals(decision)&&(remarks==null||remarks.isBlank()))throw KycException.invalid(Map.of("remarks","A helper-visible rejection reason is required"));
         JsonNode array=body.get("document_decisions");
-        if(array==null||!array.isArray()||array.size()!=4)throw KycException.invalid(Map.of("document_decisions","Review all four submitted document IDs"));
+        if(array==null||!array.isArray()||(array.size()!=4&&array.size()!=5))
+            throw KycException.invalid(Map.of("document_decisions","Review every submitted document ID"));
         List<DocumentDecision> decisions=new ArrayList<>();
         for(JsonNode item:array){
             KycRequestParser.fields(item,Set.of("document_id","status","reason"));

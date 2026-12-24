@@ -138,7 +138,7 @@ class HelperMatchingPerformanceIntegrationTest {
         jdbc.update("UPDATE helper_profiles SET approval_status='REJECTED' WHERE user_id=?", helpers.get(2));
         jdbc.update("UPDATE users SET status='SUSPENDED' WHERE id=?", helpers.get(3));
         jdbc.update("UPDATE helper_kyc_applications SET status='REJECTED' WHERE helper_id=?", helpers.get(4));
-        storage.delete(files.get(5 * 4));
+        storage.delete(files.get(KycDocumentType.values().length * 5));
         presence.offline(helpers.get(6));
         long stale = helpers.get(7);
         presence.offline(stale);

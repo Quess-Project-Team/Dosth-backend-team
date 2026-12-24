@@ -67,7 +67,14 @@ class KycApiIntegrationTest {
         java.util.List<String> itemFields=new java.util.ArrayList<>();ownQueueItem.fieldNames().forEachRemaining(itemFields::add);
         assertThat(itemFields).containsExactlyInAnyOrder("helper_id","full_legal_name","status","version",
             "submission_number","submitted_at","reviewer_user_id");
-        mvc.perform(get(reviewBase).header("Authorization",admin)).andExpect(status().isOk());
+        var detail=body(mvc.perform(get(reviewBase).header("Authorization",admin)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.documents.length()").value(5)));
+        JsonNode profilePhoto=null;
+        for(JsonNode item:detail.path("documents"))if("PROFILE_PHOTO".equals(item.path("document_type").asText()))profilePhoto=item;
+        assertThat(profilePhoto).isNotNull();
+        long profilePhotoId=profilePhoto.path("document_id").asLong();
+        mvc.perform(get(reviewBase+"/documents/"+profilePhotoId+"/content").header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(content().contentType("image/png"));
         mvc.perform(get(reviewBase+"/documents/"+documentId+"/content").header("Authorization",admin)).andExpect(status().isOk());
         var reviewing=start(submitted);
         var reject=decision(reviewing,"REJECTED",documentId);
