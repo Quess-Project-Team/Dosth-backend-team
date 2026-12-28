@@ -103,7 +103,7 @@ class CatalogSchemaMigrationTest {
         flyway(schema,"classpath:db/migration","29").migrate();
         var db=new JdbcTemplate(data(schema));
         long customer=db.queryForObject("INSERT INTO users(phone,role) VALUES (?, 'CUSTOMER') RETURNING id",
-                Long.class,"fallback-v30-"+UUID.randomUUID().toString().substring(0,12));
+                Long.class,"ci"+UUID.randomUUID().toString().replace("-","").substring(0,18));
         insertFallbackQuote(db,customer,UUID.randomUUID(),"INSTANT","HOURLY","{\"assignmentMode\":\"DIRECT\"}");
         assertThatThrownBy(()->insertFallbackQuote(db,customer,UUID.randomUUID(),"SCHEDULED","HOURLY","{\"assignmentMode\":\"AUTOMATIC\"}"))
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);

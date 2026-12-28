@@ -87,21 +87,20 @@ public class HelperDispatchService {
         org.slf4j.LoggerFactory.getLogger(getClass()).info("dispatch_initialized booking={} scheduled={} due={}",b.id(),b.scheduledAt()!=null,due.isAfter(now)?due:now);
     }
     @Transactional public void dispatch(long bookingId){
-        Booking scheduled=bookings.find(bookingId,false);
-        if(isScheduledEngine(scheduled)&&scheduledAdvance!=null){scheduledAdvance.discover(bookingId);return;}
+        Booking snapshot=bookings.find(bookingId,false);
+        if(isScheduledEngine(snapshot)&&scheduledAdvance!=null){scheduledAdvance.discover(bookingId);return;}
         if(fanout!=null&&fanout.enabled()){
             if(isDirect(bookingId)){
-                Booking direct=bookings.find(bookingId,false);
-                if(!direct.status().equals("SEARCHING"))return;
+                if(!snapshot.status().equals("SEARCHING"))return;
                 Instant now=clock.instant();
-                if(direct.scheduledAt()!=null&&direct.scheduledAt().minus(policy.scheduledLeadTime()).isAfter(now)){
-                    events.emit(direct.id(),null,"dispatch.work",direct.scheduledAt().minus(policy.scheduledLeadTime()));return;
+                if(snapshot.scheduledAt()!=null&&snapshot.scheduledAt().minus(policy.scheduledLeadTime()).isAfter(now)){
+                    events.emit(snapshot.id(),null,"dispatch.work",snapshot.scheduledAt().minus(policy.scheduledLeadTime()));return;
                 }
-                dispatchDirect(direct);return;
+                dispatchDirect(snapshot);return;
             }
             fanout.start(bookingId);return;
         }
-        Booking snapshot=bookings.find(bookingId,false);if(!snapshot.status().equals("SEARCHING"))return;
+        if(!snapshot.status().equals("SEARCHING"))return;
         Instant discoveryTime=clock.instant();
         if(snapshot.scheduledAt()!=null&&snapshot.scheduledAt().minus(policy.scheduledLeadTime()).isAfter(discoveryTime)){
             events.emit(snapshot.id(),null,"dispatch.work",snapshot.scheduledAt().minus(policy.scheduledLeadTime()));return;

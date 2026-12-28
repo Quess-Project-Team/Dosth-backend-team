@@ -136,7 +136,11 @@ public class CustomerBookingService {
 
         String bookingType = "INSTANT";
         if (request.scheduledAt() != null) {
-            scheduledTimePolicy.validate(request.scheduledAt().toInstant(), clock.instant());
+            if (scheduledTimePolicy.enabled()) {
+                scheduledTimePolicy.validate(request.scheduledAt().toInstant(), clock.instant());
+            } else if (request.scheduledAt().toInstant().isBefore(clock.instant())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SCHEDULE", "Scheduled time must be in the future");
+            }
             bookingType = "SCHEDULED";
         }
 

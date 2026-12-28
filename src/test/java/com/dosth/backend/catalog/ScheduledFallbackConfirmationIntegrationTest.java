@@ -15,6 +15,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties={
         "dynamic.booking.quote-policy-approved=true","dynamic.booking.quote-ttl=PT5M",
         "dynamic.booking.pricing-approved=true","dynamic.booking.scheduling-policy-approved=true",
+        "dynamic.booking.scheduling-horizon=P7D",
         "dynamic.booking.confirmation-policy-approved=true"
 })
 @EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")

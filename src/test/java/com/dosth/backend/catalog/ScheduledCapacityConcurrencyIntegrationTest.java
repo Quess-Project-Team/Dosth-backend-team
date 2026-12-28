@@ -52,6 +52,24 @@ class ScheduledCapacityConcurrencyIntegrationTest extends CatalogApiTestSupport 
         return id;
     }
 
+    @Test void configuredAvailabilityWindowsFilterOnlyWhenConfiguredAndMatchScalarChecks() {
+        long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE"),category=category(true);
+        long unrestricted=helper(category),configuredEmpty=helper(category),configuredMatch=helper(category);
+        db.update("INSERT INTO helper_scheduling_preferences(helper_id,availability_configured,updated_at) VALUES (?,true,now()),(?,true,now())",
+                configuredEmpty,configuredMatch);
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        Instant start=now.plusSeconds(2*60*60);
+        Booking scheduled=booking(scheduledBooking(customer,category,start),customer,category,start);
+        db.update("INSERT INTO helper_availability_windows(helper_id,starts_at,ends_at,zone_id) VALUES (?,?,?,'UTC')",
+                configuredMatch,start.atOffset(ZoneOffset.UTC),start.plusSeconds(4*60*60).atOffset(ZoneOffset.UTC));
+
+        var batch=scheduling.available(List.of(unrestricted,configuredEmpty,configuredMatch),scheduled,now);
+
+        assertThat(batch).containsExactlyInAnyOrder(unrestricted,configuredMatch);
+        assertThat(batch).isEqualTo(List.of(unrestricted,configuredEmpty,configuredMatch).stream()
+                .filter(id->scheduling.available(id,scheduled,now)).collect(java.util.stream.Collectors.toSet()));
+    }
+
     @Test void concurrentAdmissionRespectsTheConfiguredTwentyPercentCapacityBuffer() throws Exception {
         long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE");long category=category(true),task=task(category,true);
         db.update("INSERT INTO category_rates(category_id,hourly_rate,minimum_hours,commission_percent,effective_from) VALUES (?,300,1,10,now()-interval '1 day')",category);

@@ -14,7 +14,17 @@ import org.junit.jupiter.api.Test;
 class ScheduledBookingTimePolicyTest {
     private static final Instant NOW = Instant.parse("2026-12-28T06:30:00Z");
     private final ScheduledBookingTimePolicy policy =
-            new ScheduledBookingTimePolicy(ScheduledFulfilmentProperties.defaults());
+            new ScheduledBookingTimePolicy(enabledDefaults());
+
+    private static ScheduledFulfilmentProperties enabledDefaults() {
+        ScheduledFulfilmentProperties defaults = ScheduledFulfilmentProperties.defaults();
+        return new ScheduledFulfilmentProperties(true, true, defaults.minimumAdvanceTime(),
+                defaults.schedulingHorizon(), defaults.readinessLeadTime(), defaults.reminderLeadTime(),
+                defaults.reconfirmationDeadlineLeadTime(), defaults.offerExpiration(),
+                defaults.discoveryRetryInterval(), defaults.replacementDiscoveryInterval(),
+                defaults.capacityHoldTtl(), defaults.capacitySafetyBuffer(), defaults.availabilityWeight(),
+                defaults.ratingWeight(), defaults.acceptanceWeight());
+    }
 
     @Test
     void acceptsExactlyTheMinimumAdvanceTime() {

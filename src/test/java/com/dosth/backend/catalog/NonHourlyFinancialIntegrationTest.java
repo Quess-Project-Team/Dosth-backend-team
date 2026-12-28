@@ -26,7 +26,7 @@ class NonHourlyFinancialIntegrationTest extends CatalogApiTestSupport {
   configs.draft(admin,category,task,new ServiceConfigurationManagement.Draft(model,definition,true,true,null,null,0));long revision=db.queryForObject("SELECT r.id FROM service_configuration_revisions r JOIN service_configurations s ON s.id=r.configuration_id WHERE s.task_id=?",Long.class,task);configs.publish(admin,category,task,revision,1);
   long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE");
   var draft=json.createObjectNode().put("categoryId",category).put("taskId",task).put("schemaVersion",1);draft.putObject("fieldValues");if(model.equals("QUANTITY"))draft.put("quantity",1.5);if(model.equals("PACKAGE"))draft.put("packageId","deep");
-  return new Fixture(customer,quotes.create(customer,new BookingQuoteService.Request(draft,scheduled?"SCHEDULED":"INSTANT","Isolated test address",new BigDecimal("20"),new BigDecimal("85"),scheduled?Instant.now().plusSeconds(3600):null,null)));
+  return new Fixture(customer,quotes.create(customer,new BookingQuoteService.Request(draft,scheduled?"SCHEDULED":"INSTANT","Isolated test address",new BigDecimal("20"),new BigDecimal("85"),scheduled?Instant.now().plusSeconds(30*60):null,null)));
  }
  private BookingConfirmationService.Result confirm(Fixture f){return confirmations.confirm(f.customer(),new BookingConfirmationService.Request(UUID.fromString(f.quote().quoteId()),UUID.randomUUID().toString()));}
  @ParameterizedTest @ValueSource(strings={"FIXED","QUANTITY","PACKAGE"})

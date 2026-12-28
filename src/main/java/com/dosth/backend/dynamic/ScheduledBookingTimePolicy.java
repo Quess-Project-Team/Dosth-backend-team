@@ -15,6 +15,14 @@ public final class ScheduledBookingTimePolicy {
         this.policy = policy;
     }
 
+    public boolean enabled() {
+        return policy.enabled();
+    }
+
+    public java.time.Duration schedulingHorizon() {
+        return policy.schedulingHorizon();
+    }
+
     public void validate(Instant scheduledAt, Instant now) {
         if (scheduledAt == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "SCHEDULED_TIME_REQUIRED",

@@ -50,7 +50,7 @@ public class BookingQuoteService {
   Instant now=time.now(),expiry;try{expiry=now.plus(ttl).truncatedTo(java.time.temporal.ChronoUnit.MICROS);if(!expiry.isAfter(now))throw unavailable();}catch(DateTimeException|ArithmeticException e){throw unavailable();}
   if(request.bookingMode().equals("SCHEDULED")){
    if(!env.getProperty("dynamic.booking.scheduling-policy-approved",Boolean.class,false))throw unavailable();
-   scheduledTimePolicy.validate(request.scheduledAt(),now);
+   validateScheduledTime(request.scheduledAt(),now);
   }else require(request.scheduledAt()==null,"Instant booking must not include scheduledAt");
   var rows=db.queryForList("SELECT s.id AS configuration_id,r.* FROM service_configurations s JOIN service_configuration_revisions r ON r.id=s.published_revision_id AND r.configuration_id=s.id JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id WHERE c.id=? AND t.id=? AND c.active AND t.active AND s.active AND r.state='PUBLISHED' AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)",category,task,now.toString(),now.toString());
   Long configurationId;Long revisionId;int schema;String model;JsonNode definition;String pricingSource;
@@ -94,7 +94,7 @@ public class BookingQuoteService {
   try{
    var context=json.readTree(q.get("context_snapshot").toString());var draft=context.path("bookingDraft");long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
    Instant now=time.now();
-    if("SCHEDULED".equals(q.get("booking_mode")))scheduledTimePolicy.validate(
+    if("SCHEDULED".equals(q.get("booking_mode")))validateScheduledTime(
         context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null,now);
    String pricingSource=q.get("pricing_source")==null?DirectBookingFallbackPricing.SOURCE_SERVICE_CONFIGURATION:q.get("pricing_source").toString();
    Long configurationId=q.get("configuration_id")==null?null:((Number)q.get("configuration_id")).longValue();
@@ -122,6 +122,21 @@ public class BookingQuoteService {
    if(context.hasNonNull("offerSnapshot")){var request=new Request(draft,q.get("booking_mode").toString(),context.path("addressText").asText(),context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null,context.path("offerId").asText());discounts.verify(customer,context.path("offerSnapshot"),request,q.get("pricing_model").toString(),draft,savedRate.path("commissionPercent").decimalValue());}
    return new Quote(id.toString(),schemaVersion,category,task,(String)q.get("pricing_model"),(String)q.get("booking_mode"),((java.sql.Timestamp)q.get("created_at")).toInstant(),expiry,json.treeToValue(json.readTree(q.get("breakdown").toString()),DynamicPricingEngine.Price.class),context.hasNonNull("appliedOffer")?context.path("appliedOffer"):null,assignmentMode,selectedHelperId);
   }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored quote snapshot",e);}
+ }
+ private void validateScheduledTime(Instant scheduledAt,Instant now){
+  if(scheduledTimePolicy.enabled()){
+   scheduledTimePolicy.validate(scheduledAt,now);
+   return;
+  }
+  String horizonValue=env.getProperty("dynamic.booking.scheduling-horizon");
+  Duration horizon=scheduledTimePolicy.schedulingHorizon();
+  if(horizonValue!=null){
+   try{horizon=Duration.parse(horizonValue);if(horizon.isNegative()||horizon.isZero())throw unavailable();}
+   catch(DateTimeException|IllegalArgumentException e){throw unavailable();}
+  }
+  Instant latest;
+  try{latest=now.plus(horizon);}catch(DateTimeException|ArithmeticException e){throw unavailable();}
+  require(scheduledAt!=null&&scheduledAt.isAfter(now)&&!scheduledAt.isAfter(latest),"Invalid scheduled time");
  }
  private static BigDecimal serviceDuration(String model,JsonNode draft,JsonNode definition){
   JsonNode duration="HOURLY".equals(model)?draft.path("durationHours"):definition.path("executionDurationHours");
