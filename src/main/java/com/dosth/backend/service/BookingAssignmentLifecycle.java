@@ -108,9 +108,10 @@ public class BookingAssignmentLifecycle {
             if(fee.signum()>0){waiver=waiver(b,generation,metadata,now);if(waiver!=null)fee=BigDecimal.ZERO;}
         }
         recordCancellation(b,actor.id(),generation,reason.trim(),fee,waiver,now);
+        bookings.transition(id,b.status(),"CANCELLED",now);
         cleanup.apply(id,now);stopSearch(id,now);
         jdbc.update("UPDATE booking_assignment_history SET status='CANCELLED',ended_at=?,reason=? WHERE booking_id=? AND assignment_generation=? AND status='ASSIGNED'",at(now),reason.trim(),id,generation);
-        bookings.transition(id,b.status(),"CANCELLED",now);bookings.event(id,actor.id(),"booking.cancelled",now);
+        bookings.event(id,actor.id(),"booking.cancelled",now);
         cleanup.notifyParticipants(id,b.customerId(),b.helperId(),now);
         return result(bookings.find(id,false),fee,waiver);
     }
