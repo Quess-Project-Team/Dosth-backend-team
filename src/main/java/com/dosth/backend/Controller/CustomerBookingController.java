@@ -36,6 +36,16 @@ public class CustomerBookingController {
         return ResponseEntity.status(HttpStatus.CREATED).body(bookingService.createBooking(customerId, request));
     }
 
+    @GetMapping("/{id}/scheduled-fulfilment")
+    public ResponseEntity<com.dosth.backend.service.ScheduledFulfilmentProjectionService.Progress> scheduledFulfilment(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long id
+    ) {
+        Long customerId=Long.valueOf(jwt.getSubject());
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(bookingService.getScheduledFulfilment(customerId,id));
+    }
+
     @GetMapping("/{id}/tracking")
     public ResponseEntity<BookingTrackingResponse> getTracking(
             @AuthenticationPrincipal Jwt jwt,

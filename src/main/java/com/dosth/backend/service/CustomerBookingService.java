@@ -41,6 +41,8 @@ public class CustomerBookingService {
     private ScheduledCapacityAdmissionService scheduledCapacity;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperDispatchService dispatch;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentProjectionService scheduledProjection;
     @org.springframework.beans.factory.annotation.Value("${helper.workflows.automatic-dispatch:false}")
     private boolean automaticDispatch;
 
@@ -200,6 +202,21 @@ public class CustomerBookingService {
         }
 
         return booking;
+    }
+
+    @Transactional(readOnly = true)
+    public ScheduledFulfilmentProjectionService.Progress getScheduledFulfilment(Long customerId,long bookingId) {
+        validateActiveCustomer(customerId);
+        CustomerBookingDetailResponse booking=bookingRepository.findById(bookingId)
+                .orElseThrow(()->new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking not found"));
+        if(!booking.customerId().equals(customerId))
+            throw new ApiException(HttpStatus.FORBIDDEN,"FORBIDDEN","You do not have access to this booking");
+        if(scheduledProjection==null)
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"SCHEDULED_FULFILMENT_NOT_ENABLED","Scheduled fulfilment is not active");
+        var progress=scheduledProjection.get(bookingId);
+        if(progress==null)
+            throw new ApiException(HttpStatus.CONFLICT,"NOT_A_SCHEDULED_BOOKING","Fulfilment progress is available for scheduled bookings");
+        return progress;
     }
 
     @Transactional(readOnly = true)
