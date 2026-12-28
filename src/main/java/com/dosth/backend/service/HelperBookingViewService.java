@@ -3,6 +3,7 @@ package com.dosth.backend.service;
 import com.dosth.backend.dto.*;
 import com.dosth.backend.dto.HelperWorkflowDtos.*;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.time.*;
@@ -22,6 +23,8 @@ public class HelperBookingViewService {
     private final BillService bills;private final EarningsService earnings;private final Clock clock;
     private final PaymentService payments;
     private final com.dosth.backend.repository.HelperBookingRepository bookings;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentProjectionService scheduledProjection;
     public HelperBookingViewService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingReadSupport read,BillService bills,EarningsService earnings,@Qualifier("helperMobileClock")Clock clock,PaymentService payments,com.dosth.backend.repository.HelperBookingRepository bookings){
         this.jdbc=jdbc;this.actors=actors;this.read=read;this.bills=bills;this.earnings=earnings;this.clock=clock;
         this.payments=payments;
@@ -33,7 +36,8 @@ public class HelperBookingViewService {
     public record View(@JsonUnwrapped Booking booking,String displayState,Timeline timeline,List<HelperBookingReadSupport.Task> tasks,
             HelperBookingReadSupport.PricePreview pricePreview,BillingRecordDto recordedBill,HelperEarningsResponse postedEarnings,
             List<OvertimeResult> overtimeRequests,long elapsedSeconds,String durationBasis,String locationVisibility,String customerContactVisibility,Instant serverTime,
-            BookingBillResponse billingSummary,String earningsState){}
+            BookingBillResponse billingSummary,String earningsState,
+            @JsonInclude(JsonInclude.Include.NON_NULL) ScheduledFulfilmentProjectionService.Progress scheduledFulfilment){}
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public View render(Authentication auth,Booking snapshot){
         var actor=actors.participant(auth,false);
@@ -55,9 +59,17 @@ public class HelperBookingViewService {
             bill,posted,overtime,
             b.startedAt()==null?0:Math.max(0,Duration.between(b.startedAt(),b.endedAt()==null?now:b.endedAt()).getSeconds()),
             "SERVER_JOB_SESSION","OWNED_PARTICIPANTS_ONLY","NOT_EXPOSED_POLICY_PENDING",now,
-            bill==null?null:payments.getBillForUser(actor.id(),actor.role(),b.id()),posted!=null&&posted.totalElements()>0?"POSTED_PAYMENT_LEDGER":"NOT_VERIFIED_PAID");
+            bill==null?null:payments.getBillForUser(actor.id(),actor.role(),b.id()),posted!=null&&posted.totalElements()>0?"POSTED_PAYMENT_LEDGER":"NOT_VERIFIED_PAID",
+            scheduledProjection==null?null:scheduledProjection.get(b.id()));
     }
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public Page<View> render(Authentication auth,Page<Booking> bookings){return new Page<>(bookings.content().stream().map(b->render(auth,b)).toList(),bookings.page(),bookings.size(),bookings.totalElements(),bookings.dateBasis(),bookings.zone(),bookings.from(),bookings.to());}
+    @Transactional(isolation=Isolation.REPEATABLE_READ)
+    public Page<View> upcomingScheduled(Authentication auth,int page,int size){
+        if(scheduledProjection==null)throw new com.dosth.backend.common.exception.ApiException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"SCHEDULED_FULFILMENT_NOT_ENABLED","Scheduled fulfilment is not active");
+        var actor=actors.participant(auth,false);
+        return render(auth,bookings.upcomingScheduled(actor,page,size,clock.instant()));
+    }
     private static Instant time(OffsetDateTime t){return t==null?null:t.toInstant();}
 }

@@ -49,6 +49,19 @@ public class HelperBookingRepository {
         var rows=named.query(select()+where+" ORDER BY b.created_at DESC,b.id DESC LIMIT :size OFFSET :offset",args,this::map);
         return new Page<>(rows,page,size,count,"BOOKING_CREATED_AT",range.zone().getId(),range.from(),range.to());
     }
+    public Page<Booking> upcomingScheduled(Actor actor,int page,int size,Instant now){
+        if(!actor.role().equals("HELPER"))throw HelperAccess.missing();
+        if(page<0||size<1||size>100)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_QUERY","Use page >= 0 and size 1-100");
+        String where=" WHERE b.helper_id=:helper AND b.booking_type='SCHEDULED' AND b.scheduled_at>=:now"
+                +" AND b.status IN ('ASSIGNED','EN_ROUTE') AND EXISTS (SELECT 1 FROM scheduled_fulfilment_assignments a"
+                +" WHERE a.booking_id=b.id AND a.assignment_generation=b.assignment_generation)";
+        var args=new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("helper",actor.id())
+                .addValue("now",at(now)).addValue("size",size).addValue("offset",(long)page*size);
+        var named=new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        long count=named.queryForObject("SELECT count(*) FROM bookings b"+where,args,Long.class);
+        var rows=named.query(select()+where+" ORDER BY b.scheduled_at,b.id LIMIT :size OFFSET :offset",args,this::map);
+        return new Page<>(rows,page,size,count,"SCHEDULED_AT",ZoneOffset.UTC.getId(),null,null);
+    }
     public void transition(long id,String from,String to,Instant now){
         int changed=jdbc.update("UPDATE bookings SET status=?::booking_status,updated_at=? WHERE id=? AND status=?::booking_status",to,at(now),id,from);
         if(changed!=1)throw conflict();

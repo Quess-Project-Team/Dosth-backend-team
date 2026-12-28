@@ -30,6 +30,8 @@ public class HelperWorkflowController {
     }
     @PostMapping("/bookings/{id}/reject") public ResponseEntity<OfferDecision> reject(Authentication a,@PathVariable long id){return ok(dispatch.reject(a,id));}
     @GetMapping("/bookings/{id}") public ResponseEntity<HelperBookingViewService.View> details(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.details(a,id)));}
+    @GetMapping("/helpers/me/upcoming-scheduled-bookings") public ResponseEntity<Page<HelperBookingViewService.View>> upcomingScheduled(Authentication a,
+            @RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size){return ok(views.upcomingScheduled(a,page,size));}
     @GetMapping("/bookings") public ResponseEntity<Page<HelperBookingViewService.View>> list(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(required=false)String state,
             @RequestParam(required=false)String status,@RequestParam(required=false)@org.springframework.format.annotation.DateTimeFormat(iso=org.springframework.format.annotation.DateTimeFormat.ISO.DATE)java.time.LocalDate from,
             @RequestParam(required=false)@org.springframework.format.annotation.DateTimeFormat(iso=org.springframework.format.annotation.DateTimeFormat.ISO.DATE)java.time.LocalDate to,@RequestParam(defaultValue="UTC")String zone){return ok(views.render(a,jobs.list(a,page,size,state,status,from,to,zone)));}
