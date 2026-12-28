@@ -41,6 +41,8 @@ public class HelperDispatchService {
     private ScheduledAdvanceDiscoveryService scheduledAdvance;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ScheduledCapacityAdmissionService scheduledCapacity;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentLifecycleService scheduledLifecycle;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -206,6 +208,7 @@ public class HelperDispatchService {
             bookings.event(b.id(),helper,"booking.scheduled_helper_committed",now);
             events.emit(b.id(),helper,"booking.scheduled_helper_committed",now,b.assignmentGeneration());
             events.emit(b.id(),b.customerId(),"booking.scheduled_helper_committed",now,b.assignmentGeneration());
+            if(scheduledLifecycle!=null)scheduledLifecycle.assigned(b,helper,now);
         }
         return bookings.find(b.id(),false);
     }
