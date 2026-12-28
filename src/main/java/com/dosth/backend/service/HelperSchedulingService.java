@@ -37,8 +37,14 @@ public class HelperSchedulingService {
             (r,n)->new Instant[]{r.getObject(1,OffsetDateTime.class).toInstant(),r.getObject(2,OffsetDateTime.class).toInstant()},id,at(now));
         for(var r:reservations)if(sorted.stream().noneMatch(w->!w.startsAt().isAfter(r[0])&&!w.endsAt().isBefore(r[1])))throw conflict();
         jdbc.update("DELETE FROM helper_availability_windows WHERE helper_id=?",id);
+        jdbc.update("INSERT INTO helper_scheduling_preferences(helper_id,availability_configured,updated_at) VALUES (?,true,?) "
+                + "ON CONFLICT(helper_id) DO UPDATE SET availability_configured=true,updated_at=excluded.updated_at",id,at(now));
         for(Window w:sorted)jdbc.update("INSERT INTO helper_availability_windows(helper_id,starts_at,ends_at,zone_id) VALUES (?,?,?,?)",id,at(w.startsAt()),at(w.endsAt()),w.zoneId());
         return windows(id);
+    }
+    @Transactional(readOnly=true) public boolean availabilityConfigured(Authentication auth){
+        long id=actors.requireOperationalHelper(auth,false);
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT COALESCE((SELECT availability_configured FROM helper_scheduling_preferences WHERE helper_id=?),false)",Boolean.class,id));
     }
     public Instant start(Booking b,Instant now){if("SCHEDULED".equals(b.bookingType())&&b.scheduledAt()==null)throw conflict();return "SCHEDULED".equals(b.bookingType())?b.scheduledAt():now;}
     public Instant end(Booking b,Instant now){return start(b,now).plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).setScale(0,RoundingMode.CEILING).longValueExact()).plus(policy.travelBuffer());}
@@ -59,7 +65,8 @@ public class HelperSchedulingService {
             SELECT c.helper_id FROM candidates c
             WHERE (?<>'INSTANT' OR NOT EXISTS(SELECT 1 FROM bookings x WHERE x.helper_id=c.helper_id AND x.id<>?
                 AND x.status IN ('ASSIGNED','EN_ROUTE','STARTED') AND COALESCE(x.scheduled_at,x.assigned_at,x.created_at)<=?))
-            AND (?<>'SCHEDULED' OR EXISTS(SELECT 1 FROM helper_availability_windows w WHERE w.helper_id=c.helper_id AND w.starts_at<=? AND w.ends_at>=?))
+            AND (?<>'SCHEDULED' OR NOT EXISTS(SELECT 1 FROM helper_scheduling_preferences p WHERE p.helper_id=c.helper_id AND p.availability_configured)
+                OR EXISTS(SELECT 1 FROM helper_availability_windows w WHERE w.helper_id=c.helper_id AND w.starts_at<=? AND w.ends_at>=?))
             AND NOT EXISTS(SELECT 1 FROM helper_booking_reservations r WHERE r.helper_id=c.helper_id AND r.booking_id<>?
                 AND r.released_at IS NULL AND r.occupied_start<? AND r.occupied_end>?)
             AND NOT EXISTS(SELECT 1 FROM bookings x WHERE x.helper_id=c.helper_id AND x.id<>? AND x.status IN ('ASSIGNED','EN_ROUTE','STARTED')
@@ -72,7 +79,11 @@ public class HelperSchedulingService {
         Instant start=start(b,now),end=end(b,now);
         // An overdue reservation never makes unfinished work available for another immediate assignment.
         if("INSTANT".equals(b.bookingType())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE helper_id=? AND id<>? AND status IN ('ASSIGNED','EN_ROUTE','STARTED') AND COALESCE(scheduled_at,assigned_at,created_at)<=?)",Boolean.class,helper,b.id(),at(now))))return false;
-        if("SCHEDULED".equals(b.bookingType())&&(start.isBefore(now)||!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_availability_windows WHERE helper_id=? AND starts_at<=? AND ends_at>=?)",Boolean.class,helper,at(start),at(end)))))return false;
+        if("SCHEDULED".equals(b.bookingType())){
+            if(start.isBefore(now))return false;
+            boolean configured=Boolean.TRUE.equals(jdbc.queryForObject("SELECT COALESCE((SELECT availability_configured FROM helper_scheduling_preferences WHERE helper_id=?),false)",Boolean.class,helper));
+            if(configured&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_availability_windows WHERE helper_id=? AND starts_at<=? AND ends_at>=?)",Boolean.class,helper,at(start),at(end))))return false;
+        }
         if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_booking_reservations WHERE helper_id=? AND booking_id<>? AND released_at IS NULL AND occupied_start<? AND occupied_end>?)",Boolean.class,helper,b.id(),at(end),at(start))))return false;
         // Legacy assignments are also checked: V8 deliberately does not rewrite/backfill other developers' bookings.
         return !Boolean.TRUE.equals(jdbc.queryForObject("""

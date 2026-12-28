@@ -41,6 +41,8 @@ public final class HelperWorkflowDtos {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Window(@NotNull Instant startsAt,@NotNull Instant endsAt,@NotBlank String zoneId){}
     public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record WindowPreferences(List<Window> windows,boolean availabilityConfigured){}
     public record Start(@NotBlank @Pattern(regexp="[0-9]{6}") String code){
         @JsonCreator(mode=JsonCreator.Mode.DELEGATING)
         public static Start parse(JsonNode body){

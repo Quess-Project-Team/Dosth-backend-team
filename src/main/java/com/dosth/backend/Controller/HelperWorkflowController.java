@@ -51,7 +51,7 @@ public class HelperWorkflowController {
     @PostMapping("/bookings/{id}/rating") public ResponseEntity<Created> rate(Authentication a,@PathVariable long id,@Valid @RequestBody Rating r){return ok(feedback.rate(a,id,r));}
     @PostMapping("/bookings/{id}/disputes") public ResponseEntity<Created> dispute(Authentication a,@PathVariable long id,@Valid @RequestBody Dispute r){return ok(feedback.dispute(a,id,r.description(),r.category()));}
     @PutMapping("/me/devices/{installationId}") public ResponseEntity<DeviceResult> device(Authentication a,@PathVariable String installationId,@Valid @RequestBody Device r){return ok(devices.save(a,installationId,r));}
-    @GetMapping("/helpers/me/availability-windows") public ResponseEntity<Windows> windows(Authentication a){return ok(new Windows(schedules.read(a)));}
-    @PutMapping("/helpers/me/availability-windows") public ResponseEntity<Windows> windows(Authentication a,@Valid @RequestBody Windows r){return ok(new Windows(schedules.save(a,r.windows())));}
+    @GetMapping("/helpers/me/availability-windows") public ResponseEntity<WindowPreferences> windows(Authentication a){return ok(new WindowPreferences(schedules.read(a),schedules.availabilityConfigured(a)));}
+    @PutMapping("/helpers/me/availability-windows") public ResponseEntity<WindowPreferences> windows(Authentication a,@Valid @RequestBody Windows r){return ok(new WindowPreferences(schedules.save(a,r.windows()),true));}
     private static<T>ResponseEntity<T> ok(T result){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);}
 }
