@@ -63,82 +63,16 @@ class AdminHelperCrudIntegrationTest {
     }
 
     @Test
-    void patchUpdatesOnlyEditableFieldsAndRecordsActor() throws Exception {
-        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
-        Long adminId = insertUser("ADMIN", "ACTIVE");
-        String admin = bearer(adminId, "ADMIN");
-        Long helperId = fixture.pendingId();
-        String originalApproval = queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", helperId);
-        String originalPhone = queryString("SELECT phone FROM users WHERE id = ?", helperId);
-        Instant originalUpdated = jdbcTemplate.queryForObject(
-                "SELECT updated_at FROM helper_profiles WHERE user_id = ?",
-                OffsetDateTime.class, helperId).toInstant();
-        jdbcTemplate.update("""
-                INSERT INTO kyc_documents (helper_id, document_type, object_key)
-                VALUES (?, 'ID', 'test/kyc/unchanged')
-                """, helperId);
-
-        jdbcTemplate.update("UPDATE helper_profiles SET photo_object_key = 'helpers/preserved.png' WHERE user_id = ?", helperId);
-        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"  Updated Helper  \"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.full_name").value("Updated Helper"))
-                .andExpect(jsonPath("$.photo_object_key").value("helpers/preserved.png"));
-        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"Updated Helper\",\"photo_object_key\":\"helpers/photo.png\"}"))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"photo_object_key\":null}"))
-                .andExpect(status().isBadRequest());
-
-        assertThat(queryString("SELECT full_name FROM helper_profiles WHERE user_id = ?", helperId))
-                .isEqualTo("Updated Helper");
-        assertThat(queryString("SELECT photo_object_key FROM helper_profiles WHERE user_id = ?", helperId))
-                .isEqualTo("helpers/preserved.png");
-        assertThat(queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", helperId))
-                .isEqualTo(originalApproval);
-        assertThat(queryString("SELECT phone FROM users WHERE id = ?", helperId))
-                .isEqualTo(originalPhone);
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT updated_at FROM helper_profiles WHERE user_id = ?",
-                OffsetDateTime.class, helperId).toInstant())
-                .isAfter(originalUpdated);
-        assertThat(jdbcTemplate.queryForObject("SELECT rating_count FROM helper_profiles WHERE user_id = ?",
-                Integer.class, helperId)).isZero();
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM kyc_documents WHERE helper_id = ?",
-                Integer.class, helperId)).isEqualTo(1);
-        assertThat(jdbcTemplate.queryForObject("""
-                SELECT count(*) FROM audit_logs
-                WHERE actor_user_id = ? AND action = 'HELPER_PROFILE_UPDATED'
-                  AND entity_type = 'HELPER' AND entity_id = ?
-                """, Integer.class, adminId, helperId)).isEqualTo(1);
-    }
-
-    @Test
-    void patchRejectsInvalidAndProtectedFieldsWithoutMutation() throws Exception {
+    void patchProfileEditEndpointIsRemovedWithoutMutation() throws Exception {
         var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
         Long helperId = fixture.pendingId();
         String admin = adminToken();
-        for (String body : List.of("{}", "{\"full_name\":null}",
-                "{\"full_name\":\"   \"}", "{\"full_name\":7}",
-                "{\"photo_object_key\":\"  \"}",
-                "{\"approval_status\":\"APPROVED\"}",
-                "{\"full_name\":\"Safe\",\"phone\":\"+919999999999\"}")) {
-            mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                            .contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isBadRequest());
-        }
+
         mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"" + "x".repeat(151) + "\"}"))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"photo_object_key\":\"" + "x".repeat(501) + "\"}"))
-                .andExpect(status().isBadRequest());
+                        .content("{\"full_name\":\"Updated Helper\"}"))
+                .andExpect(status().isMethodNotAllowed());
+
         assertThat(queryString("SELECT full_name FROM helper_profiles WHERE user_id = ?", helperId))
                 .isEqualTo(fixture.marker() + "-pending");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM audit_logs WHERE entity_id = ?",
@@ -208,32 +142,6 @@ class AdminHelperCrudIntegrationTest {
     }
 
     @Test
-    void profileEditsCannotReactivateAnAccountOrChangeItsApproval() throws Exception {
-        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
-        long helperId = fixture.pendingId();
-        String admin = adminToken();
-        jdbcTemplate.update("UPDATE users SET status = 'DEACTIVATED' WHERE id = ?", helperId);
-
-        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"account_status\":\"ACTIVE\"}"))
-                .andExpect(status().isBadRequest());
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM audit_logs WHERE entity_id = ?",
-                Integer.class, helperId)).isZero();
-
-        mockMvc.perform(patch(url(helperId)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"Updated inactive Helper\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.account_status").value("DEACTIVATED"))
-                .andExpect(jsonPath("$.approval_status").value("PENDING_APPROVAL"));
-        assertThat(queryString("SELECT status::text FROM users WHERE id = ?", helperId))
-                .isEqualTo("DEACTIVATED");
-        assertThat(queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", helperId))
-                .isEqualTo("PENDING_APPROVAL");
-    }
-
-    @Test
     void mutationsRequireCurrentActiveAdminAndAdminAuthority() throws Exception {
         var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
         Long helperId = fixture.pendingId();
@@ -242,35 +150,19 @@ class AdminHelperCrudIntegrationTest {
         mockMvc.perform(delete(url(helperId)).header("Authorization", suspendedToken))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
-        mockMvc.perform(patch(url(helperId)).header("Authorization", suspendedToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"Changed\"}"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_INACTIVE"));
 
         String ghostToken = bearer(Long.MAX_VALUE, "ADMIN");
         mockMvc.perform(delete(url(helperId)).header("Authorization", ghostToken))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(patch(url(helperId)).header("Authorization", ghostToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"Changed\"}"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(delete(url(helperId))).andExpect(status().isUnauthorized());
         mockMvc.perform(delete(url(helperId))
                         .header("Authorization", bearer(helperId, "HELPER")))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(patch(url(helperId)).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"Changed\"}"))
-                .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/admin/helpers")
                         .header("Authorization", adminToken()))
                 .andExpect(status().isMethodNotAllowed());
         String admin = adminToken();
         mockMvc.perform(delete(url(Long.MAX_VALUE)).header("Authorization", admin))
-                .andExpect(status().isNotFound());
-        mockMvc.perform(patch(url(Long.MAX_VALUE)).header("Authorization", admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"full_name\":\"Changed\"}"))
                 .andExpect(status().isNotFound());
         assertThat(queryString("SELECT status::text FROM users WHERE id = ?", helperId))
                 .isEqualTo("ACTIVE");

@@ -4,7 +4,6 @@ import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.dto.AdminCustomerResponse;
 import com.dosth.backend.dto.AdminCustomerStatusRequest;
 import com.dosth.backend.dto.AdminCustomerSummaryResponse;
-import com.dosth.backend.dto.AdminCustomerUpdateRequest;
 import com.dosth.backend.service.AdminCustomerService;
 import java.time.LocalDate;
 
@@ -70,19 +69,6 @@ public class AdminCustomerController {
     @GetMapping("/{id}")
     public AdminCustomerResponse getCustomer(@PathVariable @Min(1) Long id) {
         return adminCustomerService.getCustomer(id);
-    }
-
-    @PatchMapping("/{id}")
-    public AdminCustomerResponse updateCustomer(
-            @PathVariable @Min(1) Long id,
-            @Valid @RequestBody AdminCustomerUpdateRequest request,
-            @AuthenticationPrincipal Jwt jwt
-    ) {
-        return adminCustomerService.updateCustomer(
-                adminId(jwt),
-                id,
-                request
-        );
     }
 
     @PatchMapping("/{id}/status")

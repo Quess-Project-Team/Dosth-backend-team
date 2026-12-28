@@ -67,40 +67,20 @@ class AdminCustomerFunctionalRetestIntegrationTest {
         }
     }
 
-    @Test void bug031CommitsIndividualAndCombinedFieldsAndAuditBeforeSubsequentGet()throws Exception{
+    @Test void bug031CustomerProfilePatchIsRemovedAndLeavesDatabaseUntouchedBeforeSubsequentGet()throws Exception{
         var f=fixture();
-        update(f,Map.of("fullName","  Updated Customer Name  "));
-        expectGet(f,"Updated Customer Name",f.initialEmail(),null);
-        assertThat(audits(f,"ADMIN_CUSTOMER_PROFILE_UPDATED")).isEqualTo(1);
-
-        String email="updated-"+f.customer()+"@example.invalid";
-        update(f,Map.of("email","  "+email.toUpperCase(Locale.ROOT)+"  "));
-        expectGet(f,"Updated Customer Name",email,null);
-        assertThat(audits(f,"ADMIN_CUSTOMER_PROFILE_UPDATED")).isEqualTo(2);
-
-        String phone="+91"+(9_000_000_000L+f.customer()%100_000_000L);
-        update(f,Map.of("phone",phone));
-        expectGet(f,"Updated Customer Name",email,phone);
-        assertThat(audits(f,"ADMIN_CUSTOMER_PROFILE_UPDATED")).isEqualTo(3);
-
-        String finalEmail="final-"+f.customer()+"@example.invalid";
-        String finalPhone="+91"+(8_000_000_000L+f.customer()%100_000_000L);
-        update(f,Map.of("fullName","Final Customer Name","email",finalEmail,"phone",finalPhone));
-        expectGet(f,"Final Customer Name",finalEmail,finalPhone);
-        assertThat(jdbc.queryForObject("SELECT full_name FROM customer_profiles WHERE user_id=?",String.class,f.customer())).isEqualTo("Final Customer Name");
-        assertThat(jdbc.queryForObject("SELECT email FROM customer_profiles WHERE user_id=?",String.class,f.customer())).isEqualTo(finalEmail);
-        assertThat(jdbc.queryForObject("SELECT phone FROM users WHERE id=?",String.class,f.customer())).isEqualTo(finalPhone);
-        assertThat(jdbc.queryForObject("SELECT role::text||':'||status::text FROM users WHERE id=?",String.class,f.customer())).isEqualTo("CUSTOMER:ACTIVE");
-        assertThat(audits(f,"ADMIN_CUSTOMER_PROFILE_UPDATED")).isEqualTo(4);
-
-        for(var invalid:List.of(Map.of("fullName"," "),Map.of("email","invalid"),Map.of("phone","abc"))){
+        for(var payload:List.of(
+                Map.of("fullName","Updated Customer Name"),
+                Map.of("email","updated-"+f.customer()+"@example.invalid"),
+                Map.of("phone","+91"+(9_000_000_000L+f.customer()%100_000_000L)))){
             mvc.perform(patch("/api/v1/admin/customers/{id}",f.customer()).header("Authorization","Bearer "+f.token())
-                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(invalid)))
-                .andExpect(status().isBadRequest());
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(payload)))
+                .andExpect(status().isMethodNotAllowed());
         }
-        expectGet(f,"Final Customer Name",finalEmail,finalPhone);
-        assertThat(audits(f,"ADMIN_CUSTOMER_PROFILE_UPDATED")).isEqualTo(4);
-        System.out.println("CUSTOMER_RETEST Bug_031 name/email/phone/combined=200 committed_get=200 invalid=400 audits=4");
+        expectGet(f,"Initial Customer Name",f.initialEmail(),null);
+        assertThat(jdbc.queryForObject("SELECT full_name FROM customer_profiles WHERE user_id=?",String.class,f.customer())).isEqualTo("Initial Customer Name");
+        assertThat(jdbc.queryForObject("SELECT email FROM customer_profiles WHERE user_id=?",String.class,f.customer())).isEqualTo(f.initialEmail());
+        assertThat(audits(f,"ADMIN_CUSTOMER_PROFILE_UPDATED")).isZero();
     }
 
     @Test void bug036DirectBlockIsCommittedIdempotentAndRestrictsLoginAndRefreshUntilUnblocked()throws Exception{
@@ -146,7 +126,7 @@ class AdminCustomerFunctionalRetestIntegrationTest {
         System.out.println("CUSTOMER_RETEST Bug_036 block/repeat/unblock=200 suspended_login=403 suspended_refresh=401 restored_refresh=200 audits=2");
     }
 
-    @ParameterizedTest @ValueSource(strings={"PROFILE","BLOCK"})
+    @ParameterizedTest @ValueSource(strings={"BLOCK"})
     void auditFailureRollsBackCustomerMutationInItsOwnHttpTransaction(String operation)throws Exception{
         var f=fixture();
         // A nonexistent actor triggers the existing audit FK without changing schema or business logic.
