@@ -77,7 +77,10 @@ class HelperProfileRestrictionsTest {
         Profile updated = new Profile(11L, "Registered Legal Name", "Shiva", "+919876543210", null,
                 "APPROVED", "APPROVED", BigDecimal.ZERO, 0, BigDecimal.ZERO, List.of(),
                 OffsetDateTime.now(ZoneOffset.UTC), OffsetDateTime.now(ZoneOffset.UTC), "ACTIVE", false, null);
-        when(repository.profile(11L)).thenReturn(initial, updated);
+        Profile updatedMultiWord = new Profile(11L, "Registered Legal Name", "Shiva Chowdary", "+919876543210", null,
+                "APPROVED", "APPROVED", BigDecimal.ZERO, 0, BigDecimal.ZERO, List.of(),
+                OffsetDateTime.now(ZoneOffset.UTC), OffsetDateTime.now(ZoneOffset.UTC), "ACTIVE", false, null);
+        when(repository.profile(11L)).thenReturn(initial, updated, updatedMultiWord);
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new HelperMobileController(service))
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -100,6 +103,15 @@ class HelperProfileRestrictionsTest {
                 .andExpect(jsonPath("$.nickname").value("Shiva"));
 
         verify(repository).updateNickname(11L, "Shiva");
+
+        mvc.perform(patch("/api/v1/helpers/me/profile").principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"  Shiva Chowdary  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.full_name").value("Registered Legal Name"))
+                .andExpect(jsonPath("$.nickname").value("Shiva Chowdary"));
+
+        verify(repository).updateNickname(11L, "Shiva Chowdary");
     }
 
     @Test

@@ -80,18 +80,19 @@ public final class HelperMobileDtos {
     public record ProfileUpdate(
             @NotBlank(message = "Nickname is required")
             @Size(max = 50, message = "Nickname must not exceed 50 characters")
-            @Pattern(regexp = "^[A-Za-z]+$", message = "Nickname must contain only English alphabetic characters (A-Z, a-z)")
+            @Pattern(regexp = "^[A-Za-z]+( [A-Za-z]+)*$", message = "Nickname must contain only English alphabetic words separated by single spaces")
             String nickname) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static ProfileUpdate parse(JsonNode body) {
             fields(body, Set.of("nickname"));
             JsonNode nick = body.get("nickname");
             if (nick == null || !nick.isTextual()) throw invalid("nickname", "Nickname is required");
-            String value = nick.textValue();
+            String raw = nick.textValue();
+            if (raw.chars().anyMatch(Character::isISOControl)) throw invalid("nickname", "Control characters are not allowed");
+            String value = raw.trim();
             if (value.isBlank()) throw invalid("nickname", "Nickname is required");
-            if (value.chars().anyMatch(Character::isISOControl)) throw invalid("nickname", "Control characters are not allowed");
-            if (!value.matches("^[A-Za-z]+$")) {
-                throw invalid("nickname", "Nickname must contain only English alphabetic characters (A-Z, a-z)");
+            if (!value.matches("^[A-Za-z]+( [A-Za-z]+)*$")) {
+                throw invalid("nickname", "Nickname must contain only English alphabetic words separated by single spaces");
             }
             if (value.length() > 50) {
                 throw invalid("nickname", "Nickname must not exceed 50 characters");

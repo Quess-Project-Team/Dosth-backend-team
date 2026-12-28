@@ -57,20 +57,37 @@ class HelperMobileValidationTest {
         }
     }
 
-    @Test void nicknameValidationAcceptsAlphabetsOnlyAndRejectsInvalidValues() throws Exception {
+    @Test void nicknameValidationAcceptsAlphabeticWordsSeparatedBySingleSpacesAndRejectsInvalidValues() throws Exception {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            for (String valid : new String[]{"Shiva", "SivaChowdary", "SHIVA"}) {
+            for (String valid : new String[]{"Shiva", "SivaChowdary", "SHIVA", "Shiva Chowdary", "Shiva Kumar Chowdary"}) {
                 ProfileUpdate parsed = json.readValue("{\"nickname\":\"" + valid + "\"}", ProfileUpdate.class);
                 assertThat(parsed.nickname()).isEqualTo(valid);
                 assertThat(validator.validate(parsed)).isEmpty();
             }
-            for (String invalid : new String[]{"", "  ", "shiva123", "Shiva@123", "Shiva Kumar",
-                    "Shiva_Dev", "12345", " Shiva", "Shiva ", "x".repeat(51)}) {
+            // Leading/trailing whitespace is trimmed before validation
+            ProfileUpdate trimmedSingle = json.readValue("{\"nickname\":\"  Shiva  \"}", ProfileUpdate.class);
+            assertThat(trimmedSingle.nickname()).isEqualTo("Shiva");
+            assertThat(validator.validate(trimmedSingle)).isEmpty();
+            ProfileUpdate trimmedMulti = json.readValue("{\"nickname\":\"  Shiva Chowdary  \"}", ProfileUpdate.class);
+            assertThat(trimmedMulti.nickname()).isEqualTo("Shiva Chowdary");
+            assertThat(validator.validate(trimmedMulti)).isEmpty();
+
+            // Exactly 50 characters is accepted
+            String fiftyChars = "a".repeat(24) + " " + "b".repeat(25);
+            ProfileUpdate parsedFifty = json.readValue("{\"nickname\":\"" + fiftyChars + "\"}", ProfileUpdate.class);
+            assertThat(parsedFifty.nickname()).isEqualTo(fiftyChars);
+            assertThat(validator.validate(parsedFifty)).isEmpty();
+
+            for (String invalid : new String[]{"", "  ", "shiva123", "Shiva@123", "Shiva  Kumar",
+                    "Shiva   Kumar Chowdary", "Shiva_Dev", "12345", "x".repeat(51)}) {
                 assertThatThrownBy(() -> json.readValue("{\"nickname\":\"" + invalid + "\"}", ProfileUpdate.class))
                         .isInstanceOf(Exception.class);
                 assertThat(validator.validate(new ProfileUpdate(invalid))).isNotEmpty();
             }
+            // Direct Bean Validation rejects untrimmed leading/trailing spaces
+            assertThat(validator.validate(new ProfileUpdate(" Shiva"))).isNotEmpty();
+            assertThat(validator.validate(new ProfileUpdate("Shiva "))).isNotEmpty();
         }
     }
 
