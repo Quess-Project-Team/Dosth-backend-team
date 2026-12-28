@@ -38,6 +38,8 @@ public class CustomerBookingService {
     private final ScheduledBookingTimePolicy scheduledTimePolicy;
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledCapacityAdmissionService scheduledCapacity;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperDispatchService dispatch;
     @org.springframework.beans.factory.annotation.Value("${helper.workflows.automatic-dispatch:false}")
     private boolean automaticDispatch;
@@ -167,6 +169,10 @@ public class CustomerBookingService {
                 totalEstimate,
                 request.taskIds()
         );
+
+        if ("SCHEDULED".equals(bookingType) && scheduledCapacity != null) {
+            scheduledCapacity.admit(bookingId, clock.instant());
+        }
 
         // request() joins this transaction; the broker sees only committed durable intent.
         if(automaticDispatch&&dispatch!=null)dispatch.request(bookingId);

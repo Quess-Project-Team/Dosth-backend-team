@@ -17,7 +17,7 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 @Service
 @ConditionalOnProperty(name="scheduled-fulfilment.enabled",havingValue="true")
 public class ScheduledCapacityEstimator {
-    public record Estimate(int eligibleHelpers, int reservableHelpers, String confidence,
+    public record Estimate(int eligibleHelpers, int reservableHelpers, String confidence, List<Long> eligibleHelperIds,
             Instant serviceStart, Instant occupiedEnd) {}
 
     private final JdbcTemplate jdbc;
@@ -74,7 +74,10 @@ public class ScheduledCapacityEstimator {
         var states = eligibility.checkAll(candidates);
         int eligible = (int)candidates.stream().filter(id -> states.get(id) != null && states.get(id).eligible()).count();
         int reservable = ScheduledCapacityPolicy.reservableHelpers(eligible, policy.capacitySafetyBuffer());
-        return new Estimate(eligible, reservable, ScheduledCapacityPolicy.confidence(eligible), serviceStart, occupiedEnd);
+        List<Long> eligibleIds = candidates.stream()
+                .filter(id -> states.get(id) != null && states.get(id).eligible()).toList();
+        return new Estimate(eligible, reservable, ScheduledCapacityPolicy.confidence(eligible), eligibleIds,
+                serviceStart, occupiedEnd);
     }
 
 }
