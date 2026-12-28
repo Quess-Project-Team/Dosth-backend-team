@@ -146,6 +146,12 @@ class AdminCustomerPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + badSubjectToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"fullName\":\"Bad Subject\"}"))
+                .andExpect(status().isMethodNotAllowed());
+
+        mvc.perform(patch("/api/v1/admin/customers/{id}/status", customer)
+                        .header("Authorization", "Bearer " + badSubjectToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"SUSPENDED\"}"))
                 .andExpect(status().isUnauthorized());
     }
 }
