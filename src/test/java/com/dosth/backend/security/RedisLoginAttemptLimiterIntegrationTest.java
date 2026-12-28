@@ -44,10 +44,10 @@ class RedisLoginAttemptLimiterIntegrationTest {
 
     private void trackKeysFor(String username, String ip) {
         if (username != null && ip != null) {
-            keysToClean.add("admin-login:user:" + sha256Hex(username + "\n" + ip));
+            keysToClean.add("dosth:auth-rl:admin-login:user:" + sha256Hex(username + "\n" + ip));
         }
         if (ip != null) {
-            keysToClean.add("admin-login:ip:" + ip);
+            keysToClean.add("dosth:auth-rl:admin-login:ip:" + sha256Hex(ip));
         }
     }
 
@@ -140,10 +140,11 @@ class RedisLoginAttemptLimiterIntegrationTest {
         limiter.consume(rawUsername, ip);
 
         String expectedHash = sha256Hex(rawUsername + "\n" + ip);
-        String expectedKey = "admin-login:user:" + expectedHash;
+        String expectedKey = "dosth:auth-rl:admin-login:user:" + expectedHash;
 
         assertThat(redisTemplate.hasKey(expectedKey)).isTrue();
-        assertThat(redisTemplate.hasKey("admin-login:user:" + rawUsername)).isFalse();
+        assertThat(redisTemplate.hasKey("dosth:auth-rl:admin-login:user:" + rawUsername)).isFalse();
+        assertThat(redisTemplate.hasKey("dosth:auth-rl:admin-login:ip:" + ip)).isFalse();
         assertThat(expectedKey).doesNotContain(rawUsername);
     }
 
@@ -152,7 +153,7 @@ class RedisLoginAttemptLimiterIntegrationTest {
     void testExistingCounterWithoutExpiryReceivesTtl() {
         String username = randomUsername();
         String ip = randomIp();
-        String userKey = "admin-login:user:" + sha256Hex(username + "\n" + ip);
+        String userKey = "dosth:auth-rl:admin-login:user:" + sha256Hex(username + "\n" + ip);
         trackKeysFor(username, ip);
 
         try {

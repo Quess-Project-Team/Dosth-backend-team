@@ -1,137 +1,132 @@
 package com.dosth.backend.service;
 
-import com.dosth.backend.security.LoginRateLimitExceededException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import com.dosth.backend.service.RedisRateLimiter.Bucket;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class RedisUserLoginAttemptLimiter implements UserLoginAttemptLimiter {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(RedisUserLoginAttemptLimiter.class);
+    public static final String SURFACE_CUSTOMER_LOGIN = "customer-login";
+    public static final String SURFACE_HELPER_LOGIN = "helper-login";
+    public static final String SURFACE_DEFAULT = "user-login";
 
-    @SuppressWarnings("rawtypes")
-    private static final DefaultRedisScript<List> INCREMENT_WITH_EXPIRY_SCRIPT = new DefaultRedisScript<>("""
-            local count = redis.call('INCR', KEYS[1])
-            local ttl = redis.call('TTL', KEYS[1])
-            if ttl == -1 then
-                redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
-                ttl = tonumber(ARGV[1])
-            end
-            return {count, ttl}
-            """, List.class);
-
-    private static final DefaultRedisScript<Long> RESET_ON_SUCCESS_SCRIPT = new DefaultRedisScript<>("""
-            redis.call('DEL', KEYS[1])
-            local cur = tonumber(redis.call('GET', KEYS[2]) or '0')
-            if cur > 1 then
-                redis.call('DECR', KEYS[2])
-            else
-                redis.call('DEL', KEYS[2])
-            end
-            return 1
-            """, Long.class);
-
-    private final StringRedisTemplate redisTemplate;
+    private final RedisRateLimiter rateLimiter;
     private final long windowSeconds;
     private final long maxAttemptsPerUsername;
-    private final long maxAttemptsPerIp;
+    private final long defaultMaxAttemptsPerIp;
+    private final long customerMaxAttemptsPerIp;
+    private final long helperMaxAttemptsPerIp;
 
     public RedisUserLoginAttemptLimiter(
             StringRedisTemplate redisTemplate,
+            long windowSeconds,
+            long maxAttemptsPerUsername,
+            long maxAttemptsPerIp
+    ) {
+        this(
+                new RedisRateLimiter(redisTemplate),
+                windowSeconds,
+                maxAttemptsPerUsername,
+                maxAttemptsPerIp,
+                maxAttemptsPerIp,
+                maxAttemptsPerIp
+        );
+    }
+
+    @Autowired
+    public RedisUserLoginAttemptLimiter(
+            RedisRateLimiter rateLimiter,
             @Value("${user-auth.login.window-seconds:900}") long windowSeconds,
             @Value("${user-auth.login.max-attempts-per-username:5}") long maxAttemptsPerUsername,
-            @Value("${user-auth.login.max-attempts-per-ip:100}") long maxAttemptsPerIp
+            @Value("${user-auth.login.max-attempts-per-ip:100}") long defaultMaxAttemptsPerIp,
+            @Value("${user-auth.login.customer.max-attempts-per-ip:${user-auth.login.max-attempts-per-ip:100}}")
+            long customerMaxAttemptsPerIp,
+            @Value("${user-auth.login.helper.max-attempts-per-ip:${user-auth.login.max-attempts-per-ip:100}}")
+            long helperMaxAttemptsPerIp
     ) {
-        this.redisTemplate = redisTemplate;
+        this.rateLimiter = rateLimiter;
         this.windowSeconds = windowSeconds;
         this.maxAttemptsPerUsername = maxAttemptsPerUsername;
-        this.maxAttemptsPerIp = maxAttemptsPerIp;
+        this.defaultMaxAttemptsPerIp = defaultMaxAttemptsPerIp;
+        this.customerMaxAttemptsPerIp = customerMaxAttemptsPerIp;
+        this.helperMaxAttemptsPerIp = helperMaxAttemptsPerIp;
     }
 
     @Override
     public void consume(String normalizedUsername, String clientIp) {
-        String safeUsername = normalizedUsername != null ? normalizedUsername : "";
-        String safeIp = clientIp != null ? clientIp : "unknown";
+        consume(SURFACE_DEFAULT, normalizedUsername, clientIp);
+    }
 
-        String userKey = userBucketKey(safeUsername, safeIp);
-        String ipKey = ipBucketKey(safeIp);
+    @Override
+    public void consume(String surface, String identifier, String clientIp) {
+        String safeSurface = normalizeSurface(surface);
+        String safeUsername = RedisRateLimiter.normalizeIdentifierForKey(identifier);
+        String safeIp = normalizeIp(clientIp);
+        long maxIp = maxIpForSurface(safeSurface);
 
-        try {
-            long[] userState = incrementWithExpiryAtomic(userKey);
-            long[] ipState = incrementWithExpiryAtomic(ipKey);
-
-            if (userState[0] > maxAttemptsPerUsername) {
-                throw new LoginRateLimitExceededException(userState[1] > 0 ? userState[1] : 1L);
-            }
-
-            if (ipState[0] > maxAttemptsPerIp) {
-                throw new LoginRateLimitExceededException(ipState[1] > 0 ? ipState[1] : 1L);
-            }
-
-        } catch (LoginRateLimitExceededException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            log.error("Redis is unavailable for user login rate limiting: {}", ex.getMessage());
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Service temporarily unavailable");
-        }
+        rateLimiter.checkFailClosed(
+                List.of(
+                        new Bucket(userBucketKey(safeSurface, safeUsername, safeIp), maxAttemptsPerUsername),
+                        new Bucket(ipBucketKey(safeSurface, safeIp), maxIp)
+                ),
+                windowSeconds,
+                "Too many login attempts. Try again later."
+        );
     }
 
     @Override
     public void recordSuccess(String normalizedUsername, String clientIp) {
-        String safeUsername = normalizedUsername != null ? normalizedUsername : "";
-        String safeIp = clientIp != null ? clientIp : "unknown";
+        recordSuccess(SURFACE_DEFAULT, normalizedUsername, clientIp);
+    }
 
-        try {
-            redisTemplate.execute(
-                    RESET_ON_SUCCESS_SCRIPT,
-                    List.of(userBucketKey(safeUsername, safeIp), ipBucketKey(safeIp))
-            );
-        } catch (Exception ex) {
-            log.warn("Could not reset user login rate limiter after successful authentication: {}", ex.getMessage());
-        }
+    @Override
+    public void recordSuccess(String surface, String identifier, String clientIp) {
+        String safeSurface = normalizeSurface(surface);
+        String safeUsername = RedisRateLimiter.normalizeIdentifierForKey(identifier);
+        String safeIp = normalizeIp(clientIp);
+
+        rateLimiter.resetUserAndIpOnSuccess(
+                userBucketKey(safeSurface, safeUsername, safeIp),
+                ipBucketKey(safeSurface, safeIp)
+        );
     }
 
     String userBucketKey(String safeUsername, String safeIp) {
-        return "user-login:user:" + sha256Hex(safeUsername + "\n" + safeIp);
+        return userBucketKey(SURFACE_DEFAULT, safeUsername, safeIp);
+    }
+
+    String userBucketKey(String surface, String safeUsername, String safeIp) {
+        String normalizedId = RedisRateLimiter.normalizeIdentifierForKey(safeUsername);
+        return RedisRateLimiter.bucketKey(surface, "user", normalizedId + "\n" + safeIp);
     }
 
     String ipBucketKey(String safeIp) {
-        return "user-login:ip:" + safeIp;
+        return ipBucketKey(SURFACE_DEFAULT, safeIp);
     }
 
-    private long[] incrementWithExpiryAtomic(String key) {
-        List<?> result = redisTemplate.execute(
-                INCREMENT_WITH_EXPIRY_SCRIPT,
-                List.of(key),
-                String.valueOf(windowSeconds)
-        );
-        if (result == null || result.size() < 2) {
-            throw new IllegalStateException("Unexpected Redis script result for user login rate limiter");
-        }
-        long count = ((Number) result.get(0)).longValue();
-        long ttl = ((Number) result.get(1)).longValue();
-        return new long[]{count, ttl};
+    String ipBucketKey(String surface, String safeIp) {
+        return RedisRateLimiter.bucketKey(surface, "ip", safeIp);
     }
 
-    private String sha256Hex(String input) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+    private long maxIpForSurface(String surface) {
+        if (SURFACE_CUSTOMER_LOGIN.equals(surface)) {
+            return customerMaxAttemptsPerIp;
         }
+        if (SURFACE_HELPER_LOGIN.equals(surface)) {
+            return helperMaxAttemptsPerIp;
+        }
+        return defaultMaxAttemptsPerIp;
+    }
+
+    private static String normalizeSurface(String surface) {
+        return (surface == null || surface.isBlank()) ? SURFACE_DEFAULT : surface.trim();
+    }
+
+    private static String normalizeIp(String clientIp) {
+        return (clientIp == null || clientIp.isBlank()) ? "unknown" : clientIp.trim();
     }
 }

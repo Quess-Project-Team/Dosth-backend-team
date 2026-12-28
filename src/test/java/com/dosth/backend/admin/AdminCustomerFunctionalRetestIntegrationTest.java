@@ -109,8 +109,12 @@ class AdminCustomerFunctionalRetestIntegrationTest {
         String password="Synthetic-"+UUID.randomUUID()+"aA1!";
         jdbc.update("INSERT INTO user_credentials(user_id,username,password_hash) VALUES (?,?,?)",f.customer(),username,passwords.encode(password));
         String ip="198.51.100."+(1+f.customer()%253);
+        String hashedIp=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(ip.getBytes(StandardCharsets.UTF_8)));
+        String hashedUser=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((username+"\n"+ip).getBytes(StandardCharsets.UTF_8)));
+        createdRedisKeys.add("dosth:auth-rl:customer-login:ip:"+hashedIp);
+        createdRedisKeys.add("dosth:auth-rl:customer-login:user:"+hashedUser);
         createdRedisKeys.add("user-login:ip:"+ip);
-        createdRedisKeys.add("user-login:user:"+HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((username+"\n"+ip).getBytes(StandardCharsets.UTF_8))));
+        createdRedisKeys.add("user-login:user:"+hashedUser);
         byte[] login=json.writeValueAsBytes(Map.of("username",username,"password",password));
         var authenticated=mvc.perform(post("/api/v1/auth/customer/login").with(r->{r.setRemoteAddr(ip);return r;})
                 .contentType(MediaType.APPLICATION_JSON).content(login)).andExpect(status().isOk()).andReturn();

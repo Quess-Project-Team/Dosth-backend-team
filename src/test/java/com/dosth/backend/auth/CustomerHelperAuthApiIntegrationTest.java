@@ -77,9 +77,11 @@ class CustomerHelperAuthApiIntegrationTest {
     }
 
     private void clearUserLoginRateLimitKeys() {
-        Set<String> keys = redisTemplate.keys("user-login:*");
-        if (keys != null && !keys.isEmpty()) {
-            redisTemplate.delete(keys);
+        for (String pattern : List.of("dosth:auth-rl:*", "user-login:*")) {
+            Set<String> keys = redisTemplate.keys(pattern);
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
         }
     }
 

@@ -162,4 +162,19 @@ public final class AuthInputNormalizer {
             }
         }
     }
+
+    /**
+     * Validates request-only new password constraints before consulting DB state or consuming rate-limit budget.
+     */
+    public static void validateNewPasswordRequest(String newPassword, String currentPassword) {
+        validatePassword(newPassword, null, "newPassword");
+        if (currentPassword != null && newPassword.equals(currentPassword)) {
+            throw new ApiException(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Request validation failed",
+                List.of(new ApiFieldError("newPassword", "New password must differ from current password"))
+            );
+        }
+    }
 }

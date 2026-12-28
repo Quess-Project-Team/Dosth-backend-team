@@ -106,6 +106,9 @@ services:
       HELPER_REALTIME_ENABLED: ${HELPER_REALTIME_ENABLED:-false}
       GOOGLE_MAPS_ENABLED: ${GOOGLE_MAPS_ENABLED:-false}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      # Trusted reverse-proxy support stays disabled ("none") unless explicitly configured.
+      # SERVER_FORWARD_HEADERS_STRATEGY: native
+      # SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES: "127\\.0\\.0\\.1|::1"
     volumes:
       - ./uploads/kyc:/app/uploads/kyc
       - ./uploads/catalog:/app/uploads/catalog
