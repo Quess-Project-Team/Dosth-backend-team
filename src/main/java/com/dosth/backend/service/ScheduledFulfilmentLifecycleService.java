@@ -37,5 +37,6 @@ public class ScheduledFulfilmentLifecycleService {
         events.emit(booking.id(),helperId,"scheduled.helper.reminder",due.reminder(),booking.assignmentGeneration());
         events.emit(booking.id(),helperId,"scheduled.reconfirmation.requested",due.reconfirmationRequest(),booking.assignmentGeneration());
         events.emit(booking.id(),null,"scheduled.reconfirmation.deadline",due.reconfirmationDeadline(),booking.assignmentGeneration());
+        events.emit(booking.id(),null,"scheduled.readiness.verify",due.readiness(),booking.assignmentGeneration());
     }
 }

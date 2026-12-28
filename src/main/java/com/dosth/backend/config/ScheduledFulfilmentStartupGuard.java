@@ -22,7 +22,10 @@ public class ScheduledFulfilmentStartupGuard {
                 SELECT to_regclass('helper_service_areas') IS NOT NULL
                    AND to_regclass('scheduled_capacity_holds') IS NOT NULL
                    AND to_regclass('scheduled_fulfilment_assignments') IS NOT NULL
+                   AND EXISTS(SELECT 1 FROM information_schema.columns
+                       WHERE table_schema=current_schema() AND table_name='scheduled_fulfilment_assignments'
+                         AND column_name='readiness_assessment')
                 """,Boolean.class);
-        if(!Boolean.TRUE.equals(schemaReady)) throw new IllegalStateException("Scheduled fulfilment requires Flyway migrations V31 through V33");
+        if(!Boolean.TRUE.equals(schemaReady)) throw new IllegalStateException("Scheduled fulfilment requires Flyway migrations V31 through V34");
     }
 }
