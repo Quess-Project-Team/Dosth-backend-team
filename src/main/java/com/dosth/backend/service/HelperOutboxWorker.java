@@ -19,6 +19,8 @@ public class HelperOutboxWorker {
     private ScheduledReconfirmationService scheduledReconfirmation;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ScheduledReadinessService scheduledReadiness;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReplacementService scheduledReplacement;
     private final HelperWorkflowMetrics metrics;
     private final JdbcTemplate jdbc;private final HelperBroker broker;private final HelperDispatchService dispatch;
     private final HelperNotificationAudience audience;private final ObjectProvider<HelperRealtimeHandler> realtime;private final ObjectMapper json;
@@ -69,6 +71,11 @@ public class HelperOutboxWorker {
                         }
                     }
                 });
+            consumed(id);return;
+        }
+        if(type.equals("scheduled.replacement.requested")){
+            if(scheduledReplacement==null)throw new IllegalStateException("Scheduled replacement processing is not enabled");
+            scheduledReplacement.replaceCurrent(booking,generation,"SCHEDULED_HELPER_UNAVAILABLE",null);
             consumed(id);return;
         }
         if(type.equals("dispatch.fanout")||type.equals("dispatch.notify")){

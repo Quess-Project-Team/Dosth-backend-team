@@ -34,6 +34,8 @@ public class BookingAssignmentLifecycle {
     private com.dosth.backend.config.HelperMobileProperties mobileProperties;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReplacementService scheduledReplacement;
     public BookingAssignmentLifecycle(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             BookingCancellationCleanup cleanup,HelperWorkflowEvents events,HelperWorkflowProperties policy,
             HelperMobilePresenceStore presence,@Qualifier("helperMobileClock") Clock clock){
@@ -125,6 +127,10 @@ public class BookingAssignmentLifecycle {
     }
     private CancellationResult reassign(Booking b,long helper,int generation,String reason,String kind,Instant now){
         boolean direct=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND assignment_mode='DIRECT')",Boolean.class,b.id()));
+        if(!direct&&scheduledPolicy!=null&&scheduledPolicy.enabled()&&b.scheduledAt()!=null&&b.scheduledAt().isAfter(now)&&scheduledReplacement!=null){
+            scheduledReplacement.replaceCurrent(b.id(),generation,reason,helper);
+            return result(bookings.find(b.id(),false),BigDecimal.ZERO,"HELPER_CANCELLED");
+        }
         jdbc.update("""
             INSERT INTO booking_assignment_history(booking_id,assignment_generation,helper_id,assigned_at,status,occupied_start,occupied_end)
             SELECT b.id,b.assignment_generation,b.helper_id,b.assigned_at,'ASSIGNED',r.occupied_start,r.occupied_end

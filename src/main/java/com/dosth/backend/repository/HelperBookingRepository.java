@@ -21,6 +21,8 @@ public class HelperBookingRepository {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dosth.backend.dynamic.DynamicBookingDetails dynamic;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.dosth.backend.config.HelperWorkflowProperties policy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
     public HelperBookingRepository(JdbcTemplate jdbc){this.jdbc=jdbc;}
     public Booking find(long id,boolean lock){
         if(id<=0)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_BOOKING","A positive booking ID is required");
@@ -52,12 +54,12 @@ public class HelperBookingRepository {
         if(changed!=1)throw conflict();
     }
     public void event(long booking,long actor,String type,Instant now){
-        if(policy!=null&&policy.lifecycle().enabled())jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at,assignment_generation) SELECT id,?,?,?,assignment_generation FROM bookings WHERE id=?",actor,type,at(now),booking);
+        if(generationsEnabled())jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at,assignment_generation) SELECT id,?,?,?,assignment_generation FROM bookings WHERE id=?",actor,type,at(now),booking);
         else jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,occurred_at) VALUES (?,?,?,?)",booking,actor,type,at(now));
         jdbc.update("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES (?,?,'BOOKING',?)",actor,"HELPER_"+type,booking);
     }
     public void event(long booking,long actor,String type,String payloadJson,Instant now){
-        if(policy!=null&&policy.lifecycle().enabled())jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,payload,occurred_at,assignment_generation) SELECT id,?,?,?::jsonb,?,assignment_generation FROM bookings WHERE id=?",actor,type,payloadJson,at(now),booking);
+        if(generationsEnabled())jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,payload,occurred_at,assignment_generation) SELECT id,?,?,?::jsonb,?,assignment_generation FROM bookings WHERE id=?",actor,type,payloadJson,at(now),booking);
         else jdbc.update("INSERT INTO booking_events(booking_id,actor_user_id,event_type,payload,occurred_at) VALUES (?,?,?,?::jsonb,?)",booking,actor,type,payloadJson,at(now));
         jdbc.update("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES (?,?,'BOOKING',?)",actor,"HELPER_"+type,booking);
     }
@@ -65,8 +67,9 @@ public class HelperBookingRepository {
     public static ApiException conflict(){return new ApiException(HttpStatus.CONFLICT,"BOOKING_CONFLICT","Booking is no longer in the required state");}
     private String select(){return dynamic==null?SELECT:SELECT.replace("NULL::jsonb AS dynamic_pricing",dynamic.projection()+" AS dynamic_pricing");}
     private Booking map(ResultSet r,int n)throws SQLException{
-        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"),policy!=null&&policy.lifecycle().enabled()?r.getInt("assignment_generation"):0,dynamic==null?null:dynamic.parse(r.getString("dynamic_pricing")));
+        return new Booking(r.getLong("id"),r.getLong("customer_id"),r.getObject("helper_id",Long.class),r.getLong("category_id"),r.getString("category_name"),r.getString("booking_type"),r.getString("status"),r.getString("address_text"),r.getDouble("latitude"),r.getDouble("longitude"),time(r,"scheduled_at"),r.getBigDecimal("estimated_hours"),r.getBigDecimal("hourly_rate_snapshot"),time(r,"started_at"),time(r,"ended_at"),generationsEnabled()?r.getInt("assignment_generation"):0,dynamic==null?null:dynamic.parse(r.getString("dynamic_pricing")));
     }
+    private boolean generationsEnabled(){return policy!=null&&policy.lifecycle().enabled()||scheduledPolicy!=null&&scheduledPolicy.enabled();}
     private Instant time(ResultSet r,String field)throws SQLException{var t=r.getObject(field,OffsetDateTime.class);return t==null?null:t.toInstant();}
     private static class HelperAccess{static ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking is unavailable");}}
 }

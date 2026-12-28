@@ -20,6 +20,8 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 @ConditionalOnProperty(name="helper.workflows.enabled",havingValue="true")
 public class HelperSchedulingService {
     private final JdbcTemplate jdbc;private final HelperMobileActor actors;private final HelperWorkflowProperties policy;private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
     public HelperSchedulingService(JdbcTemplate jdbc,HelperMobileActor actors,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.policy=policy;this.clock=clock;}
     @Transactional public List<Window> read(Authentication auth){return windows(actors.requireOperationalHelper(auth,false));}
     @Transactional public List<Window> save(Authentication auth,List<Window> requested){
@@ -95,7 +97,9 @@ public class HelperSchedulingService {
     }
     public void reserve(long helper,Booking booking,Instant now){
         if(!available(helper,booking,now))throw conflict();
-        if(policy.lifecycle().enabled()){
+        boolean replaceableReservation=policy.lifecycle().enabled()
+                ||("SCHEDULED".equals(booking.bookingType())&&scheduledPolicy!=null&&scheduledPolicy.enabled());
+        if(replaceableReservation){
             try{
                 int changed=jdbc.update("""
                     INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end,assignment_generation)

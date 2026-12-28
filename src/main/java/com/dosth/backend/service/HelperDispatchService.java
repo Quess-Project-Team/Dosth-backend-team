@@ -54,7 +54,8 @@ public class HelperDispatchService {
         String from=" FROM helper_job_offers o JOIN bookings b ON b.id=o.booking_id JOIN categories c ON c.id=b.category_id WHERE o.helper_id=?";
         if(fanout!=null&&fanout.enabled())from+=" AND (o.status<>'PENDING' OR EXISTS(SELECT 1 FROM helper_dispatch_attempts a WHERE a.id=o.attempt_id AND a.fanout_complete))";
         if(lifecycle!=null&&lifecycle.enabled())from+=" AND (o.status<>'PENDING' OR o.assignment_generation=b.assignment_generation)";
-        if(actionableOnly)from+=" AND o.status='PENDING' AND o.expires_at>now() AND b.status='SEARCHING'";
+        else if(scheduledPolicy!=null&&scheduledPolicy.enabled())from+=" AND (o.status<>'PENDING' OR b.booking_type<>'SCHEDULED' OR o.assignment_generation=b.assignment_generation)";
+        if(actionableOnly)from+=" AND o.status='PENDING' AND o.expires_at>now() AND b.status='SEARCHING' AND o.assignment_generation=b.assignment_generation";
         long total=jdbc.queryForObject("SELECT count(*)"+from,Long.class,helper);
         Instant now=clock.instant();
         var result=jdbc.query("""
@@ -182,7 +183,7 @@ public class HelperDispatchService {
         }
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE helper_id=? AND category_id=? AND c.active)",Boolean.class,helper,b.categoryId())))throw conflict();
         var offered=ownOffer(helper,b.id());
-        if(lifecycle!=null&&lifecycle.enabled()&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE id=? AND assignment_generation=?)",Boolean.class,offered.id(),b.assignmentGeneration())))throw offerUnavailable(offered,now);
+        if((lifecycle!=null&&lifecycle.enabled()||scheduledEngine)&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE id=? AND assignment_generation=?)",Boolean.class,offered.id(),b.assignmentGeneration())))throw offerUnavailable(offered,now);
         if(fanout!=null&&fanout.enabled()&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers o JOIN helper_dispatch_attempts a ON a.id=o.attempt_id WHERE o.id=? AND a.status='OPEN' AND a.fanout_complete)",Boolean.class,offered.id())))throw offerUnavailable(offered,now);
         if(!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
         Long offer=offered.id();
@@ -215,6 +216,7 @@ public class HelperDispatchService {
     @Transactional public OfferDecision reject(Authentication auth,long bookingId){
         long helper=actors.requireOperationalHelper(auth,true);requireOffered(helper,bookingId);Booking b=bookings.find(bookingId,true);Instant now=clock.instant();
         var offered=ownOffer(helper,b.id());
+        if(isScheduledEngine(b)&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE id=? AND assignment_generation=?)",Boolean.class,offered.id(),b.assignmentGeneration())))throw offerUnavailable(offered,now);
         if(offered.status().equals("REJECTED"))return new OfferDecision(b.id(),"REJECTED",offered.respondedAt(),now);
         if(!b.status().equals("SEARCHING")||!offered.status().equals("PENDING")||!offered.expiresAt().isAfter(now))throw offerUnavailable(offered,now);
         int changed=jdbc.update("UPDATE helper_job_offers SET status='REJECTED',responded_at=? WHERE booking_id=? AND helper_id=? AND status='PENDING' AND expires_at>?",at(now),b.id(),helper,at(now));

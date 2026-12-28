@@ -19,6 +19,8 @@ public class KycSubmissionService {
     private final KycReviewRepository reviews;private final LocalKycDocumentStorage storage;
     private final KycPersonalValidator personal;private final KycApplicationService responses;private final JdbcTemplate jdbc;
     private final KycProfilePhotoProperties profilePhotoProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReplacementService scheduledReplacement;
     public KycSubmissionService(KycActorService actors,KycApplicationRepository applications,KycDocumentRepository documents,
             HelperCategoryRepository categories,KycReviewRepository reviews,LocalKycDocumentStorage storage,
             KycPersonalValidator personal,KycApplicationService responses,JdbcTemplate jdbc,
@@ -67,6 +69,7 @@ public class KycSubmissionService {
             UPDATE helper_profiles SET approval_status='PENDING_APPROVAL',approved_at=NULL,updated_at=now()
             WHERE user_id=? AND approval_status<>'SUSPENDED'
             """,helper.id());
+        if(scheduledReplacement!=null)scheduledReplacement.helperBecameIneligible(helper.id(),"KYC_RESUBMITTED");
         return responses.response(helper,applications.find(helper.id()).orElseThrow());
     }
 }

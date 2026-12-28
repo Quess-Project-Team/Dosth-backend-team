@@ -17,6 +17,8 @@ public class KycReviewService {
     private final KycDocumentRepository documents;private final KycReviewRepository reviews;
     private final KycApplicationService responses;private final LocalKycDocumentStorage storage;private final JdbcTemplate jdbc;
     private final ProfilePictureService profilePictures;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReplacementService scheduledReplacement;
     public KycReviewService(KycActorService actors,KycApplicationRepository applications,KycDocumentRepository documents,
             KycReviewRepository reviews,KycApplicationService responses,LocalKycDocumentStorage storage,JdbcTemplate jdbc,
             ProfilePictureService profilePictures){
@@ -82,6 +84,8 @@ public class KycReviewService {
                 THEN approval_status ELSE CAST(? AS helper_approval_status) END,
                 approved_at=CASE WHEN ?='APPROVED' THEN now() ELSE NULL END,updated_at=now() WHERE user_id=?
             """,request.decision(),request.decision(),helperId);
+        if(!"APPROVED".equals(request.decision())&&scheduledReplacement!=null)
+            scheduledReplacement.helperBecameIneligible(helperId,"KYC_OR_PROFILE_NOT_APPROVED");
         reviews.event(helperId,app.submissionNumber(),admin,request.decision(),"IN_REVIEW",request.decision(),
             request.remarks(),request.documentDecisions(),request.correctionFields());
         return responses.response(helper,applications.find(helperId).orElseThrow());

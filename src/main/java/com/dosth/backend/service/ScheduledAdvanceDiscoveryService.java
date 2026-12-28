@@ -1,6 +1,7 @@
 package com.dosth.backend.service;
 
 import com.dosth.backend.config.HelperWorkflowProperties;
+import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.config.ScheduledFulfilmentProperties;
 import com.dosth.backend.dto.HelperWorkflowDtos.Booking;
 import com.dosth.backend.repository.HelperBookingRepository;
@@ -26,6 +27,8 @@ public class ScheduledAdvanceDiscoveryService {
     private final HelperSchedulingService schedules;
     private final HelperWorkflowEvents events;
     private final ScheduledHelperRankingService ranking;
+    private final HelperMobilePresenceStore presence;
+    private final HelperMobileProperties mobileProperties;
     private final HelperWorkflowProperties helperPolicy;
     private final ScheduledFulfilmentProperties policy;
     private final Clock clock;
@@ -34,10 +37,12 @@ public class ScheduledAdvanceDiscoveryService {
 
     public ScheduledAdvanceDiscoveryService(JdbcTemplate jdbc, HelperBookingRepository bookings,
             HelperEligibilityService eligibility, HelperSchedulingService schedules, HelperWorkflowEvents events,
-            ScheduledHelperRankingService ranking, HelperWorkflowProperties helperPolicy, ScheduledFulfilmentProperties policy,
+            ScheduledHelperRankingService ranking,HelperMobilePresenceStore presence,HelperMobileProperties mobileProperties,
+            HelperWorkflowProperties helperPolicy, ScheduledFulfilmentProperties policy,
             @Qualifier("helperMobileClock") Clock clock) {
         this.jdbc=jdbc; this.bookings=bookings; this.eligibility=eligibility; this.schedules=schedules;
-        this.events=events; this.ranking=ranking; this.helperPolicy=helperPolicy; this.policy=policy; this.clock=clock;
+        this.events=events; this.ranking=ranking;this.presence=presence;this.mobileProperties=mobileProperties;
+        this.helperPolicy=helperPolicy; this.policy=policy; this.clock=clock;
     }
 
     @Transactional public void discover(long bookingId) {
@@ -52,18 +57,25 @@ public class ScheduledAdvanceDiscoveryService {
         List<Long> eligible=candidates.stream().filter(id->approved.get(id)!=null&&approved.get(id).eligible())
                 .sorted().toList();
         if (eligible.isEmpty()) { retryAt(snapshot,now); return; }
+        Set<Long> liveNearby= !snapshot.scheduledAt().minus(policy.readinessLeadTime()).isAfter(now)
+                ?liveNearby(eligible,snapshot,now):Set.of();
 
         Booking current=bookings.find(bookingId,true);
         now=clock.instant();
-        if (!"SEARCHING".equals(current.status()) || current.scheduledAt()==null) return;
+        if (!"SEARCHING".equals(current.status()) || current.scheduledAt()==null
+                ||current.assignmentGeneration()!=snapshot.assignmentGeneration()) return;
         if (!current.scheduledAt().isAfter(now)) { closeUnfulfilled(current,now); return; }
         if (openAttempt(bookingId)) return;
 
         Instant decisionTime=now;
         var refreshed=eligibleCandidates(current,decisionTime);
         var currentEligibility=eligibility.checkAll(refreshed);
-        var available=schedules.available(refreshed,current,decisionTime);
-        var ranked=ranking.rank(refreshed.stream().filter(id->currentEligibility.get(id)!=null&&currentEligibility.get(id).eligible())
+        List<Long> pool=refreshed.stream().filter(id->currentEligibility.get(id)!=null&&currentEligibility.get(id).eligible()).toList();
+        if(!current.scheduledAt().minus(policy.readinessLeadTime()).isAfter(decisionTime)){
+            pool=pool.stream().filter(liveNearby::contains).toList();
+        }
+        Set<Long> available=available(pool,current,decisionTime);
+        var ranked=ranking.rank(pool.stream()
                 .filter(available::contains).toList(),current);
         var selected=ranked.stream().limit(Math.min(250,helperPolicy.batchSize()))
                 .map(ScheduledHelperRanker.Ranked::helperId).toList();
@@ -124,7 +136,9 @@ public class ScheduledAdvanceDiscoveryService {
                   AND ST_DWithin(a.center,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,a.radius_meters)
                   AND (NOT EXISTS(SELECT 1 FROM helper_scheduling_preferences p WHERE p.helper_id=h.user_id AND p.availability_configured)
                        OR EXISTS(SELECT 1 FROM helper_availability_windows w WHERE w.helper_id=h.user_id AND w.starts_at<=? AND w.ends_at>=?))
-                  AND NOT EXISTS(SELECT 1 FROM helper_job_offers prior WHERE prior.booking_id=? AND prior.helper_id=h.user_id)
+                  AND NOT EXISTS(SELECT 1 FROM helper_job_offers prior WHERE prior.booking_id=? AND prior.assignment_generation=? AND prior.helper_id=h.user_id)
+                  AND NOT EXISTS(SELECT 1 FROM booking_assignment_history history WHERE history.booking_id=?
+                       AND history.helper_id=h.user_id AND history.status='CANCELLED')
                   AND NOT EXISTS(SELECT 1 FROM helper_booking_reservations r WHERE r.helper_id=h.user_id AND r.released_at IS NULL
                        AND r.occupied_start<? AND r.occupied_end>?)
                   AND NOT EXISTS(SELECT 1 FROM bookings x WHERE x.helper_id=h.user_id AND x.id<>? AND x.status IN ('ASSIGNED','EN_ROUTE','STARTED')
@@ -133,7 +147,7 @@ public class ScheduledAdvanceDiscoveryService {
                            COALESCE(x.scheduled_at,x.assigned_at,x.created_at)+(x.estimated_hours*3600+?)*interval '1 second'>?)))
                 ORDER BY h.user_id
                 """,(r,n)->r.getLong(1),b.categoryId(),at(b.scheduledAt()),at(b.scheduledAt()),b.longitude(),b.latitude(),
-                at(b.scheduledAt()),at(end(b)),b.id(),at(end(b)),at(b.scheduledAt()),b.id(),at(end(b)),
+                at(b.scheduledAt()),at(end(b)),b.id(),b.assignmentGeneration(),b.id(),at(end(b)),at(b.scheduledAt()),b.id(),at(end(b)),
                 helperPolicy.travelBuffer().toSeconds(),at(b.scheduledAt()));
     }
 
@@ -142,7 +156,11 @@ public class ScheduledAdvanceDiscoveryService {
     }
     private void retryAt(Booking b,Instant now) {
         if (!b.scheduledAt().isAfter(now)) { closeUnfulfilled(b,now); return; }
-        events.emit(b.id(),null,"dispatch.work",min(now.plus(policy.discoveryRetryInterval()),b.scheduledAt()),b.assignmentGeneration());
+        int replacements=jdbc.queryForObject("SELECT reassignment_count FROM bookings WHERE id=?",Integer.class,b.id());
+        var interval=ScheduledReplacementPolicy.retryInterval(now,b.scheduledAt(),replacements>0,policy.readinessLeadTime(),
+                policy.discoveryRetryInterval(),policy.replacementDiscoveryInterval());
+        Instant next=ScheduledReplacementPolicy.nextDiscoveryAt(now,b.scheduledAt(),interval);
+        if(next!=null)events.emit(b.id(),null,"dispatch.work",next,b.assignmentGeneration());
     }
     private void closeUnfulfilled(Booking b,Instant now) {
         if (lifecycle!=null&&lifecycle.enabled()) lifecycle.stopSearch(b.id(),now);
@@ -155,5 +173,42 @@ public class ScheduledAdvanceDiscoveryService {
     }
     private Instant end(Booking b){return b.scheduledAt().plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600))
             .setScale(0,java.math.RoundingMode.CEILING).longValueExact()).plus(helperPolicy.travelBuffer());}
+    private Set<Long> available(List<Long> helpers,Booking booking,Instant now){
+        if(helpers.isEmpty())return Set.of();
+        Set<Long> result=new HashSet<>();
+        for(int offset=0;offset<helpers.size();offset+=250)
+            result.addAll(schedules.available(helpers.subList(offset,Math.min(helpers.size(),offset+250)),booking,now));
+        return Set.copyOf(result);
+    }
+    /** Final-window candidate proximity uses live Redis GPS but keeps identity locks out of the booking lock window. */
+    private Set<Long> liveNearby(List<Long> helpers,Booking booking,Instant now){
+        Set<Long> found=new HashSet<>();
+        for(int offset=0;offset<helpers.size();offset+=250){
+            List<Long> batch=helpers.subList(offset,Math.min(helpers.size(),offset+250));
+            var states=presence.readAll(batch,now);
+            List<com.dosth.backend.dto.HelperMobileDtos.Location> locations=new ArrayList<>();
+            List<Long> locationIds=new ArrayList<>();
+            for(long helper:batch){
+                var current=states.get(helper);var location=current==null?null:current.location();
+                if(current!=null&&current.online()&&HelperLocationFreshness.isFresh(location,now,mobileProperties)){
+                    locationIds.add(helper);locations.add(location);
+                }
+            }
+            if(locationIds.isEmpty())continue;
+            String values=String.join(",",Collections.nCopies(locationIds.size(),"(?::bigint,?::double precision,?::double precision)"));
+            List<Object> args=new ArrayList<>(locationIds.size()*3+3);
+            for(int i=0;i<locationIds.size();i++){
+                var location=locations.get(i);args.add(locationIds.get(i));args.add(location.longitude());args.add(location.latitude());
+            }
+            args.add(booking.longitude());args.add(booking.latitude());args.add(helperPolicy.radiusMeters());
+            found.addAll(jdbc.query("""
+                    WITH points(helper_id,longitude,latitude) AS (VALUES %s)
+                    SELECT helper_id FROM points p
+                    WHERE ST_DWithin(ST_SetSRID(ST_MakePoint(p.longitude,p.latitude),4326)::geography,
+                        ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?)
+                    """.formatted(values),(r,n)->r.getLong(1),args.toArray()));
+        }
+        return Set.copyOf(found);
+    }
     private Instant min(Instant first,Instant second){return first.isBefore(second)?first:second;}
 }
