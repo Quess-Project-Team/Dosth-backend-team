@@ -12,8 +12,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * Authoritative fallback pricing resolver for instant DIRECT bookings when no active
- * published Service Configuration exists for a category/task pair.
+ * Authoritative fallback pricing resolver when no active published Service Configuration
+ * exists for a category/task pair.
  */
 @Service
 public class DirectBookingFallbackPricing {
@@ -24,7 +24,12 @@ public class DirectBookingFallbackPricing {
     public static final BigDecimal DEFAULT_STEP_HOURS = new BigDecimal("0.5");
 
     public record PublishedState(boolean present, Long configurationId, Long revisionId,
-            boolean supportsInstant, int schemaVersion) {}
+            boolean supportsInstant, boolean supportsScheduled, int schemaVersion) {
+        public PublishedState(boolean present, Long configurationId, Long revisionId,
+                boolean supportsInstant, int schemaVersion) {
+            this(present, configurationId, revisionId, supportsInstant, false, schemaVersion);
+        }
+    }
 
     public record ActiveRate(long id, BigDecimal hourlyRate, BigDecimal minimumHours,
             BigDecimal commissionPercent, Object effectiveFrom) {}
@@ -46,7 +51,7 @@ public class DirectBookingFallbackPricing {
     public PublishedState publishedState(long categoryId, long taskId, Instant now) {
         List<PublishedState> rows = jdbc.query("""
                 SELECT sc.id AS configuration_id, r.id AS revision_id,
-                       r.supports_instant, r.schema_version
+                       r.supports_instant, r.supports_scheduled, r.schema_version
                 FROM service_configurations sc
                 JOIN service_configuration_revisions r ON r.id=sc.published_revision_id
                     AND r.configuration_id=sc.id AND r.state='PUBLISHED'
@@ -58,8 +63,9 @@ public class DirectBookingFallbackPricing {
                 LIMIT 1
                 """, (rs, n) -> new PublishedState(true, rs.getLong("configuration_id"),
                 rs.getLong("revision_id"), rs.getBoolean("supports_instant"),
-                rs.getInt("schema_version")), now.toString(), now.toString(), taskId, categoryId);
-        return rows.isEmpty() ? new PublishedState(false, null, null, false, 0) : rows.getFirst();
+                rs.getBoolean("supports_scheduled"), rs.getInt("schema_version")),
+                now.toString(), now.toString(), taskId, categoryId);
+        return rows.isEmpty() ? new PublishedState(false, null, null, false, false, 0) : rows.getFirst();
     }
 
     /** True when an active published configuration exists and permits instant booking. */
@@ -72,6 +78,13 @@ public class DirectBookingFallbackPricing {
      * hourly fallback pricing (category_rates + approved pricing policy + fee policy).
      */
     public boolean supportsInstantFallback(long categoryId, long taskId, Instant now) {
+        if (!hasValidPricingPolicy()) return false;
+        if (hasActivePublishedConfiguration(categoryId, taskId, now)) return false;
+        return findActiveRate(categoryId, taskId, now).isPresent();
+    }
+
+    /** Scheduled fallback is available only when no effective published configuration exists. */
+    public boolean supportsScheduledFallback(long categoryId, long taskId, Instant now) {
         if (!hasValidPricingPolicy()) return false;
         if (hasActivePublishedConfiguration(categoryId, taskId, now)) return false;
         return findActiveRate(categoryId, taskId, now).isPresent();
@@ -123,6 +136,15 @@ public class DirectBookingFallbackPricing {
     /** Synthesizes the canonical HOURLY configuration definition for fallback pricing. */
     public Optional<ObjectNode> buildFallbackDefinition(long categoryId, long taskId, Instant now) {
         if (!supportsInstantFallback(categoryId, taskId, now)) return Optional.empty();
+        return buildFallbackDefinitionFromRate(categoryId, taskId, now);
+    }
+
+    public Optional<ObjectNode> buildScheduledFallbackDefinition(long categoryId, long taskId, Instant now) {
+        if (!supportsScheduledFallback(categoryId, taskId, now)) return Optional.empty();
+        return buildFallbackDefinitionFromRate(categoryId, taskId, now);
+    }
+
+    private Optional<ObjectNode> buildFallbackDefinitionFromRate(long categoryId, long taskId, Instant now) {
         Optional<ActiveRate> rateOpt = findActiveRate(categoryId, taskId, now);
         if (rateOpt.isEmpty()) return Optional.empty();
         ActiveRate rate = rateOpt.get();
