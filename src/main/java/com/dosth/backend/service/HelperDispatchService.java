@@ -60,7 +60,8 @@ public class HelperDispatchService {
                 long booking=r.getLong(2);Instant expiry=r.getObject(5,OffsetDateTime.class).toInstant();var scheduled=r.getObject(10,OffsetDateTime.class);
                 // Keep exact Customer coordinates private before assignment while location policy is pending.
                 return new Offer(r.getLong(1),booking,r.getString(3),r.getObject(4,OffsetDateTime.class).toInstant(),expiry,r.getString(6),r.getBigDecimal(7),r.getBigDecimal(8),null,null,
-                    r.getString(9),scheduled==null?null:scheduled.toInstant(),read.tasks(booking),read.estimate(booking),"RESTRICTED_BEFORE_ASSIGNMENT",now,Math.max(0,Duration.between(now,expiry).toSeconds()));
+                    r.getString(9),scheduled==null?null:scheduled.toInstant(),read.tasks(booking),read.estimate(booking),"RESTRICTED_BEFORE_ASSIGNMENT",now,
+                    Math.max(0,Duration.between(now,expiry).toSeconds()),"SCHEDULED".equals(r.getString(9)));
             },at(now),helper,size,(long)page*size);
         return new Page<>(result,page,size,total);
     }
@@ -159,8 +160,10 @@ public class HelperDispatchService {
         }
         if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
         if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
-        if(direct)requireDirectTaskEligible(helper,b,now);
         boolean scheduledEngine=isScheduledEngine(b);
+        if(scheduledEngine&&!b.scheduledAt().isAfter(now))
+            throw new ApiException(HttpStatus.CONFLICT,"SCHEDULED_ASSIGNMENT_DEADLINE_PASSED","Scheduled assignment must be accepted before service start");
+        if(direct)requireDirectTaskEligible(helper,b,now);
         if(!scheduledEngine&&lifecycle!=null&&lifecycle.enabled()&&lifecycle.searchExpired(bookingId,now))throw new ApiException(HttpStatus.CONFLICT,"SEARCH_BUDGET_EXHAUSTED","The booking search window has ended");
         if(fanout!=null&&fanout.preparing(bookingId))throw new ApiException(HttpStatus.CONFLICT,"DISPATCH_ROUND_PREPARING","The dispatch round is still preparing offers; reconcile and retry");
         if(!eligibility.check(helper).eligible())
@@ -196,6 +199,11 @@ public class HelperDispatchService {
         bookings.event(b.id(),helper,"booking.assigned",now);
         events.emit(b.id(),helper,"booking.assigned",now);
         events.emit(b.id(),b.customerId(),"booking.assigned",now);
+        if(scheduledEngine){
+            bookings.event(b.id(),helper,"booking.scheduled_helper_committed",now);
+            events.emit(b.id(),helper,"booking.scheduled_helper_committed",now,b.assignmentGeneration());
+            events.emit(b.id(),b.customerId(),"booking.scheduled_helper_committed",now,b.assignmentGeneration());
+        }
         return bookings.find(b.id(),false);
     }
     @Transactional public OfferDecision reject(Authentication auth,long bookingId){
