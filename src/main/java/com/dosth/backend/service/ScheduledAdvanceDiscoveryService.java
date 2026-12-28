@@ -25,6 +25,7 @@ public class ScheduledAdvanceDiscoveryService {
     private final HelperEligibilityService eligibility;
     private final HelperSchedulingService schedules;
     private final HelperWorkflowEvents events;
+    private final ScheduledHelperRankingService ranking;
     private final HelperWorkflowProperties helperPolicy;
     private final ScheduledFulfilmentProperties policy;
     private final Clock clock;
@@ -33,10 +34,10 @@ public class ScheduledAdvanceDiscoveryService {
 
     public ScheduledAdvanceDiscoveryService(JdbcTemplate jdbc, HelperBookingRepository bookings,
             HelperEligibilityService eligibility, HelperSchedulingService schedules, HelperWorkflowEvents events,
-            HelperWorkflowProperties helperPolicy, ScheduledFulfilmentProperties policy,
+            ScheduledHelperRankingService ranking, HelperWorkflowProperties helperPolicy, ScheduledFulfilmentProperties policy,
             @Qualifier("helperMobileClock") Clock clock) {
         this.jdbc=jdbc; this.bookings=bookings; this.eligibility=eligibility; this.schedules=schedules;
-        this.events=events; this.helperPolicy=helperPolicy; this.policy=policy; this.clock=clock;
+        this.events=events; this.ranking=ranking; this.helperPolicy=helperPolicy; this.policy=policy; this.clock=clock;
     }
 
     @Transactional public void discover(long bookingId) {
@@ -62,8 +63,10 @@ public class ScheduledAdvanceDiscoveryService {
         var refreshed=eligibleCandidates(current,decisionTime);
         var currentEligibility=eligibility.checkAll(refreshed);
         var available=schedules.available(refreshed,current,decisionTime);
-        var selected=refreshed.stream().filter(id->currentEligibility.get(id)!=null&&currentEligibility.get(id).eligible())
-                .filter(available::contains).sorted().limit(Math.min(250,helperPolicy.batchSize())).toList();
+        var ranked=ranking.rank(refreshed.stream().filter(id->currentEligibility.get(id)!=null&&currentEligibility.get(id).eligible())
+                .filter(available::contains).toList(),current);
+        var selected=ranked.stream().limit(Math.min(250,helperPolicy.batchSize()))
+                .map(ScheduledHelperRanker.Ranked::helperId).toList();
         if (selected.isEmpty()) { retryAt(current,now); return; }
 
         Instant expires=min(now.plus(policy.offerExpiration()),current.scheduledAt());
