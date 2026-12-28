@@ -2,6 +2,7 @@ package com.dosth.backend.dynamic;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.config.ScheduledFulfilmentProperties;
 import com.dosth.backend.repository.CustomerCatalogRepository;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
@@ -23,9 +24,11 @@ public class BookingQuoteService {
  private final com.dosth.backend.promotions.PromotionalDiscounts discounts;private final DynamicBookingClock time;private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final DynamicPricingEngine pricing;private final DynamicFieldValidation fields;private final CustomerCatalogRepository catalog;
  private final DirectBookingEligibility directEligibility;
  private final DirectBookingFallbackPricing fallbackPricing;
+ private final ScheduledBookingTimePolicy scheduledTimePolicy;
  public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility){this(db,json,env,pricing,fields,catalog,time,discounts,directEligibility,null);}
  @org.springframework.beans.factory.annotation.Autowired
- public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility,DirectBookingFallbackPricing fallbackPricing){this.discounts=discounts;this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;this.directEligibility=directEligibility;this.fallbackPricing=fallbackPricing;}
+ public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility,DirectBookingFallbackPricing fallbackPricing,ScheduledFulfilmentProperties scheduledPolicy){this.discounts=discounts;this.time=time;this.db=db;this.json=json;this.env=env;this.pricing=pricing;this.fields=fields;this.catalog=catalog;this.directEligibility=directEligibility;this.fallbackPricing=fallbackPricing;this.scheduledTimePolicy=new ScheduledBookingTimePolicy(scheduledPolicy);}
+ public BookingQuoteService(JdbcTemplate db,ObjectMapper json,Environment env,DynamicPricingEngine pricing,DynamicFieldValidation fields,CustomerCatalogRepository catalog,DynamicBookingClock time,com.dosth.backend.promotions.PromotionalDiscounts discounts,DirectBookingEligibility directEligibility,DirectBookingFallbackPricing fallbackPricing){this(db,json,env,pricing,fields,catalog,time,discounts,directEligibility,fallbackPricing,new ScheduledFulfilmentProperties(false,false,Duration.ofHours(1),Duration.ofDays(7),Duration.ofMinutes(30),Duration.ofMinutes(60),Duration.ofMinutes(45),Duration.ofMinutes(10),Duration.ofMinutes(15),Duration.ofSeconds(60),Duration.ofMinutes(10),new BigDecimal("0.20"),new BigDecimal("0.40"),new BigDecimal("0.30"),new BigDecimal("0.30")));}
  private ApiException unavailable(){return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"QUOTE_POLICY_UNAPPROVED","Quote policy is not approved or configured");}
  private ApiException missing(){return new ApiException(HttpStatus.NOT_FOUND,"SERVICE_CONFIGURATION_NOT_FOUND","Published configuration unavailable");}
  @Transactional(isolation=Isolation.REPEATABLE_READ) public Quote create(long customer,Request request){
@@ -47,8 +50,7 @@ public class BookingQuoteService {
   Instant now=time.now(),expiry;try{expiry=now.plus(ttl).truncatedTo(java.time.temporal.ChronoUnit.MICROS);if(!expiry.isAfter(now))throw unavailable();}catch(DateTimeException|ArithmeticException e){throw unavailable();}
   if(request.bookingMode().equals("SCHEDULED")){
    if(!env.getProperty("dynamic.booking.scheduling-policy-approved",Boolean.class,false))throw unavailable();
-   String horizonValue=env.getProperty("dynamic.booking.scheduling-horizon");if(horizonValue==null)throw unavailable();Duration horizon;try{horizon=Duration.parse(horizonValue);}catch(IllegalArgumentException e){throw unavailable();}
-   require(!horizon.isNegative()&&!horizon.isZero()&&request.scheduledAt()!=null&&request.scheduledAt().isAfter(now)&&!request.scheduledAt().isAfter(now.plus(horizon)),"Invalid scheduled time");
+   scheduledTimePolicy.validate(request.scheduledAt(),now);
   }else require(request.scheduledAt()==null,"Instant booking must not include scheduledAt");
   var rows=db.queryForList("SELECT s.id AS configuration_id,r.* FROM service_configurations s JOIN service_configuration_revisions r ON r.id=s.published_revision_id AND r.configuration_id=s.id JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id WHERE c.id=? AND t.id=? AND c.active AND t.active AND s.active AND r.state='PUBLISHED' AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz)",category,task,now.toString(),now.toString());
   Long configurationId;Long revisionId;int schema;String model;JsonNode definition;String pricingSource;
@@ -86,6 +88,8 @@ public class BookingQuoteService {
   try{
    var context=json.readTree(q.get("context_snapshot").toString());var draft=context.path("bookingDraft");long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
    Instant now=time.now();
+    if("SCHEDULED".equals(q.get("booking_mode")))scheduledTimePolicy.validate(
+        context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null,now);
    String pricingSource=q.get("pricing_source")==null?DirectBookingFallbackPricing.SOURCE_SERVICE_CONFIGURATION:q.get("pricing_source").toString();
    Long configurationId=q.get("configuration_id")==null?null:((Number)q.get("configuration_id")).longValue();
    int schemaVersion;
