@@ -1,0 +1,107 @@
+package com.dosth.backend.catalog;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doAnswer;
+import com.dosth.backend.admin.AdminTestSupport;
+import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.dto.CustomerMobileDtos.CustomerBookingCreateRequest;
+import com.dosth.backend.dto.HelperWorkflowDtos.Booking;
+import com.dosth.backend.service.CustomerBookingService;
+import com.dosth.backend.service.HelperEligibilityService;
+import com.dosth.backend.service.HelperSchedulingService;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@TestPropertySource(properties={
+        "helper.workflows.enabled=true","helper.workflows.policy-approved=true","helper.workflows.automatic-dispatch=true",
+        "helper.workflows.radius-meters=5000","helper.workflows.radius-expansion=2","helper.workflows.batch-size=10",
+        "helper.workflows.max-attempts=3","helper.workflows.offer-timeout=60s","helper.workflows.travel-buffer=15m",
+        "helper.workflows.scheduled-lead-time=24h","helper.workflows.overtime-timeout=5m",
+        "helper.messaging.enabled=true","spring.rabbitmq.listener.simple.auto-startup=false",
+        "scheduled-fulfilment.enabled=true","scheduled-fulfilment.policy-approved=true"
+})
+class ScheduledCapacityConcurrencyIntegrationTest extends CatalogApiTestSupport {
+    @Autowired CustomerBookingService bookingService;
+    @Autowired HelperSchedulingService scheduling;
+    @Autowired PlatformTransactionManager transactionManager;
+    @MockitoSpyBean HelperEligibilityService eligibility;
+
+    private long helper(long category) {
+        long id=AdminTestSupport.createHelperUser(db,"APPROVED");
+        db.update("INSERT INTO helper_categories(helper_id,category_id) VALUES (?,?)",id,category);
+        db.update("INSERT INTO helper_service_areas(helper_id,center,radius_meters,valid_from) VALUES (?,ST_SetSRID(ST_MakePoint(85,20),4326)::geography,5000,now()-interval '1 day')",id);
+        return id;
+    }
+
+    @Test void concurrentAdmissionRespectsTheConfiguredTwentyPercentCapacityBuffer() throws Exception {
+        long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE");long category=category(true),task=task(category,true);
+        db.update("INSERT INTO category_rates(category_id,hourly_rate,minimum_hours,commission_percent,effective_from) VALUES (?,300,1,10,now()-interval '1 day')",category);
+        List<Long> helpers=new ArrayList<>();for(int i=0;i<5;i++)helpers.add(helper(category));
+        doAnswer(call->call.<java.util.Collection<Long>>getArgument(0).stream().collect(java.util.stream.Collectors.toMap(
+                id->id,id->new HelperEligibilityService.Eligibility(true,List.of())))).when(eligibility).checkAll(anyCollection());
+
+        Instant start=Instant.now().plusSeconds(2*60*60).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        var ready=new CountDownLatch(5);var release=new CountDownLatch(1);var pool=Executors.newFixedThreadPool(5);
+        var accepted=new AtomicInteger();var rejected=new AtomicInteger();var futures=new ArrayList<java.util.concurrent.Future<?>>();
+        try {
+            for(int i=0;i<5;i++)futures.add(pool.submit(()->{
+                ready.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Admission race barrier timed out");
+                try {
+                    bookingService.createBooking(customer,new CustomerBookingCreateRequest(category,List.of(task),"Capacity fixture",
+                            new BigDecimal("20"),new BigDecimal("85"),start.atOffset(ZoneOffset.UTC),BigDecimal.ONE,null));
+                    accepted.incrementAndGet();
+                } catch(ApiException expected) {if(expected.getCode().equals("SCHEDULED_CAPACITY_UNAVAILABLE"))rejected.incrementAndGet();else throw expected;}
+                return null;
+            }));
+            assertThat(ready.await(10,TimeUnit.SECONDS)).isTrue();release.countDown();
+            for(var future:futures)future.get(30,TimeUnit.SECONDS);
+        } finally {release.countDown();pool.shutdownNow();pool.awaitTermination(10,TimeUnit.SECONDS);}
+        assertThat(accepted).hasValue(4);assertThat(rejected).hasValue(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM scheduled_capacity_holds h JOIN bookings b ON b.id=h.booking_id WHERE h.status='ACTIVE' AND b.customer_id=?",Integer.class,customer)).isEqualTo(4);
+        assertThat(db.queryForObject("SELECT count(*) FROM bookings WHERE customer_id=? AND booking_type='SCHEDULED' AND scheduled_at=?",Integer.class,customer,start.atOffset(ZoneOffset.UTC))).isEqualTo(4);
+    }
+
+    @Test void overlappingFutureReservationsHaveOnlyOneConcurrentWinner() throws Exception {
+        long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE"),helper=AdminTestSupport.createHelperUser(db,"APPROVED"),category=category(true);
+        Instant start=Instant.now().plusSeconds(2*60*60).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        long first=scheduledBooking(customer,category,start),second=scheduledBooking(customer,category,start.plusSeconds(30*60));
+        var a=booking(first,customer,category,start);var b=booking(second,customer,category,start.plusSeconds(30*60));
+        var ready=new CountDownLatch(2);var release=new CountDownLatch(1);var pool=Executors.newFixedThreadPool(2);
+        var success=new AtomicInteger();var conflict=new AtomicInteger();
+        try {
+            var one=pool.submit((java.util.concurrent.Callable<Void>)()->{reserve(helper,a,ready,release,success,conflict);return null;});
+            var two=pool.submit((java.util.concurrent.Callable<Void>)()->{reserve(helper,b,ready,release,success,conflict);return null;});
+            assertThat(ready.await(10,TimeUnit.SECONDS)).isTrue();release.countDown();one.get(20,TimeUnit.SECONDS);two.get(20,TimeUnit.SECONDS);
+        } finally {release.countDown();pool.shutdownNow();pool.awaitTermination(10,TimeUnit.SECONDS);}
+        assertThat(success).hasValue(1);assertThat(conflict).hasValue(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE helper_id=? AND released_at IS NULL",Integer.class,helper)).isEqualTo(1);
+    }
+
+    private void reserve(long helper,Booking booking,CountDownLatch ready,CountDownLatch release,AtomicInteger success,AtomicInteger conflict) throws Exception {
+        ready.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Reservation race barrier timed out");
+        try {new TransactionTemplate(transactionManager).executeWithoutResult(tx->scheduling.reserve(helper,booking,Instant.now()));success.incrementAndGet();}
+        catch(ApiException expected){if(expected.getCode().equals("SCHEDULE_CONFLICT"))conflict.incrementAndGet();else throw expected;}
+    }
+    private long scheduledBooking(long customer,long category,Instant start) {
+        return db.queryForObject("INSERT INTO bookings(customer_id,category_id,booking_type,status,address_text,service_location,scheduled_at,estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,commission_percent_snapshot,estimate_amount) VALUES (?,?,'SCHEDULED','SEARCHING','Reservation race',ST_SetSRID(ST_MakePoint(85,20),4326)::geography,?,1,300,1,10,300) RETURNING id",Long.class,customer,category,start.atOffset(ZoneOffset.UTC));
+    }
+    private Booking booking(long id,long customer,long category,Instant start){
+        return new Booking(id,customer,null,category,"Reservation","SCHEDULED","SEARCHING","Reservation",20,85,start,
+                BigDecimal.ONE,new BigDecimal("300"),null,null,0,null);
+    }
+}
