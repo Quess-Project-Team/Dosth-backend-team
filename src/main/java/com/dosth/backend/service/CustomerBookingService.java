@@ -2,6 +2,8 @@ package com.dosth.backend.service;
 
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.PaymentProperties;
+import com.dosth.backend.config.ScheduledFulfilmentProperties;
+import com.dosth.backend.dynamic.ScheduledBookingTimePolicy;
 import com.dosth.backend.dto.CustomerMobileDtos.*;
 import com.dosth.backend.entity.User;
 import com.dosth.backend.entity.UserRole;
@@ -18,6 +20,7 @@ import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
@@ -32,11 +35,14 @@ public class CustomerBookingService {
     private final ObjectProvider<HelperJobService> helperJobService;
     private final ObjectProvider<HelperOvertimeService> helperOvertimeService;
     private final JdbcTemplate jdbcTemplate;
+    private final ScheduledBookingTimePolicy scheduledTimePolicy;
+    private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperDispatchService dispatch;
     @org.springframework.beans.factory.annotation.Value("${helper.workflows.automatic-dispatch:false}")
     private boolean automaticDispatch;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public CustomerBookingService(
             CustomerBookingRepository bookingRepository,
             CustomerCatalogRepository catalogRepository,
@@ -44,7 +50,9 @@ public class CustomerBookingService {
             PaymentProperties paymentProperties,
             ObjectProvider<HelperJobService> helperJobService,
             ObjectProvider<HelperOvertimeService> helperOvertimeService,
-            JdbcTemplate jdbcTemplate
+            JdbcTemplate jdbcTemplate,
+            ScheduledBookingTimePolicy scheduledTimePolicy,
+            @org.springframework.beans.factory.annotation.Qualifier("helperMobileClock") Clock clock
     ) {
         this.bookingRepository = bookingRepository;
         this.catalogRepository = catalogRepository;
@@ -53,6 +61,17 @@ public class CustomerBookingService {
         this.helperJobService = helperJobService;
         this.helperOvertimeService = helperOvertimeService;
         this.jdbcTemplate = jdbcTemplate;
+        this.scheduledTimePolicy = scheduledTimePolicy;
+        this.clock = clock;
+    }
+
+    public CustomerBookingService(CustomerBookingRepository bookingRepository,
+            CustomerCatalogRepository catalogRepository, UserRepository userRepository,
+            PaymentProperties paymentProperties, ObjectProvider<HelperJobService> helperJobService,
+            ObjectProvider<HelperOvertimeService> helperOvertimeService, JdbcTemplate jdbcTemplate) {
+        this(bookingRepository, catalogRepository, userRepository, paymentProperties, helperJobService,
+                helperOvertimeService, jdbcTemplate,
+                new ScheduledBookingTimePolicy(ScheduledFulfilmentProperties.defaults()), Clock.systemUTC());
     }
 
     @Transactional(readOnly = true)
@@ -113,9 +132,7 @@ public class CustomerBookingService {
 
         String bookingType = "INSTANT";
         if (request.scheduledAt() != null) {
-            if (request.scheduledAt().isBefore(OffsetDateTime.now())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SCHEDULE", "Scheduled time must be in the future");
-            }
+            scheduledTimePolicy.validate(request.scheduledAt().toInstant(), clock.instant());
             bookingType = "SCHEDULED";
         }
 

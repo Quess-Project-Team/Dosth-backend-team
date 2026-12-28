@@ -39,7 +39,13 @@ public class BookingConfirmationService {
    if(configurationId!=null)db.queryForList("SELECT id FROM service_configurations WHERE id=? FOR SHARE",configurationId);
    redemption.lock(context,initial.getFirst().get("pricing_model").toString());
    var row=db.queryForList("SELECT * FROM dynamic_booking_quotes WHERE id=? AND customer_id=? FOR UPDATE",request.quoteId(),customer).getFirst();
-   var quote=quotes.read(customer,request.quoteId());
+   BookingQuoteService.Quote quote;
+   try{quote=quotes.read(customer,request.quoteId());}
+   catch(ApiException error){
+    if("SCHEDULED_TIME_TOO_SOON".equals(error.getCode())||"SCHEDULED_TIME_TOO_FAR".equals(error.getCode()))
+     throw conflict("QUOTE_STALE","Scheduled time is no longer within the booking window; request a fresh quote");
+    throw error;
+   }
    JsonNode definition=json.readTree(row.get("configuration_snapshot").toString());var current=pricing.price(category,quote.pricingModel(),definition,draft);
    var expectedPrice=context.hasNonNull("offerSnapshot")?json.treeToValue(context.path("offerSnapshot").path("baseBreakdown"),DynamicPricingEngine.Price.class):quote.breakdown();
    if(!current.equals(expectedPrice))throw conflict("QUOTE_STALE","Financial policy changed; request a fresh quote");

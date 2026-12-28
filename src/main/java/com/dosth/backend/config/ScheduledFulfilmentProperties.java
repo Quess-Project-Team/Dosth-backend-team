@@ -24,6 +24,13 @@ public record ScheduledFulfilmentProperties(
         @DefaultValue("0.30") BigDecimal ratingWeight,
         @DefaultValue("0.30") BigDecimal acceptanceWeight) {
 
+    public static ScheduledFulfilmentProperties defaults() {
+        return new ScheduledFulfilmentProperties(false, false, Duration.ofHours(1), Duration.ofDays(7),
+                Duration.ofMinutes(30), Duration.ofMinutes(60), Duration.ofMinutes(45),
+                Duration.ofMinutes(10), Duration.ofMinutes(15), Duration.ofSeconds(60), Duration.ofMinutes(10),
+                new BigDecimal("0.20"), new BigDecimal("0.40"), new BigDecimal("0.30"), new BigDecimal("0.30"));
+    }
+
     public ScheduledFulfilmentProperties {
         if (minimumAdvanceTime == null || minimumAdvanceTime.isNegative() || minimumAdvanceTime.isZero()
                 || schedulingHorizon == null || schedulingHorizon.compareTo(minimumAdvanceTime) <= 0
