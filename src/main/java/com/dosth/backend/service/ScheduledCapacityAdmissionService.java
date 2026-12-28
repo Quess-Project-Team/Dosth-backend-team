@@ -4,12 +4,15 @@ import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.HelperWorkflowProperties;
 import com.dosth.backend.config.ScheduledFulfilmentProperties;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,13 +26,16 @@ public class ScheduledCapacityAdmissionService {
     private final ScheduledCapacityEstimator estimator;
     private final ScheduledFulfilmentProperties policy;
     private final HelperWorkflowProperties helperPolicy;
+    private final Clock clock;
 
     public ScheduledCapacityAdmissionService(JdbcTemplate jdbc, ScheduledCapacityEstimator estimator,
-            ScheduledFulfilmentProperties policy, HelperWorkflowProperties helperPolicy) {
+            ScheduledFulfilmentProperties policy, HelperWorkflowProperties helperPolicy,
+            @Qualifier("helperMobileClock") Clock clock) {
         this.jdbc = jdbc;
         this.estimator = estimator;
         this.policy = policy;
         this.helperPolicy = helperPolicy;
+        this.clock=clock;
     }
 
     @Transactional(propagation=Propagation.MANDATORY)
@@ -60,14 +66,20 @@ public class ScheduledCapacityAdmissionService {
     @Transactional
     public int renewDue(Instant now, int limit) {
         if (limit < 1 || limit > 500) throw new IllegalArgumentException("Invalid renewal batch size");
+        Instant renewalCutoff=now.plus(policy.renewalInterval());
         return jdbc.update("""
                 UPDATE scheduled_capacity_holds h SET expires_at=?,updated_at=?
                 FROM bookings b WHERE b.id=h.booking_id AND h.status='ACTIVE' AND h.expires_at<=?
                   AND b.booking_type='SCHEDULED' AND b.status='SEARCHING' AND b.scheduled_at>?
                   AND h.booking_id IN (SELECT x.booking_id FROM scheduled_capacity_holds x
                       WHERE x.status='ACTIVE' AND x.expires_at<=? ORDER BY x.expires_at,x.booking_id LIMIT ? FOR UPDATE SKIP LOCKED)
-                """, at(now.plus(policy.capacityHoldTtl())), at(now), at(now), at(now), at(now), limit);
+                """, at(now.plus(policy.capacityHoldTtl())), at(now), at(renewalCutoff), at(now), at(renewalCutoff), limit);
     }
+
+    /** Renews active scheduled search holds before their ten-minute expiry, including after worker restarts. */
+    @Scheduled(initialDelayString="${helper.workflows.recovery-delay-ms:10000}",fixedDelayString="${helper.workflows.recovery-delay-ms:10000}")
+    @Transactional
+    public void renewCapacityHolds(){renewDue(clock.instant(),500);}
 
     @Transactional(propagation=Propagation.MANDATORY)
     public void convertToAssignment(long bookingId,long helperId,Instant now) {

@@ -15,6 +15,9 @@ public class ScheduledFulfilmentStartupGuard {
         if (!workflows.enabled()) {
             throw new IllegalStateException("Scheduled fulfilment requires helper.workflows.enabled=true");
         }
+        if (!workflows.automaticDispatch()) {
+            throw new IllegalStateException("Scheduled fulfilment requires helper.workflows.automatic-dispatch=true for bounded retry and recovery");
+        }
         if (!environment.getProperty("helper.messaging.enabled", Boolean.class, false)) {
             throw new IllegalStateException("Scheduled fulfilment requires helper.messaging.enabled=true for durable event processing");
         }

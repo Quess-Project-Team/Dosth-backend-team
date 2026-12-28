@@ -14,6 +14,8 @@ public class BookingCancellationCleanup {
     private final JdbcTemplate jdbc;
     private final ObjectProvider<HelperWorkflowEvents> events;
     private final ObjectProvider<HelperJobOtpVault> otpVault;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
     public BookingCancellationCleanup(JdbcTemplate jdbc,ObjectProvider<HelperWorkflowEvents> events,ObjectProvider<HelperJobOtpVault> otpVault){this.jdbc=jdbc;this.events=events;this.otpVault=otpVault;}
     @Transactional(propagation=Propagation.MANDATORY)
     public void apply(long id,Instant now){
@@ -22,6 +24,8 @@ public class BookingCancellationCleanup {
         else jdbc.update("UPDATE helper_job_offers SET status='WITHDRAWN',responded_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         jdbc.update("UPDATE helper_dispatch_attempts SET status='CANCELLED' WHERE booking_id=? AND status='OPEN'",id);
         jdbc.update("UPDATE helper_booking_reservations SET released_at=? WHERE booking_id=? AND released_at IS NULL",at(now),id);
+        if(scheduledPolicy!=null&&scheduledPolicy.enabled())
+            jdbc.update("UPDATE scheduled_capacity_holds SET status='RELEASED',updated_at=? WHERE booking_id=? AND status<>'RELEASED'",at(now),id);
         jdbc.update("UPDATE helper_overtime_requests SET status='CANCELLED',decided_at=? WHERE booking_id=? AND status='PENDING'",at(now),id);
         var verifiers=jdbc.query("SELECT start_otp_hash FROM job_sessions WHERE booking_id=? AND start_otp_hash IS NOT NULL FOR UPDATE",(r,n)->r.getString(1),id);
         jdbc.update("UPDATE job_sessions SET start_otp_hash=NULL,otp_expires_at=NULL WHERE booking_id=?",id);

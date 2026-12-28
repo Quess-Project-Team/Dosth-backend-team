@@ -67,6 +67,17 @@ public class ScheduledReplacementService {
                     readiness_checked_at=COALESCE(readiness_checked_at,?),updated_at=?
                 WHERE booking_id=? AND assignment_generation=?
                 """,at(now),at(now),bookingId,expectedGeneration);
+        int hold=jdbc.update("""
+                INSERT INTO scheduled_capacity_holds(booking_id,category_id,service_location,occupied_start,occupied_end,status,expires_at)
+                SELECT b.id,b.category_id,b.service_location,r.occupied_start,r.occupied_end,'ACTIVE',?
+                FROM bookings b JOIN helper_booking_reservations r
+                  ON r.booking_id=b.id AND r.helper_id=b.helper_id AND r.assignment_generation=?
+                WHERE b.id=? AND b.booking_type='SCHEDULED'
+                ON CONFLICT(booking_id) DO UPDATE SET category_id=excluded.category_id,service_location=excluded.service_location,
+                  occupied_start=excluded.occupied_start,occupied_end=excluded.occupied_end,status='ACTIVE',
+                  expires_at=excluded.expires_at,updated_at=?
+                """,at(now.plus(policy.capacityHoldTtl())),expectedGeneration,bookingId,at(now));
+        if(hold!=1)throw new IllegalStateException("Scheduled replacement could not reacquire durable capacity protection");
         if(actorId!=null)jdbc.update("""
                 INSERT INTO booking_lifecycle_incidents(booking_id,assignment_generation,actor_user_id,incident_type,justification)
                 VALUES (?,?,?,'SCHEDULED_HELPER_CANCELLATION',?) ON CONFLICT DO NOTHING
@@ -122,6 +133,7 @@ public class ScheduledReplacementService {
                 at(now),boundedReason(reason),current.bookingId(),generation);
         jdbc.update("INSERT INTO booking_events(booking_id,event_type,occurred_at,assignment_generation) VALUES (?,'booking.no_helper',?,?)",
                 current.bookingId(),at(now),next);
+        jdbc.update("UPDATE scheduled_capacity_holds SET status='RELEASED',updated_at=? WHERE booking_id=? AND status<>'RELEASED'",at(now),current.bookingId());
         events.emit(current.bookingId(),current.customerId(),"booking.no_helper",now,next);
         org.slf4j.LoggerFactory.getLogger(getClass()).info("scheduled_replacement_closed booking={} generation={} cause={}",
                 current.bookingId(),next,reasonCode(reason));

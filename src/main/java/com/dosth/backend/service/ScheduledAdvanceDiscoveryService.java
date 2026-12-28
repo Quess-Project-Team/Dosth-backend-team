@@ -29,6 +29,7 @@ public class ScheduledAdvanceDiscoveryService {
     private final ScheduledHelperRankingService ranking;
     private final HelperMobilePresenceStore presence;
     private final HelperMobileProperties mobileProperties;
+    private final BookingCancellationCleanup cleanup;
     private final HelperWorkflowProperties helperPolicy;
     private final ScheduledFulfilmentProperties policy;
     private final Clock clock;
@@ -38,10 +39,11 @@ public class ScheduledAdvanceDiscoveryService {
     public ScheduledAdvanceDiscoveryService(JdbcTemplate jdbc, HelperBookingRepository bookings,
             HelperEligibilityService eligibility, HelperSchedulingService schedules, HelperWorkflowEvents events,
             ScheduledHelperRankingService ranking,HelperMobilePresenceStore presence,HelperMobileProperties mobileProperties,
-            HelperWorkflowProperties helperPolicy, ScheduledFulfilmentProperties policy,
+            BookingCancellationCleanup cleanup,HelperWorkflowProperties helperPolicy, ScheduledFulfilmentProperties policy,
             @Qualifier("helperMobileClock") Clock clock) {
         this.jdbc=jdbc; this.bookings=bookings; this.eligibility=eligibility; this.schedules=schedules;
         this.events=events; this.ranking=ranking;this.presence=presence;this.mobileProperties=mobileProperties;
+        this.cleanup=cleanup;
         this.helperPolicy=helperPolicy; this.policy=policy; this.clock=clock;
     }
 
@@ -163,7 +165,10 @@ public class ScheduledAdvanceDiscoveryService {
         if(next!=null)events.emit(b.id(),null,"dispatch.work",next,b.assignmentGeneration());
     }
     private void closeUnfulfilled(Booking b,Instant now) {
+        b=bookings.find(b.id(),true);
+        if(!"SEARCHING".equals(b.status())||b.scheduledAt()==null||b.scheduledAt().isAfter(now))return;
         if (lifecycle!=null&&lifecycle.enabled()) lifecycle.stopSearch(b.id(),now);
+        cleanup.apply(b.id(),now);
         int changed=jdbc.update("UPDATE bookings SET status='NO_HELPER',updated_at=? WHERE id=? AND status='SEARCHING' AND booking_type='SCHEDULED' AND scheduled_at<=?",
                 at(now),b.id(),at(now));
         if(changed==1){
