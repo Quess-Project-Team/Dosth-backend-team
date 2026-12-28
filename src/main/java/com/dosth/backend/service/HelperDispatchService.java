@@ -39,6 +39,8 @@ public class HelperDispatchService {
     private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ScheduledAdvanceDiscoveryService scheduledAdvance;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledCapacityAdmissionService scheduledCapacity;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -184,6 +186,7 @@ public class HelperDispatchService {
         Long offer=offered.id();
         schedules.reserve(helper,b,now);
         int won=jdbc.update("UPDATE bookings SET helper_id=?,status='ASSIGNED',assigned_at=?,updated_at=? WHERE id=? AND status='SEARCHING' AND helper_id IS NULL",helper,at(now),at(now),b.id());if(won!=1)throw conflict();
+        if(scheduledEngine&&scheduledCapacity!=null)scheduledCapacity.convertToAssignment(b.id(),helper,now);
         if(lifecycle!=null&&lifecycle.enabled()){
             lifecycle.stopSearch(b.id(),now);
             jdbc.update("""

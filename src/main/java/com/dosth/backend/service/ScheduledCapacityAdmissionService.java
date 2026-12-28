@@ -69,6 +69,32 @@ public class ScheduledCapacityAdmissionService {
                 """, at(now.plus(policy.capacityHoldTtl())), at(now), at(now), at(now), at(now), limit);
     }
 
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void convertToAssignment(long bookingId,long helperId,Instant now) {
+        int converted=jdbc.update("""
+                UPDATE scheduled_capacity_holds h SET status='CONVERTED',expires_at=?,updated_at=?
+                FROM bookings b JOIN helper_booking_reservations r ON r.booking_id=b.id AND r.released_at IS NULL
+                WHERE h.booking_id=b.id AND b.id=? AND b.booking_type='SCHEDULED' AND b.status='ASSIGNED'
+                  AND b.helper_id=? AND r.helper_id=? AND h.status='ACTIVE'
+                """,at(now.plus(policy.capacityHoldTtl())),at(now),bookingId,helperId,helperId);
+        if(converted==1) return;
+        int inserted=jdbc.update("""
+                INSERT INTO scheduled_capacity_holds(booking_id,category_id,service_location,occupied_start,occupied_end,status,expires_at)
+                SELECT b.id,b.category_id,b.service_location,r.occupied_start,r.occupied_end,'CONVERTED',?
+                FROM bookings b JOIN helper_booking_reservations r ON r.booking_id=b.id AND r.released_at IS NULL
+                WHERE b.id=? AND b.booking_type='SCHEDULED' AND b.status='ASSIGNED' AND b.helper_id=? AND r.helper_id=?
+                ON CONFLICT(booking_id) DO NOTHING
+                """,at(now.plus(policy.capacityHoldTtl())),bookingId,helperId,helperId);
+        if(inserted==1) return;
+        boolean alreadyConverted=Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM scheduled_capacity_holds h JOIN bookings b ON b.id=h.booking_id
+                    JOIN helper_booking_reservations r ON r.booking_id=b.id AND r.released_at IS NULL
+                    WHERE h.booking_id=? AND h.status='CONVERTED' AND b.helper_id=? AND r.helper_id=?)
+                """,Boolean.class,bookingId,helperId,helperId));
+        if(!alreadyConverted) throw new com.dosth.backend.common.exception.ApiException(HttpStatus.CONFLICT,
+                "SCHEDULED_RESERVATION_REQUIRED","A durable future reservation is required before confirming assignment");
+    }
+
     private int searchingDemand(BookingData booking, List<Long> candidates, Instant now) {
         if (candidates.isEmpty()) return 0;
         String ids = String.join(",", java.util.Collections.nCopies(candidates.size(), "?::bigint"));
