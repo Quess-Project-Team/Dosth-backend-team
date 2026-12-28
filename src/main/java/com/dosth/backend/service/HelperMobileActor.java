@@ -43,6 +43,11 @@ public class HelperMobileActor {
         return requireHelper(auth, true, write ? LockMode.UPDATE : LockMode.SHARE);
     }
 
+    /** Read-only operational checks must not request row locks from PostgreSQL. */
+    public long requireOperationalHelperReadOnly(Authentication auth) {
+        return requireHelper(auth, true, LockMode.NONE);
+    }
+
     /** Serialize starts and account changes without blocking cancellation's foreign-key checks. */
     public long requireOperationalHelperForServiceStart(Authentication auth) {
         return requireHelper(auth, true, LockMode.NO_KEY_UPDATE);

@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 
@@ -16,6 +17,7 @@ import org.springframework.test.context.TestPropertySource;
         "dynamic.booking.pricing-approved=true","dynamic.booking.scheduling-policy-approved=true",
         "dynamic.booking.confirmation-policy-approved=true"
 })
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class ScheduledFallbackConfirmationIntegrationTest extends CatalogApiTestSupport {
     @Autowired BookingQuoteService quotes;
     @Autowired BookingConfirmationService confirmations;

@@ -28,6 +28,7 @@ public abstract class CatalogApiTestSupport {
         r.add("spring.flyway.init-sqls",()->java.util.List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         r.add("catalog.storage.root",()->Path.of("target",SCHEMA,"catalog").toAbsolutePath().toString());
         r.add("kyc.storage.root",()->Path.of("target",SCHEMA,"kyc").toAbsolutePath().toString());
+        r.add("profile.storage.root",()->Path.of("target",SCHEMA,"profile-pictures").toAbsolutePath().toString());
         r.add("catalog.storage.reconciliation-enabled",()->false);r.add("catalog.storage.orphan-min-age",()->"1s");
     }
     @Autowired protected JdbcTemplate db; @Autowired protected MockMvc api; @Autowired protected ObjectMapper json; @Autowired protected JwtEncoder encoder;

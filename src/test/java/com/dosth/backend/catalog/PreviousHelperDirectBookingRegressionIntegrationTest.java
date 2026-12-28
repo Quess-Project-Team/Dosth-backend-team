@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -32,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "helper.messaging.enabled=true","spring.rabbitmq.listener.simple.auto-startup=false",
         "scheduled-fulfilment.enabled=true","scheduled-fulfilment.policy-approved=true"
 })
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class PreviousHelperDirectBookingRegressionIntegrationTest extends CatalogApiTestSupport {
     @Autowired BookingQuoteService quotes;
     @Autowired BookingConfirmationService confirmations;

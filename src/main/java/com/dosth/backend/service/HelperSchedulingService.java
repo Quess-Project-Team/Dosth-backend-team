@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import static com.dosth.backend.repository.HelperBookingRepository.at;
 
@@ -45,7 +46,7 @@ public class HelperSchedulingService {
         return windows(id);
     }
     @Transactional(readOnly=true) public boolean availabilityConfigured(Authentication auth){
-        long id=actors.requireOperationalHelper(auth,false);
+        long id=actors.requireOperationalHelperReadOnly(auth);
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT COALESCE((SELECT availability_configured FROM helper_scheduling_preferences WHERE helper_id=?),false)",Boolean.class,id));
     }
     public Instant start(Booking b,Instant now){if("SCHEDULED".equals(b.bookingType())&&b.scheduledAt()==null)throw conflict();return "SCHEDULED".equals(b.bookingType())?b.scheduledAt():now;}
@@ -95,7 +96,12 @@ public class HelperSchedulingService {
                 COALESCE(x.scheduled_at,x.assigned_at,x.created_at)+(x.estimated_hours*3600+?)*interval '1 second'>?)))
             """,Boolean.class,helper,b.id(),at(end),policy.travelBuffer().toSeconds(),at(start)));
     }
+    @Transactional(propagation=Propagation.MANDATORY)
     public void reserve(long helper,Booking booking,Instant now){
+        // Serialize reservation writers for one Helper before checking availability. The
+        // exclusion constraint remains the database backstop, while this row lock avoids
+        // concurrent speculative inserts deadlocking instead of returning a clean conflict.
+        if(jdbc.query("SELECT user_id FROM helper_profiles WHERE user_id=? FOR UPDATE",(r,n)->r.getLong(1),helper).isEmpty())throw conflict();
         if(!available(helper,booking,now))throw conflict();
         boolean replaceableReservation=policy.lifecycle().enabled()
                 ||("SCHEDULED".equals(booking.bookingType())&&scheduledPolicy!=null&&scheduledPolicy.enabled());

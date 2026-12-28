@@ -114,7 +114,7 @@ public class ScheduledCapacityAdmissionService {
 
     private int searchingDemand(BookingData booking, List<Long> candidates, Instant now) {
         if (candidates.isEmpty()) return 0;
-        String ids = String.join(",", java.util.Collections.nCopies(candidates.size(), "?::bigint"));
+        String ids = String.join(",", java.util.Collections.nCopies(candidates.size(), "(?::bigint)"));
         List<Object> args = new java.util.ArrayList<>(candidates);
         args.add(booking.id()); args.add(at(booking.occupiedEnd(helperPolicy.travelBuffer())));
         args.add(helperPolicy.travelBuffer().toSeconds()); args.add(at(booking.scheduledAt()));

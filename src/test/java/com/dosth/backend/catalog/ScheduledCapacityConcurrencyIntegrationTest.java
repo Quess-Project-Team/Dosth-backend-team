@@ -10,6 +10,7 @@ import com.dosth.backend.dto.HelperWorkflowDtos.Booking;
 import com.dosth.backend.service.CustomerBookingService;
 import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperSchedulingService;
+import com.dosth.backend.service.ScheduledCapacityAdmissionService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -21,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -35,9 +37,11 @@ import org.springframework.transaction.support.TransactionTemplate;
         "helper.messaging.enabled=true","spring.rabbitmq.listener.simple.auto-startup=false",
         "scheduled-fulfilment.enabled=true","scheduled-fulfilment.policy-approved=true"
 })
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
 class ScheduledCapacityConcurrencyIntegrationTest extends CatalogApiTestSupport {
     @Autowired CustomerBookingService bookingService;
     @Autowired HelperSchedulingService scheduling;
+    @Autowired ScheduledCapacityAdmissionService capacity;
     @Autowired PlatformTransactionManager transactionManager;
     @MockitoSpyBean HelperEligibilityService eligibility;
 
@@ -90,6 +94,30 @@ class ScheduledCapacityConcurrencyIntegrationTest extends CatalogApiTestSupport 
         } finally {release.countDown();pool.shutdownNow();pool.awaitTermination(10,TimeUnit.SECONDS);}
         assertThat(success).hasValue(1);assertThat(conflict).hasValue(1);
         assertThat(db.queryForObject("SELECT count(*) FROM helper_booking_reservations WHERE helper_id=? AND released_at IS NULL",Integer.class,helper)).isEqualTo(1);
+    }
+
+    @Test void dueSearchHoldsRenewWhileTerminalBookingsRemainUnchanged() {
+        long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE"),category=category(true);
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        Instant scheduled=now.plusSeconds(2*60*60),expiry=now.plusSeconds(60);
+        long searching=scheduledBooking(customer,category,scheduled);
+        long terminal=scheduledBooking(customer,category,scheduled.plusSeconds(30*60));
+        db.update("UPDATE bookings SET status='CANCELLED' WHERE id=?",terminal);
+        insertActiveHold(searching,expiry);insertActiveHold(terminal,expiry);
+
+        assertThat(capacity.renewDue(now,10)).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT expires_at FROM scheduled_capacity_holds WHERE booking_id=?",java.time.OffsetDateTime.class,searching).toInstant())
+                .isEqualTo(now.plusSeconds(600));
+        assertThat(db.queryForObject("SELECT expires_at FROM scheduled_capacity_holds WHERE booking_id=?",java.time.OffsetDateTime.class,terminal).toInstant())
+                .isEqualTo(expiry);
+    }
+
+    private void insertActiveHold(long booking,Instant expiresAt) {
+        db.update("""
+                INSERT INTO scheduled_capacity_holds(booking_id,category_id,service_location,occupied_start,occupied_end,status,expires_at)
+                SELECT id,category_id,service_location,scheduled_at,scheduled_at+interval '1 hour','ACTIVE',?
+                FROM bookings WHERE id=?
+                """,expiresAt.atOffset(ZoneOffset.UTC),booking);
     }
 
     private void reserve(long helper,Booking booking,CountDownLatch ready,CountDownLatch release,AtomicInteger success,AtomicInteger conflict) throws Exception {
