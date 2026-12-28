@@ -185,7 +185,7 @@ public class HelperJobService {
         if(b.status().equals("STARTED")&&b.startedAt()!=null&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND otp_verified_at IS NOT NULL AND start_otp_hash IS NULL)",Boolean.class,id)))return b;
         if(!b.status().equals("EN_ROUTE")||!hasArrivalForCurrentGeneration(id))throw conflict();
         if(strictLifecycle())requireArrival(id);
-        if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
+        ScheduledServiceStartPolicy.requireAllowed(b.bookingType(),b.scheduledAt(),now);
         otpGuard.check(actor.id(),id,false,b.assignmentGeneration());
         var rows=jdbc.queryForList("SELECT * FROM job_sessions WHERE booking_id=? FOR UPDATE",id);
         if(rows.isEmpty())throw new OtpRejected();var s=rows.getFirst();
