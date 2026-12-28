@@ -175,7 +175,7 @@ public class CustomerBookingService {
         }
 
         // request() joins this transaction; the broker sees only committed durable intent.
-        if(automaticDispatch&&dispatch!=null)dispatch.request(bookingId);
+        if(dispatch!=null&&(automaticDispatch||("SCHEDULED".equals(bookingType)&&scheduledCapacity!=null)))dispatch.request(bookingId);
         return bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BOOKING_FAILED", "Failed to retrieve created booking"));
     }

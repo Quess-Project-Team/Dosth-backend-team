@@ -32,6 +32,8 @@ public class BookingAssignmentLifecycle {
     private KycActorService administrativeActors;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.dosth.backend.config.HelperMobileProperties mobileProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
     public BookingAssignmentLifecycle(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperWorkflowActor actors,
             BookingCancellationCleanup cleanup,HelperWorkflowEvents events,HelperWorkflowProperties policy,
             HelperMobilePresenceStore presence,@Qualifier("helperMobileClock") Clock clock){
@@ -137,7 +139,8 @@ public class BookingAssignmentLifecycle {
         bookings.event(b.id(),helper,"assignment.cancelled",now);events.emit(b.id(),helper,"assignment.cancelled",now);
         cleanup.apply(b.id(),now);
         int used=jdbc.queryForObject("SELECT reassignment_count FROM bookings WHERE id=?",Integer.class,b.id());
-        boolean retry=!direct&&used<policy.lifecycle().maxReassignments()&&!searchExpired(b.id(),now);
+        boolean scheduled=scheduledPolicy!=null&&scheduledPolicy.enabled()&&b.scheduledAt()!=null;
+        boolean retry=!direct&&(scheduled?b.scheduledAt().isAfter(now):used<policy.lifecycle().maxReassignments()&&!searchExpired(b.id(),now));
         jdbc.update("""
             UPDATE bookings SET helper_id=NULL,assigned_at=NULL,assignment_generation=assignment_generation+1,
                 reassignment_count=?,status=?::booking_status,search_started_at=?,validated_arrived_at=NULL,arrived_generation=NULL,
@@ -155,11 +158,14 @@ public class BookingAssignmentLifecycle {
     }
     public boolean searchExpired(long id,Instant now){
         if(!enabled())return false;
+        if(scheduledPolicy!=null&&scheduledPolicy.enabled()&&Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND booking_type='SCHEDULED')",Boolean.class,id)))return false;
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT active_search_millis+CASE WHEN search_started_at IS NULL THEN 0 ELSE greatest(0,floor(extract(epoch FROM (?::timestamptz-search_started_at))*1000)) END>=? FROM bookings WHERE id=?",Boolean.class,at(now),policy.lifecycle().maxSearchDuration().toMillis(),id));
     }
     @Transactional public void recoverExpiredSearches(){
         if(!enabled())return;Instant now=clock.instant();
-        var ids=jdbc.queryForList("SELECT id FROM bookings WHERE status='SEARCHING' AND active_search_millis+CASE WHEN search_started_at IS NULL THEN 0 ELSE greatest(0,floor(extract(epoch FROM (?::timestamptz-search_started_at))*1000)) END>=? ORDER BY id LIMIT 50",Long.class,at(now),policy.lifecycle().maxSearchDuration().toMillis());
+        boolean scheduledEnabled=scheduledPolicy!=null&&scheduledPolicy.enabled();
+        var ids=jdbc.queryForList("SELECT id FROM bookings WHERE status='SEARCHING' AND (?=false OR booking_type<>'SCHEDULED') AND active_search_millis+CASE WHEN search_started_at IS NULL THEN 0 ELSE greatest(0,floor(extract(epoch FROM (?::timestamptz-search_started_at))*1000)) END>=? ORDER BY id LIMIT 50",Long.class,scheduledEnabled,at(now),policy.lifecycle().maxSearchDuration().toMillis());
         for(long id:ids){var b=bookings.find(id,true);if(b.status().equals("SEARCHING"))exhaustSearchIfDue(b,now);}
     }
     public void requireArrivalEvidence(long helper,long booking,Instant now){

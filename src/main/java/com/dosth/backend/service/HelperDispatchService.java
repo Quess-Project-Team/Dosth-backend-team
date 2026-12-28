@@ -35,6 +35,10 @@ public class HelperDispatchService {
     private DirectBookingEligibility directEligibility;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperAcceptanceRateService acceptanceRate;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledAdvanceDiscoveryService scheduledAdvance;
     public HelperDispatchService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperNearbyService nearby,HelperSchedulingService schedules,
             HelperMobileActor actors,HelperEligibilityService eligibility,HelperMobilePresenceStore presence,HelperWorkflowEvents events,
             HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock,HelperBookingReadSupport read){this.jdbc=jdbc;this.bookings=bookings;this.nearby=nearby;this.schedules=schedules;this.actors=actors;this.eligibility=eligibility;this.presence=presence;this.events=events;this.policy=policy;this.clock=clock;this.read=read;}
@@ -67,11 +71,18 @@ public class HelperDispatchService {
             OR EXISTS(SELECT 1 FROM outbox WHERE aggregate_type='HELPER_MOBILE' AND aggregate_id=?
                 AND event_type='dispatch.work' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED'))
             """,Boolean.class,b.id(),b.id())))return;
-        Instant now=clock.instant();Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());
+        Instant now=clock.instant();
+        if(isScheduledEngine(b)){
+            events.emit(b.id(),null,"dispatch.work",now,b.assignmentGeneration());
+            return;
+        }
+        Instant due=b.scheduledAt()==null?now:b.scheduledAt().minus(policy.scheduledLeadTime());
         events.emit(b.id(),null,"dispatch.work",due.isAfter(now)?due:now);
         org.slf4j.LoggerFactory.getLogger(getClass()).info("dispatch_initialized booking={} scheduled={} due={}",b.id(),b.scheduledAt()!=null,due.isAfter(now)?due:now);
     }
     @Transactional public void dispatch(long bookingId){
+        Booking scheduled=bookings.find(bookingId,false);
+        if(isScheduledEngine(scheduled)&&scheduledAdvance!=null){scheduledAdvance.discover(bookingId);return;}
         if(fanout!=null&&fanout.enabled()){
             if(isDirect(bookingId)){
                 Booking direct=bookings.find(bookingId,false);
@@ -119,6 +130,10 @@ public class HelperDispatchService {
         events.emit(b.id(),null,"dispatch.timeout",candidates.isEmpty()?now:expires);
     }
     @Transactional public void timeout(long bookingId){
+        if(scheduledPolicy!=null&&scheduledPolicy.enabled()&&scheduledAdvance!=null&&Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND booking_type='SCHEDULED')",Boolean.class,bookingId))){
+            scheduledAdvance.timeout(bookingId);return;
+        }
         if(acceptanceRate!=null){
             // Lock candidate helper profiles before bookings to match accept/reject lock ordering.
             var pendingHelpers=jdbc.queryForList("SELECT DISTINCT helper_id FROM helper_job_offers WHERE booking_id=? AND status='PENDING' ORDER BY helper_id",Long.class,bookingId);
@@ -145,11 +160,19 @@ public class HelperDispatchService {
         if(Objects.equals(b.helperId(),helper)&&!Set.of("SEARCHING","CANCELLED").contains(b.status())&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='ACCEPTED')",Boolean.class,b.id(),helper)))return b;
         if(!b.status().equals("SEARCHING")||b.helperId()!=null)throw new ApiException(HttpStatus.CONFLICT,"BOOKING_ALREADY_ASSIGNED","The offered booking is no longer available for assignment");
         if(direct)requireDirectTaskEligible(helper,b,now);
-        if(lifecycle!=null&&lifecycle.enabled()&&lifecycle.searchExpired(bookingId,now))throw new ApiException(HttpStatus.CONFLICT,"SEARCH_BUDGET_EXHAUSTED","The booking search window has ended");
+        boolean scheduledEngine=isScheduledEngine(b);
+        if(!scheduledEngine&&lifecycle!=null&&lifecycle.enabled()&&lifecycle.searchExpired(bookingId,now))throw new ApiException(HttpStatus.CONFLICT,"SEARCH_BUDGET_EXHAUSTED","The booking search window has ended");
         if(fanout!=null&&fanout.preparing(bookingId))throw new ApiException(HttpStatus.CONFLICT,"DISPATCH_ROUND_PREPARING","The dispatch round is still preparing offers; reconcile and retry");
-        var current=presence.read(helper,now);
-        if(!eligibility.check(helper).eligible()||!current.online()||!HelperLocationFreshness.isFresh(current.location(),now,mobileProperties))
-            throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An online approved Helper with a fresh location is required");
+        if(!eligibility.check(helper).eligible())
+            throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An approved Helper meeting current account and KYC requirements is required");
+        if(scheduledEngine){
+            if(scheduledAdvance==null||!scheduledAdvance.eligible(helper,b,now))
+                throw new ApiException(HttpStatus.CONFLICT,"SCHEDULED_HELPER_INELIGIBLE","Declared service area, availability or reservation no longer permits this future booking");
+        }else{
+            var current=presence.read(helper,now);
+            if(!current.online()||!HelperLocationFreshness.isFresh(current.location(),now,mobileProperties))
+                throw new ApiException(HttpStatus.FORBIDDEN,"HELPER_NOT_ELIGIBLE","An online approved Helper with a fresh location is required");
+        }
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_categories hc JOIN categories c ON c.id=hc.category_id WHERE helper_id=? AND category_id=? AND c.active)",Boolean.class,helper,b.categoryId())))throw conflict();
         var offered=ownOffer(helper,b.id());
         if(lifecycle!=null&&lifecycle.enabled()&&!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE id=? AND assignment_generation=?)",Boolean.class,offered.id(),b.assignmentGeneration())))throw offerUnavailable(offered,now);
@@ -189,6 +212,7 @@ public class HelperDispatchService {
     private record OwnedOffer(long id,String status,Instant expiresAt,Instant respondedAt){}
     private int nextAttempt(long booking){return jdbc.queryForObject("SELECT COALESCE(max(attempt_number),0)+1 FROM helper_dispatch_attempts WHERE booking_id=?",Integer.class,booking);}
     private boolean isDirect(long booking){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND assignment_mode='DIRECT')",Boolean.class,booking));}
+    private boolean isScheduledEngine(Booking b){return b!=null&&b.scheduledAt()!=null&&scheduledPolicy!=null&&scheduledPolicy.enabled();}
     private void dispatchDirect(Booking b){
         Instant now=clock.instant();
         var rows=jdbc.queryForList("SELECT selected_helper_id FROM bookings WHERE id=? AND assignment_mode='DIRECT'",b.id());
