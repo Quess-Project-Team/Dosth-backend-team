@@ -66,6 +66,12 @@ public class BookingQuoteService {
    configurationId=null;revisionId=null;schema=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
    require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").canConvertToInt()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
    definition=fallbackDef;model="HOURLY";pricingSource=DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK;
+  }else if(fallbackPricing!=null&&assignmentMode.equals("AUTOMATIC")&&request.bookingMode().equals("SCHEDULED")){
+   if(!env.getProperty("dynamic.booking.pricing-approved",Boolean.class,false))throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"DYNAMIC_PRICING_POLICY_UNAPPROVED","Dynamic pricing policy has not been approved");
+   var fallbackDef=fallbackPricing.buildScheduledFallbackDefinition(category,task,now).orElseThrow(this::missing);
+   configurationId=null;revisionId=null;schema=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
+   require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").canConvertToInt()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
+   definition=fallbackDef;model="HOURLY";pricingSource=DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK;
   }else throw missing();
   ObjectNode normalized=json.createObjectNode();for(String key:List.of("categoryId","taskId","schemaVersion","durationHours","quantity","packageId"))if(draft.has(key))normalized.set(key,draft.get(key).deepCopy());normalized.set("fieldValues",fields.validate(definition.path("fields"),draft.path("fieldValues")));
   var price=pricing.price(category,model,definition,normalized);require(price.totalMinor()<=999999999999L,"Amount exceeds booking and billing storage capacity");
@@ -94,7 +100,10 @@ public class BookingQuoteService {
    Long configurationId=q.get("configuration_id")==null?null:((Number)q.get("configuration_id")).longValue();
    int schemaVersion;
    if(DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK.equals(pricingSource)){
-    if(fallbackPricing==null||!fallbackPricing.supportsInstantFallback(category,task,now))throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Service configuration or fallback rate changed; create a fresh quote");
+     boolean supported="SCHEDULED".equals(q.get("booking_mode"))
+         ?fallbackPricing!=null&&fallbackPricing.supportsScheduledFallback(category,task,now)
+         :fallbackPricing!=null&&fallbackPricing.supportsInstantFallback(category,task,now);
+     if(!supported)throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Service configuration or fallback rate changed; create a fresh quote");
     schemaVersion=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
    }else{
     boolean current=Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM service_configurations s JOIN tasks t ON t.id=s.task_id JOIN categories c ON c.id=t.category_id JOIN service_configuration_revisions r ON r.id=s.published_revision_id WHERE s.id=? AND s.published_revision_id=? AND s.active AND c.active AND t.active AND t.id=? AND c.id=? AND (r.effective_from IS NULL OR r.effective_from<=?::timestamptz) AND (r.effective_until IS NULL OR r.effective_until>?::timestamptz))",Boolean.class,q.get("configuration_id"),q.get("revision_id"),task,category,now.toString(),now.toString()));

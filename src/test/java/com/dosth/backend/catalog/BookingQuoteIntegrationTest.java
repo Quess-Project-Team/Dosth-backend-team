@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@TestPropertySource(properties={"dynamic.booking.quote-policy-approved=true","dynamic.booking.quote-ttl=PT5M","dynamic.booking.pricing-approved=true","dynamic.booking.non-hourly-financial-approved=true","dynamic.booking.non-hourly-fee-percent=2","dynamic.booking.non-hourly-gst-percent-on-fee=18"})
+@TestPropertySource(properties={"dynamic.booking.quote-policy-approved=true","dynamic.booking.quote-ttl=PT5M","dynamic.booking.pricing-approved=true","dynamic.booking.scheduling-policy-approved=true","dynamic.booking.non-hourly-financial-approved=true","dynamic.booking.non-hourly-fee-percent=2","dynamic.booking.non-hourly-gst-percent-on-fee=18"})
 class BookingQuoteIntegrationTest extends CatalogApiTestSupport {
  @Autowired ServiceConfigurationManagement configs;@Autowired BookingQuoteService quotes;
  @MockitoBean DirectBookingEligibility directEligibility;
@@ -45,5 +45,14 @@ class BookingQuoteIntegrationTest extends CatalogApiTestSupport {
   assertThat(db.queryForObject("SELECT context_snapshot->>'selectedHelperId' FROM dynamic_booking_quotes WHERE id=?",String.class,id)).isEqualTo(Long.toString(selected));
   var read=quotes.read(customer,id);assertThat(read.assignmentMode()).isEqualTo("DIRECT");assertThat(read.selectedHelperId()).isEqualTo(selected);
   verify(directEligibility,times(2)).requireEligible(eq(selected),eq(ids[0]),eq(ids[1]),any(Long.class),any(BigDecimal.class),any(BigDecimal.class),any(BigDecimal.class),any(Instant.class));
+ }
+ @Test void scheduledHourlyFallbackQuotePersistsWithoutConfigurationAndRevalidatesRate() throws Exception {
+  long c=category(true),t=task(c,true);db.update("INSERT INTO category_rates(category_id,hourly_rate,minimum_hours,commission_percent,effective_from) VALUES (?,350,1.5,12,now()-interval '1 minute')",c);
+  long customer=AdminTestSupport.createCustomerUser(db,"ACTIVE");var draft=json.readTree("{\"categoryId\":"+c+",\"taskId\":"+t+",\"schemaVersion\":1,\"durationHours\":2,\"fieldValues\":{}}");
+  var created=quotes.create(customer,new BookingQuoteService.Request(draft,"SCHEDULED","Scheduled fallback address",new BigDecimal("20"),new BigDecimal("85"),Instant.now().plusSeconds(7200),null));
+  UUID id=UUID.fromString(created.quoteId());assertThat(created.pricingModel()).isEqualTo("HOURLY");assertThat(created.bookingMode()).isEqualTo("SCHEDULED");
+  assertThat(db.queryForObject("SELECT pricing_source FROM dynamic_booking_quotes WHERE id=?",String.class,id)).isEqualTo("CATEGORY_RATE_FALLBACK");
+  assertThat(db.queryForObject("SELECT configuration_id FROM dynamic_booking_quotes WHERE id=?",Long.class,id)).isNull();
+  assertThat(quotes.read(customer,id).bookingMode()).isEqualTo("SCHEDULED");
  }
 }
