@@ -18,10 +18,16 @@ public class HelperWorkflowController {
     private final HelperBookingViewService views;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingAssignmentLifecycle lifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReconfirmationService scheduledReconfirmation;
     public HelperWorkflowController(HelperDispatchService dispatch,HelperSchedulingService schedules,HelperJobService jobs,
             HelperOvertimeService overtime,HelperFeedbackService feedback,HelperDeviceService devices,HelperBookingViewService views){this.dispatch=dispatch;this.schedules=schedules;this.jobs=jobs;this.overtime=overtime;this.feedback=feedback;this.devices=devices;this.views=views;}
     @GetMapping("/helpers/me/job-requests") public ResponseEntity<Page<Offer>> offers(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(defaultValue="false")boolean actionableOnly){return ok(dispatch.offers(a,page,size,actionableOnly));}
     @PostMapping("/bookings/{id}/accept") public ResponseEntity<HelperBookingViewService.View> accept(Authentication a,@PathVariable long id){return ok(views.render(a,dispatch.accept(a,id)));}
+    @PostMapping("/bookings/{id}/reconfirmation") public ResponseEntity<ReconfirmationResult> reconfirm(Authentication a,@PathVariable long id,@Valid @RequestBody Reconfirmation r){
+        if(scheduledReconfirmation==null)throw new com.dosth.backend.common.exception.ApiException(HttpStatus.SERVICE_UNAVAILABLE,"SCHEDULED_FULFILMENT_NOT_ENABLED","Scheduled fulfilment is not active");
+        return ok(scheduledReconfirmation.respond(a,id,r.expectedGeneration(),r.available()));
+    }
     @PostMapping("/bookings/{id}/reject") public ResponseEntity<OfferDecision> reject(Authentication a,@PathVariable long id){return ok(dispatch.reject(a,id));}
     @GetMapping("/bookings/{id}") public ResponseEntity<HelperBookingViewService.View> details(Authentication a,@PathVariable long id){return ok(views.render(a,jobs.details(a,id)));}
     @GetMapping("/bookings") public ResponseEntity<Page<HelperBookingViewService.View>> list(Authentication a,@RequestParam(defaultValue="0")int page,@RequestParam(defaultValue="20")int size,@RequestParam(required=false)String state,

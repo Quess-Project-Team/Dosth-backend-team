@@ -15,6 +15,8 @@ public class HelperOutboxWorker {
     @org.springframework.beans.factory.annotation.Autowired private HelperDispatchDiagnostics diagnostics;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperFanoutService fanout;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReconfirmationService scheduledReconfirmation;
     private final HelperWorkflowMetrics metrics;
     private final JdbcTemplate jdbc;private final HelperBroker broker;private final HelperDispatchService dispatch;
     private final HelperNotificationAudience audience;private final ObjectProvider<HelperRealtimeHandler> realtime;private final ObjectMapper json;
@@ -48,6 +50,10 @@ public class HelperOutboxWorker {
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
         if(type.equals("dispatch.work")){dispatch.dispatch(booking);consumed(id);return;}
         if(type.equals("dispatch.timeout")){dispatch.timeout(booking);consumed(id);return;}
+        if(type.equals("scheduled.reconfirmation.deadline")){
+            if(scheduledReconfirmation==null)throw new IllegalStateException("Scheduled reconfirmation processing is not enabled");
+            scheduledReconfirmation.expire(booking,generation);consumed(id);return;
+        }
         if(type.equals("dispatch.fanout")||type.equals("dispatch.notify")){
             if(fanout==null||!fanout.enabled())throw new IllegalStateException("Fan-out processing is not enabled");
             if(type.equals("dispatch.fanout"))fanout.page(booking);else fanout.notifyPage(booking);

@@ -43,6 +43,11 @@ public final class HelperWorkflowDtos {
     public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record WindowPreferences(List<Window> windows,boolean availabilityConfigured){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Reconfirmation(@NotNull Boolean available,@NotNull @Min(0) Integer expectedGeneration){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ReconfirmationResult(long bookingId,int assignmentGeneration,String status,Instant respondedAt,
+            Instant responseDeadline,Instant readinessDueAt){}
     public record Start(@NotBlank @Pattern(regexp="[0-9]{6}") String code){
         @JsonCreator(mode=JsonCreator.Mode.DELEGATING)
         public static Start parse(JsonNode body){
