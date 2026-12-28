@@ -19,7 +19,8 @@ import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
-@EnableConfigurationProperties({HelperMobileProperties.class, HelperWorkflowProperties.class})
+@EnableConfigurationProperties({HelperMobileProperties.class, HelperWorkflowProperties.class,
+        ScheduledFulfilmentProperties.class})
 public class HelperMobileConfiguration {
     @Bean("helperMobileClock")
     public Clock helperMobileClock() {
