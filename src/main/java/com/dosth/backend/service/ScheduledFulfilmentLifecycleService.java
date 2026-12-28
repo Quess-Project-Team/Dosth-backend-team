@@ -17,6 +17,8 @@ public class ScheduledFulfilmentLifecycleService {
     private final JdbcTemplate jdbc;
     private final HelperWorkflowEvents events;
     private final ScheduledFulfilmentProperties policy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentMetrics metrics;
 
     public ScheduledFulfilmentLifecycleService(JdbcTemplate jdbc,HelperWorkflowEvents events,
             ScheduledFulfilmentProperties policy) {
@@ -34,6 +36,7 @@ public class ScheduledFulfilmentLifecycleService {
                 """,booking.id(),booking.assignmentGeneration(),helperId,at(booking.scheduledAt()),at(due.reminder()),
                 at(due.reconfirmationRequest()),at(due.reconfirmationDeadline()),at(due.readiness()));
         if (inserted!=1) return;
+        if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.ASSIGNMENT,ScheduledFulfilmentMetrics.Outcome.COMMITTED);
         events.emit(booking.id(),helperId,"scheduled.helper.reminder",due.reminder(),booking.assignmentGeneration());
         events.emit(booking.id(),helperId,"scheduled.reconfirmation.requested",due.reconfirmationRequest(),booking.assignmentGeneration());
         events.emit(booking.id(),null,"scheduled.reconfirmation.deadline",due.reconfirmationDeadline(),booking.assignmentGeneration());

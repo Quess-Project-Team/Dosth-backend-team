@@ -35,6 +35,8 @@ public class ScheduledAdvanceDiscoveryService {
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingAssignmentLifecycle lifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentMetrics metrics;
 
     public ScheduledAdvanceDiscoveryService(JdbcTemplate jdbc, HelperBookingRepository bookings,
             HelperEligibilityService eligibility, HelperSchedulingService schedules, HelperWorkflowEvents events,
@@ -81,7 +83,7 @@ public class ScheduledAdvanceDiscoveryService {
                 .filter(available::contains).toList(),current);
         var selected=ranked.stream().limit(Math.min(250,helperPolicy.batchSize()))
                 .map(ScheduledHelperRanker.Ranked::helperId).toList();
-        if (selected.isEmpty()) { retryAt(current,now); return; }
+        if (selected.isEmpty()) {if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.DISCOVERY,ScheduledFulfilmentMetrics.Outcome.NO_CANDIDATES);retryAt(current,now); return; }
 
         Instant expires=min(now.plus(policy.offerExpiration()),current.scheduledAt());
         int generation=current.assignmentGeneration();
@@ -98,6 +100,7 @@ public class ScheduledAdvanceDiscoveryService {
             events.emit(bookingId,helper,"dispatch.request",now,generation);
         }
         events.emit(bookingId,null,"dispatch.timeout",expires,generation);
+        if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.DISCOVERY,ScheduledFulfilmentMetrics.Outcome.OFFERS_CREATED);
         org.slf4j.LoggerFactory.getLogger(getClass()).info("scheduled_advance_offers booking={} generation={} count={} expires_at={}",
                 bookingId,generation,selected.size(),expires);
     }

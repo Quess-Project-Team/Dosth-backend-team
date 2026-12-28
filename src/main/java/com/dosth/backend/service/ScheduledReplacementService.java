@@ -29,6 +29,8 @@ public class ScheduledReplacementService {
     private final ScheduledFulfilmentProperties policy;
     private final HelperWorkflowProperties workflowPolicy;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentMetrics metrics;
 
     public ScheduledReplacementService(JdbcTemplate jdbc,HelperWorkflowEvents events,BookingCancellationCleanup cleanup,
             ScheduledFulfilmentProperties policy,HelperWorkflowProperties workflowPolicy,
@@ -101,6 +103,7 @@ public class ScheduledReplacementService {
         events.emit(bookingId,current.customerId(),"booking.reassigning",now,nextGeneration);
         Instant discovery=min(now.plus(policy.replacementDiscoveryInterval()),current.scheduledAt());
         events.emit(bookingId,null,"dispatch.work",discovery,nextGeneration);
+        if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.REPLACEMENT,ScheduledFulfilmentMetrics.Outcome.REPLACED);
         org.slf4j.LoggerFactory.getLogger(getClass()).info(
                 "scheduled_replacement_started booking={} previous_generation={} generation={} next_discovery_at={} cause={}",
                 bookingId,expectedGeneration,nextGeneration,discovery,reasonCode(reason));
@@ -135,6 +138,7 @@ public class ScheduledReplacementService {
                 current.bookingId(),at(now),next);
         jdbc.update("UPDATE scheduled_capacity_holds SET status='RELEASED',updated_at=? WHERE booking_id=? AND status<>'RELEASED'",at(now),current.bookingId());
         events.emit(current.bookingId(),current.customerId(),"booking.no_helper",now,next);
+        if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.REPLACEMENT,ScheduledFulfilmentMetrics.Outcome.NO_HELPER);
         org.slf4j.LoggerFactory.getLogger(getClass()).info("scheduled_replacement_closed booking={} generation={} cause={}",
                 current.bookingId(),next,reasonCode(reason));
         return new Result("NO_HELPER",next,null);

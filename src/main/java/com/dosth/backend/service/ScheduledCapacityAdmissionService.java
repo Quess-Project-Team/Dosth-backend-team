@@ -27,6 +27,8 @@ public class ScheduledCapacityAdmissionService {
     private final ScheduledFulfilmentProperties policy;
     private final HelperWorkflowProperties helperPolicy;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentMetrics metrics;
 
     public ScheduledCapacityAdmissionService(JdbcTemplate jdbc, ScheduledCapacityEstimator estimator,
             ScheduledFulfilmentProperties policy, HelperWorkflowProperties helperPolicy,
@@ -43,7 +45,7 @@ public class ScheduledCapacityAdmissionService {
         var beforeLock = readBooking(bookingId, false);
         if (!"SCHEDULED".equals(beforeLock.bookingType())) return;
         var initial = estimate(beforeLock, now, null);
-        if (initial.eligibleHelperIds().isEmpty()) throw unavailable();
+        if (initial.eligibleHelperIds().isEmpty()) {if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.CAPACITY,ScheduledFulfilmentMetrics.Outcome.REJECTED);throw unavailable();}
         String placeholders = String.join(",", java.util.Collections.nCopies(initial.eligibleHelperIds().size(), "?"));
         jdbc.query("SELECT user_id FROM helper_profiles WHERE user_id IN (" + placeholders + ") ORDER BY user_id FOR UPDATE",
                 (r,n)->r.getLong(1), initial.eligibleHelperIds().toArray());
@@ -52,15 +54,18 @@ public class ScheduledCapacityAdmissionService {
         if (!"SEARCHING".equals(booking.status()) || !"SCHEDULED".equals(booking.bookingType())) return;
         var capacity = estimate(booking, now, bookingId);
         if (capacity.reservableHelpers() == 0 || searchingDemand(booking, capacity.eligibleHelperIds(), now) >= capacity.reservableHelpers()) {
+            if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.CAPACITY,ScheduledFulfilmentMetrics.Outcome.REJECTED);
             throw unavailable();
         }
-        jdbc.update("""
+        int held=jdbc.update("""
                 INSERT INTO scheduled_capacity_holds(booking_id,category_id,service_location,occupied_start,occupied_end,status,expires_at)
                 SELECT id,category_id,service_location,scheduled_at,?,'ACTIVE',?
                 FROM bookings WHERE id=? AND booking_type='SCHEDULED'
                 ON CONFLICT(booking_id) DO UPDATE SET category_id=excluded.category_id,service_location=excluded.service_location,
                     occupied_start=excluded.occupied_start,occupied_end=excluded.occupied_end,status='ACTIVE',expires_at=excluded.expires_at,updated_at=?
                 """, at(capacity.occupiedEnd()), at(now.plus(policy.capacityHoldTtl())), bookingId, at(now));
+        if(held!=1)throw unavailable();
+        if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.CAPACITY,ScheduledFulfilmentMetrics.Outcome.ADMITTED);
     }
 
     @Transactional

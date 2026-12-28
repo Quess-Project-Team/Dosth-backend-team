@@ -46,6 +46,8 @@ public class ScheduledReadinessService {
     private final HelperWorkflowEvents events;
     private final Clock clock;
     private final TransactionTemplate transactions;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentMetrics metrics;
 
     public ScheduledReadinessService(JdbcTemplate jdbc,HelperBookingRepository bookings,HelperEligibilityService eligibility,
             ScheduledAdvanceDiscoveryService advance,HelperMobilePresenceStore presence,GoogleMapsClient maps,
@@ -157,6 +159,8 @@ public class ScheduledReadinessService {
                         readiness_checked_at=?,updated_at=?
                     WHERE booking_id=? AND assignment_generation=? AND readiness_status='PENDING'
                     """,outcome.status(),outcome.assessment(),distance,eta,at(now),at(now),before.bookingId(),before.generation());
+            if(changed==1&&metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.READINESS,
+                    "READY".equals(outcome.status())?ScheduledFulfilmentMetrics.Outcome.READY:ScheduledFulfilmentMetrics.Outcome.UNAVAILABLE);
             if(changed==1&&outcome.replacementRequired()&&current.scheduledAt().isAfter(now))
                 events.emit(before.bookingId(),null,"scheduled.replacement.requested",now,before.generation());
             LoggerFactory.getLogger(getClass()).info("scheduled_readiness booking={} generation={} status={} assessment={} distance_meters={} route_eta_seconds={}",

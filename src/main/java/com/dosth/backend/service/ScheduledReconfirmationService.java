@@ -21,6 +21,8 @@ public class ScheduledReconfirmationService {
     private final HelperMobileActor actors;
     private final HelperWorkflowEvents events;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentMetrics metrics;
 
     public ScheduledReconfirmationService(JdbcTemplate jdbc,HelperMobileActor actors,HelperWorkflowEvents events,
             @Qualifier("helperMobileClock") Clock clock) {
@@ -56,6 +58,8 @@ public class ScheduledReconfirmationService {
         if("MISSED".equals(state.status())||now.isAfter(state.deadline()))
             throw conflict("RECONFIRMATION_DEADLINE_PASSED","The scheduled reconfirmation deadline has passed");
         String result=available?"CONFIRMED":"UNAVAILABLE";
+        if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.RECONFIRMATION,
+                available?ScheduledFulfilmentMetrics.Outcome.CONFIRMED:ScheduledFulfilmentMetrics.Outcome.UNAVAILABLE);
         jdbc.update("UPDATE scheduled_fulfilment_assignments SET reconfirmation_status=?,reconfirmed_at=?,updated_at=? WHERE booking_id=? AND assignment_generation=? AND reconfirmation_status='PENDING'",
                 result,at(now),at(now),bookingId,expectedGeneration);
         if(available){
