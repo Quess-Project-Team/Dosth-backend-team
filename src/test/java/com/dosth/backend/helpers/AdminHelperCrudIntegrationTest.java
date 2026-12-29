@@ -168,6 +168,63 @@ class AdminHelperCrudIntegrationTest {
                 .isEqualTo("ACTIVE");
     }
 
+    @Test
+    void reactivateRestoresApprovedDeactivatedHelperPreservesStateAndEnforcesEligibility() throws Exception {
+        var fixture = HelperDirectoryFixtures.insert(jdbcTemplate);
+        Long approvedId = fixture.approvedId();
+        Long pendingId = fixture.pendingId();
+        Long adminId = insertUser("ADMIN", "ACTIVE");
+        String admin = bearer(adminId, "ADMIN");
+
+        // Deactivate then reactivate approved helper
+        mockMvc.perform(delete(url(approvedId)).header("Authorization", admin))
+                .andExpect(status().isNoContent());
+        assertThat(queryString("SELECT status::text FROM users WHERE id = ?", approvedId))
+                .isEqualTo("DEACTIVATED");
+
+        mockMvc.perform(patch(url(approvedId) + "/reactivate").header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user_id").value(approvedId))
+                .andExpect(jsonPath("$.account_status").value("ACTIVE"))
+                .andExpect(jsonPath("$.approval_status").value("APPROVED"));
+        assertThat(queryString("SELECT status::text FROM users WHERE id = ?", approvedId))
+                .isEqualTo("ACTIVE");
+        assertThat(queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", approvedId))
+                .isEqualTo("APPROVED");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_logs WHERE actor_user_id = ?
+                AND action = 'HELPER_REACTIVATED' AND entity_type = 'HELPER' AND entity_id = ?
+                """, Integer.class, adminId, approvedId)).isEqualTo(1);
+
+        // Idempotent second reactivation does not duplicate audit log
+        mockMvc.perform(patch(url(approvedId) + "/reactivate").header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.account_status").value("ACTIVE"));
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_logs WHERE actor_user_id = ?
+                AND action = 'HELPER_REACTIVATED' AND entity_type = 'HELPER' AND entity_id = ?
+                """, Integer.class, adminId, approvedId)).isEqualTo(1);
+
+        // Pending helper cannot be reactivated
+        mockMvc.perform(delete(url(pendingId)).header("Authorization", admin))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(patch(url(pendingId) + "/reactivate").header("Authorization", admin))
+                .andExpect(status().isConflict());
+        assertThat(queryString("SELECT status::text FROM users WHERE id = ?", pendingId))
+                .isEqualTo("DEACTIVATED");
+        assertThat(queryString("SELECT approval_status::text FROM helper_profiles WHERE user_id = ?", pendingId))
+                .isEqualTo("PENDING_APPROVAL");
+
+        // Nonexistent helper and authorization checks
+        mockMvc.perform(patch(url(Long.MAX_VALUE) + "/reactivate").header("Authorization", admin))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(patch(url(approvedId) + "/reactivate"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(patch(url(approvedId) + "/reactivate")
+                        .header("Authorization", bearer(approvedId, "HELPER")))
+                .andExpect(status().isForbidden());
+    }
+
     private String url(Object id) {
         return "/api/v1/admin/helpers/" + id;
     }
