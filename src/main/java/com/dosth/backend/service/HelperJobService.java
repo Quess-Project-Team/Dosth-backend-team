@@ -36,6 +36,8 @@ public class HelperJobService {
     private BookingAssignmentLifecycle lifecycle;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ScheduledReplacementService scheduledReplacement;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledAvailabilityProtection scheduledProtection;
     private final BillService bills;
     private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
@@ -200,7 +202,11 @@ public class HelperJobService {
         // Never allow an early estimated bill to become the authoritative completed bill.
         if(hasFinancialRecord(id))throw billingHold();
         if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE helper_id=? AND id<>? AND status='STARTED')",Boolean.class,actor.id(),id)))throw conflict();
-        Instant reservedEnd=now.plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).longValue()).plus(policy.travelBuffer());
+        Instant serviceEnd=now.plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600))
+                .setScale(0,java.math.RoundingMode.CEILING).longValueExact());
+        if(scheduledProtection!=null&&!scheduledProtection.available(actor.id(),id,now,serviceEnd))
+            throw new ApiException(HttpStatus.CONFLICT,"SCHEDULE_CONFLICT","The actual service start would conflict with an upcoming scheduled booking");
+        Instant reservedEnd=serviceEnd.plus(policy.travelBuffer());
         if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_booking_reservations WHERE helper_id=? AND booking_id<>? AND released_at IS NULL AND occupied_start<? AND occupied_end>?)",Boolean.class,actor.id(),id,at(reservedEnd),at(now))))throw conflict();
         jdbc.update("UPDATE helper_booking_reservations SET occupied_start=?,occupied_end=? WHERE booking_id=? AND released_at IS NULL",at(now),at(reservedEnd),id);
         jdbc.update("UPDATE job_sessions SET otp_verified_at=?,started_at=?,start_otp_hash=NULL WHERE booking_id=?",at(now),at(now),id);

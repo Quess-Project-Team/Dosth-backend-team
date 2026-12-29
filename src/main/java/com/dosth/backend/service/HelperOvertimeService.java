@@ -20,6 +20,8 @@ public class HelperOvertimeService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.dosth.backend.dynamic.DynamicFinancialSnapshot dynamic;
     private final JdbcTemplate jdbc;private final HelperWorkflowActor actors;private final HelperBookingRepository bookings;
     private final HelperWorkflowEvents events;private final HelperWorkflowProperties policy;private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledAvailabilityProtection scheduledProtection;
     public HelperOvertimeService(JdbcTemplate jdbc,HelperWorkflowActor actors,HelperBookingRepository bookings,
             HelperWorkflowEvents events,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.bookings=bookings;this.events=events;this.policy=policy;this.clock=clock;}
     @Transactional public OvertimeResult request(Authentication auth,long booking,int minutes){
@@ -56,6 +58,15 @@ public class HelperOvertimeService {
         }
         if(!b.status().equals("STARTED")||!old.status().equals("PENDING"))throw conflict();
         if(approved){
+            if(scheduledProtection!=null){
+                var occupied=jdbc.query("SELECT occupied_start,occupied_end FROM helper_booking_reservations WHERE booking_id=? AND released_at IS NULL FOR UPDATE",
+                        (r,n)->new Instant[]{r.getObject(1,OffsetDateTime.class).toInstant(),r.getObject(2,OffsetDateTime.class).toInstant()},booking);
+                if(!occupied.isEmpty()){
+                    Instant proposedServiceEnd=occupied.getFirst()[1].plusSeconds(old.minutes()*60L).minus(policy.travelBuffer());
+                    if(!scheduledProtection.available(b.helperId(),booking,occupied.getFirst()[0],proposedServiceEnd))
+                        throw new ApiException(HttpStatus.CONFLICT,"SCHEDULE_CONFLICT","The overtime extension would conflict with an upcoming scheduled booking");
+                }
+            }
             int changed=jdbc.update("""
                 UPDATE helper_booking_reservations r SET occupied_end=r.occupied_end+(?*interval '1 minute')
                 WHERE booking_id=? AND released_at IS NULL
