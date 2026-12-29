@@ -8,18 +8,23 @@ import static org.mockito.Mockito.when;
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.HelperMobileProperties;
 import com.dosth.backend.config.HelperWorkflowProperties;
+import com.dosth.backend.config.ScheduledFulfilmentProperties;
 import com.dosth.backend.dto.HelperMobileDtos.Location;
 import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperMobilePresenceStore;
+import com.dosth.backend.service.ScheduledAvailabilityProtection;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** Unit tests: no database, Redis, broker, filesystem or provider is contacted. */
 class DirectBookingEligibilityTest {
@@ -83,6 +88,48 @@ class DirectBookingEligibilityTest {
         assertCode("HELPER_UNAVAILABLE");
     }
 
+    @Test void instantDirectEligibilityEnforcesConfiguredPreServiceProtectionBuffer() {
+        Instant proposedStart = Instant.parse("2026-12-21T08:00:00Z");
+        Instant committedTenAm = Instant.parse("2026-12-21T10:00:00Z");
+        var location = new Location(20, 85, 25, proposedStart.minusSeconds(10),
+                proposedStart.minusSeconds(10), proposedStart.plusSeconds(50));
+        when(presence.read(7L, proposedStart))
+                .thenReturn(new HelperMobilePresenceStore.Presence(true, proposedStart.plusSeconds(60), location));
+        jdbc.futureScheduledStart = committedTenAm;
+
+        ReflectionTestUtils.setField(eligibility, "scheduledProtection",
+                new ScheduledAvailabilityProtection(jdbc, workflow, scheduledPolicyWithBuffer(Duration.ofMinutes(30))));
+
+        // Ends 09:00 before 10:00 committed job -> eligible
+        eligibility.requireEligible(7, 3, 11, 19, new BigDecimal("20.001"), new BigDecimal("85.001"),
+                BigDecimal.ONE, proposedStart);
+        // Ends 09:30 before 10:00 committed job with PT30M buffer -> eligible
+        eligibility.requireEligible(7, 3, 11, 19, new BigDecimal("20.001"), new BigDecimal("85.001"),
+                new BigDecimal("1.5"), proposedStart);
+        // Ends 09:45 before 10:00 committed job with PT30M buffer -> rejected
+        assertThatThrownBy(() -> eligibility.requireEligible(7, 3, 11, 19,
+                new BigDecimal("20.001"), new BigDecimal("85.001"), new BigDecimal("1.75"), proposedStart))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.getCode()).isEqualTo("HELPER_UNAVAILABLE"));
+
+        // Ends 09:30 becomes ineligible when configured pre-service buffer is raised to PT45M
+        ReflectionTestUtils.setField(eligibility, "scheduledProtection",
+                new ScheduledAvailabilityProtection(jdbc, workflow, scheduledPolicyWithBuffer(Duration.ofMinutes(45))));
+        assertThatThrownBy(() -> eligibility.requireEligible(7, 3, 11, 19,
+                new BigDecimal("20.001"), new BigDecimal("85.001"), new BigDecimal("1.5"), proposedStart))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.getCode()).isEqualTo("HELPER_UNAVAILABLE"));
+    }
+
+    private static ScheduledFulfilmentProperties scheduledPolicyWithBuffer(Duration preServiceBuffer) {
+        var defaults = ScheduledFulfilmentProperties.defaults();
+        return new ScheduledFulfilmentProperties(true, true,
+                defaults.minimumAdvanceTime(), defaults.schedulingHorizon(), defaults.readinessLeadTime(),
+                defaults.reminderLeadTime(), defaults.reconfirmationDeadlineLeadTime(),
+                defaults.offerExpiration(), defaults.discoveryRetryInterval(),
+                defaults.replacementDiscoveryInterval(), defaults.capacityHoldTtl(),
+                defaults.capacitySafetyBuffer(), defaults.availabilityWeight(),
+                defaults.ratingWeight(), defaults.acceptanceWeight(), preServiceBuffer);
+    }
+
     private void assertCode(String code) {
         assertThatThrownBy(() -> eligibility.requireEligible(7, 3, 11, 19,
                 new BigDecimal("20.001"), new BigDecimal("85.001"), BigDecimal.ONE, now))
@@ -93,6 +140,7 @@ class DirectBookingEligibilityTest {
         boolean taskEligible = true;
         boolean covered = true;
         boolean busy;
+        Instant futureScheduledStart;
         boolean taskChecked;
         boolean coverageChecked;
         boolean conflictChecked;
@@ -105,6 +153,24 @@ class DirectBookingEligibilityTest {
             else if (sql.contains("FROM bookings b WHERE b.helper_id=?")) { conflictChecked = true; value = busy; }
             else throw new AssertionError("Unexpected SQL in direct eligibility unit test");
             return type.cast(value);
+        }
+
+        @Override public <T> List<T> query(String sql, RowMapper<T> rowMapper, Object... args) {
+            if (!sql.contains("x.booking_type='SCHEDULED'")) {
+                throw new AssertionError("Unexpected SQL query in direct eligibility unit test");
+            }
+            if (futureScheduledStart == null) {
+                return List.of();
+            }
+            Instant windowStart = ((OffsetDateTime) args[args.length - 2]).toInstant();
+            Instant protectedUntil = ((OffsetDateTime) args[args.length - 1]).toInstant();
+            boolean conflict = futureScheduledStart.isAfter(windowStart) && futureScheduledStart.isBefore(protectedUntil);
+            if (conflict) {
+                return List.of();
+            }
+            @SuppressWarnings("unchecked")
+            T id = (T) args[0];
+            return List.of(id);
         }
     }
 }

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.dosth.backend.admin.AdminTestSupport;
 import com.dosth.backend.common.exception.ApiException;
+import com.dosth.backend.config.ScheduledFulfilmentProperties;
 import com.dosth.backend.dto.CustomerMobileDtos.BookingCancellationRequest;
 import com.dosth.backend.dto.HelperMobileDtos.LocationRequest;
 import com.dosth.backend.dynamic.BookingConfirmationService;
@@ -86,6 +87,7 @@ class DirectScheduledBookingIntegrationTest extends CatalogApiTestSupport {
     @Autowired CustomerBookingService customerBookings;
     @Autowired LocalKycDocumentStorage storage;
     @Autowired PlatformTransactionManager txManager;
+    @Autowired ScheduledFulfilmentProperties scheduledPolicy;
 
     private final List<Long> createdHelpers = new ArrayList<>();
     private final List<String> documentKeys = new ArrayList<>();
@@ -874,5 +876,69 @@ class DirectScheduledBookingIntegrationTest extends CatalogApiTestSupport {
                 .isEqualTo("NO_HELPER");
         assertThat(db.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id=? AND event_type='booking.no_helper'",
                 Integer.class, rB.bookingId())).isEqualTo(1);
+    }
+
+    @Test
+    void directScheduledQuoteEnforcesConfiguredPreServiceBufferOverlappingReservationAndAllowsOfflineHelper() throws Exception {
+        long[] ids = fallbackService();
+        // Offline helper (no Redis presence) covering tomorrow 07:00..16:00 UTC
+        Instant anchorDayTenAm = java.time.LocalDate.now(ZoneOffset.UTC).plusDays(1)
+                .atTime(10, 0).toInstant(ZoneOffset.UTC);
+        long offlineHelper = createHelper(ids[0], true, 20.001, 85.000, 5000,
+                Instant.now().minusSeconds(3600), null);
+        long otherCustomer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+
+        // Committed SCHEDULED job 10:00..12:00 with reservation covering 10:00..12:15
+        long committed = db.queryForObject("""
+                INSERT INTO bookings(customer_id,helper_id,category_id,booking_type,status,address_text,service_location,
+                    assigned_at,scheduled_at,estimated_hours,hourly_rate_snapshot,minimum_hours_snapshot,
+                    commission_percent_snapshot,estimate_amount)
+                VALUES (?,?,?,'SCHEDULED','ASSIGNED','Committed 10:00 slot',
+                    ST_SetSRID(ST_MakePoint(85,20),4326)::geography,?,?,2,350,1,12,700)
+                RETURNING id
+                """, Long.class, otherCustomer, offlineHelper, ids[0],
+                Instant.now().atOffset(ZoneOffset.UTC), anchorDayTenAm.atOffset(ZoneOffset.UTC));
+        db.update("""
+                INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end,assignment_generation)
+                VALUES (?,?,?,?,0)
+                """, committed, offlineHelper,
+                anchorDayTenAm.atOffset(ZoneOffset.UTC),
+                anchorDayTenAm.plusSeconds(2 * 3600 + 15 * 60).atOffset(ZoneOffset.UTC));
+
+        long customer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+        java.time.Duration configuredBuffer = scheduledPolicy.preServiceBuffer();
+
+        // Ends 09:00 before 10:00 (1h gap >= configuredBuffer) + offline helper -> Eligible
+        var draftOneHour = json.readTree("{\"categoryId\":" + ids[0] + ",\"taskId\":" + ids[1]
+                + ",\"schemaVersion\":1,\"durationHours\":1,\"fieldValues\":{}}");
+        var endsNine = quotes.create(customer, new BookingQuoteService.Request(
+                draftOneHour, "SCHEDULED", "22 Direct St", new BigDecimal("20.000"),
+                new BigDecimal("85.000"), anchorDayTenAm.minusSeconds(2 * 3600L), null, "DIRECT", offlineHelper));
+        assertThat(endsNine.selectedHelperId()).isEqualTo(offlineHelper);
+
+        // Ends 09:30 before 10:00 (30m gap), evaluated against configured buffer property
+        var exactGap = java.time.Duration.ofMinutes(30);
+        Instant startEightThirty = anchorDayTenAm.minusSeconds(90 * 60L);
+        var reqNineThirty = new BookingQuoteService.Request(
+                draftOneHour, "SCHEDULED", "22 Direct St", new BigDecimal("20.000"),
+                new BigDecimal("85.000"), startEightThirty, null, "DIRECT", offlineHelper);
+        if (exactGap.compareTo(configuredBuffer) >= 0) {
+            assertThat(quotes.create(customer, reqNineThirty).selectedHelperId()).isEqualTo(offlineHelper);
+        } else {
+            assertThatThrownBy(() -> quotes.create(customer, reqNineThirty))
+                    .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("HELPER_UNAVAILABLE"));
+        }
+
+        // Ends 09:45 before 10:00 (15m gap < configuredBuffer) -> Ineligible
+        assertThatThrownBy(() -> quotes.create(customer, new BookingQuoteService.Request(
+                draftOneHour, "SCHEDULED", "22 Direct St", new BigDecimal("20.000"),
+                new BigDecimal("85.000"), anchorDayTenAm.minusSeconds(75 * 60L), null, "DIRECT", offlineHelper)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("HELPER_UNAVAILABLE"));
+
+        // Overlaps existing 10:00..12:00 reservation -> Ineligible
+        assertThatThrownBy(() -> quotes.create(customer, new BookingQuoteService.Request(
+                draftOneHour, "SCHEDULED", "22 Direct St", new BigDecimal("20.000"),
+                new BigDecimal("85.000"), anchorDayTenAm.plusSeconds(1800L), null, "DIRECT", offlineHelper)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("HELPER_UNAVAILABLE"));
     }
 }

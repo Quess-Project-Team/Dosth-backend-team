@@ -22,15 +22,31 @@ public record ScheduledFulfilmentProperties(
         @DefaultValue("0.20") BigDecimal capacitySafetyBuffer,
         @DefaultValue("0.40") BigDecimal availabilityWeight,
         @DefaultValue("0.30") BigDecimal ratingWeight,
-        @DefaultValue("0.30") BigDecimal acceptanceWeight) {
+        @DefaultValue("0.30") BigDecimal acceptanceWeight,
+        @DefaultValue("PT30M") Duration preServiceBuffer) {
+
+    /** Compatibility constructor for existing policy fixtures and callers. */
+    public ScheduledFulfilmentProperties(boolean enabled, boolean policyApproved,
+            Duration minimumAdvanceTime, Duration schedulingHorizon, Duration readinessLeadTime,
+            Duration reminderLeadTime, Duration reconfirmationDeadlineLeadTime, Duration offerExpiration,
+            Duration discoveryRetryInterval, Duration replacementDiscoveryInterval, Duration capacityHoldTtl,
+            BigDecimal capacitySafetyBuffer, BigDecimal availabilityWeight, BigDecimal ratingWeight,
+            BigDecimal acceptanceWeight) {
+        this(enabled, policyApproved, minimumAdvanceTime, schedulingHorizon, readinessLeadTime,
+                reminderLeadTime, reconfirmationDeadlineLeadTime, offerExpiration, discoveryRetryInterval,
+                replacementDiscoveryInterval, capacityHoldTtl, capacitySafetyBuffer, availabilityWeight,
+                ratingWeight, acceptanceWeight, Duration.ofMinutes(30));
+    }
 
     public static ScheduledFulfilmentProperties defaults() {
         return new ScheduledFulfilmentProperties(false, false, Duration.ofHours(1), Duration.ofDays(7),
                 Duration.ofMinutes(30), Duration.ofMinutes(60), Duration.ofMinutes(45),
                 Duration.ofMinutes(10), Duration.ofMinutes(15), Duration.ofSeconds(60), Duration.ofMinutes(10),
-                new BigDecimal("0.20"), new BigDecimal("0.40"), new BigDecimal("0.30"), new BigDecimal("0.30"));
+                new BigDecimal("0.20"), new BigDecimal("0.40"), new BigDecimal("0.30"), new BigDecimal("0.30"),
+                Duration.ofMinutes(30));
     }
 
+    @org.springframework.boot.context.properties.bind.ConstructorBinding
     public ScheduledFulfilmentProperties {
         if (minimumAdvanceTime == null || minimumAdvanceTime.isNegative() || minimumAdvanceTime.isZero()
                 || schedulingHorizon == null || schedulingHorizon.compareTo(minimumAdvanceTime) <= 0
@@ -45,6 +61,7 @@ public record ScheduledFulfilmentProperties(
                 || replacementDiscoveryInterval == null || replacementDiscoveryInterval.isNegative()
                 || replacementDiscoveryInterval.isZero()
                 || capacityHoldTtl == null || capacityHoldTtl.isNegative() || capacityHoldTtl.isZero()
+                || preServiceBuffer == null || preServiceBuffer.compareTo(Duration.ofMinutes(30)) < 0
                 || capacitySafetyBuffer == null || capacitySafetyBuffer.signum() < 0
                 || capacitySafetyBuffer.compareTo(BigDecimal.ONE) > 0
                 || availabilityWeight == null || ratingWeight == null || acceptanceWeight == null

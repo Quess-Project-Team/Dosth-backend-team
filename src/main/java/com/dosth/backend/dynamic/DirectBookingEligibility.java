@@ -9,6 +9,7 @@ import com.dosth.backend.service.HelperEligibilityService;
 import com.dosth.backend.service.HelperLocationFreshness;
 import com.dosth.backend.service.HelperMobilePresenceStore;
 import com.dosth.backend.service.HelperSchedulingService;
+import com.dosth.backend.service.ScheduledAvailabilityProtection;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -35,6 +36,9 @@ public class DirectBookingEligibility {
     private final HelperWorkflowProperties workflow;
     private final HelperSchedulingService scheduling;
     private final ScheduledFulfilmentProperties scheduledPolicy;
+
+    @Autowired(required = false)
+    private ScheduledAvailabilityProtection scheduledProtection;
 
     public DirectBookingEligibility(JdbcTemplate jdbc, HelperEligibilityService helpers,
             HelperMobilePresenceStore presence, HelperMobileProperties mobile,
@@ -93,8 +97,11 @@ public class DirectBookingEligibility {
 
         long durationSeconds = durationHours.multiply(BigDecimal.valueOf(3600))
                 .setScale(0, RoundingMode.CEILING).longValueExact();
-        Instant end = now.plusSeconds(durationSeconds).plus(workflow.travelBuffer());
-        if (hasBusyConflict(helperId, now, end)) {
+        Instant serviceEnd = now.plusSeconds(durationSeconds);
+        Instant end = serviceEnd.plus(workflow.travelBuffer());
+        if (hasBusyConflict(helperId, now, end)
+                || scheduledProtection != null
+                        && !scheduledProtection.available(helperId, null, now, serviceEnd)) {
             throw new ApiException(HttpStatus.CONFLICT, "HELPER_UNAVAILABLE",
                     "The selected helper has a conflicting booking or reservation");
         }
