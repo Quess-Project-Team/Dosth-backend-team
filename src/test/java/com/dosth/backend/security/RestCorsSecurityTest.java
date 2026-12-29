@@ -70,6 +70,8 @@ class RestCorsSecurityTest {
             .withBean(HelperAuthService.class, () -> mock(HelperAuthService.class))
             .withBean(LoginAttemptLimiter.class, () -> mock(LoginAttemptLimiter.class))
             .withBean(UserLoginAttemptLimiter.class, () -> mock(UserLoginAttemptLimiter.class))
+            .withBean(AuthRateLimitService.class, () -> mock(AuthRateLimitService.class))
+            .withBean(ClientIpResolver.class, ClientIpResolver::new)
             .withBean(HelperEarningsAccess.class, () -> {
                 var access = mock(HelperEarningsAccess.class);
                 when(access.allowed(any())).thenReturn(true);
@@ -247,7 +249,7 @@ class RestCorsSecurityTest {
                     mvc.perform(post("/api/v1/auth/" + role + "/login").header("Origin", ORIGIN)
                                     .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"corsuser\",\"password\":\"invalid\"}"))
                             .andExpect(status().isUnauthorized()).andExpect(header().string("Access-Control-Allow-Origin", ORIGIN));
-                    verify(context.getBean(UserLoginAttemptLimiter.class)).consume(eq("corsuser"), anyString());
+                    verify(context.getBean(UserLoginAttemptLimiter.class)).consume(eq(role + "-login"), eq("corsuser"), anyString());
                 });
     }
 

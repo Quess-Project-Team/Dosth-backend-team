@@ -46,10 +46,10 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
 
     private void trackKeysFor(String username, String ip) {
         if (username != null && ip != null) {
-            keysToClean.add("user-login:user:" + sha256Hex(username + "\n" + ip));
+            keysToClean.add("dosth:auth-rl:user-login:user:" + sha256Hex(username + "\n" + ip));
         }
         if (ip != null) {
-            keysToClean.add("user-login:ip:" + ip);
+            keysToClean.add("dosth:auth-rl:user-login:ip:" + sha256Hex(ip));
         }
     }
 
@@ -139,7 +139,7 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
     }
 
     @Test
-    @DisplayName("4. Stored Redis key uses SHA-256 digest of username+IP with 'user-login:user:' prefix and does not contain raw username")
+    @DisplayName("4. Stored Redis key uses SHA-256 digest of username+IP with 'dosth:auth-rl:user-login:user:' prefix and does not contain raw username")
     void testKeyUsesSha256Digest() {
         String rawUsername = "sensitive_user_" + UUID.randomUUID();
         String ip = randomIp();
@@ -148,10 +148,11 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
         limiter.consume(rawUsername, ip);
 
         String expectedHash = sha256Hex(rawUsername + "\n" + ip);
-        String expectedKey = "user-login:user:" + expectedHash;
+        String expectedKey = "dosth:auth-rl:user-login:user:" + expectedHash;
 
         assertThat(redisTemplate.hasKey(expectedKey)).isTrue();
-        assertThat(redisTemplate.hasKey("user-login:user:" + rawUsername)).isFalse();
+        assertThat(redisTemplate.hasKey("dosth:auth-rl:user-login:user:" + rawUsername)).isFalse();
+        assertThat(redisTemplate.hasKey("dosth:auth-rl:user-login:ip:" + ip)).isFalse();
         assertThat(expectedKey).doesNotContain(rawUsername);
     }
 
@@ -160,7 +161,7 @@ class RedisUserLoginAttemptLimiterIntegrationTest {
     void testExistingCounterWithoutExpiryReceivesTtl() {
         String username = randomUsername();
         String ip = randomIp();
-        String userKey = "user-login:user:" + sha256Hex(username + "\n" + ip);
+        String userKey = "dosth:auth-rl:user-login:user:" + sha256Hex(username + "\n" + ip);
         trackKeysFor(username, ip);
 
         try {

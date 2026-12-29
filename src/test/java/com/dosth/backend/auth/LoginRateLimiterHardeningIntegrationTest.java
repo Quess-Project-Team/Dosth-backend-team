@@ -57,7 +57,7 @@ class LoginRateLimiterHardeningIntegrationTest {
     private final List<Long> createdUserIds = new ArrayList<>();
 
     private void clearRateLimitKeys() {
-        for (String pattern : List.of("admin-login:*", "user-login:*")) {
+        for (String pattern : List.of("dosth:auth-rl:*", "admin-login:*", "user-login:*")) {
             Set<String> keys = redisTemplate.keys(pattern);
             if (keys != null && !keys.isEmpty()) {
                 redisTemplate.delete(keys);
@@ -194,17 +194,17 @@ class LoginRateLimiterHardeningIntegrationTest {
     }
 
     @Test
-    @DisplayName("3. Unit verification: increment + expiry executes via single atomic Lua script per bucket (no separate expire call)")
+    @DisplayName("3. Unit verification: check-before-increment + expiry executes via single atomic Lua script across both buckets (no separate expire call)")
     void incrementAndExpiryExecutedAtomicallyViaLuaScript() {
         StringRedisTemplate mockRedis = mock(StringRedisTemplate.class);
-        when(mockRedis.execute(any(DefaultRedisScript.class), anyList(), any()))
-                .thenReturn(List.of(1L, 900L));
+        when(mockRedis.execute(any(DefaultRedisScript.class), anyList(), any(), any(), any()))
+                .thenReturn(List.of(1L, 0L));
 
         RedisUserLoginAttemptLimiter unitLimiter = new RedisUserLoginAttemptLimiter(mockRedis, 900L, 5L, 100L);
         unitLimiter.consume("alice", "10.0.0.1");
 
-        // Executed atomically for user+IP bucket and IP bucket (2 script invocations total, zero standalone expire() calls)
-        verify(mockRedis, times(2)).execute(any(DefaultRedisScript.class), anyList(), any());
+        // Executed atomically for both user+IP and IP buckets in a single Lua script invocation, zero standalone expire() calls
+        verify(mockRedis, times(1)).execute(any(DefaultRedisScript.class), anyList(), any(), any(), any());
         verify(mockRedis, org.mockito.Mockito.never()).expire(any(), any());
         assertThat(unitLimiter).isNotNull();
     }

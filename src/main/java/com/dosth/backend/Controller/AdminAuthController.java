@@ -14,13 +14,15 @@ import com.dosth.backend.dto.AdminTotpEnrollmentResponse;
 import com.dosth.backend.dto.AdminTotpEnrollmentVerifyRequest;
 import com.dosth.backend.dto.AdminTotpEnrollmentVerifyResponse;
 import com.dosth.backend.dto.AdminTotpVerifyRequest;
+import com.dosth.backend.security.ClientIpResolver;
 import com.dosth.backend.service.AdminAuthService;
+import com.dosth.backend.service.AuthInputNormalizer;
+import com.dosth.backend.service.AuthRateLimitService;
+import com.dosth.backend.service.LoginAttemptLimiter;
+import com.dosth.backend.service.RedisLoginAttemptLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-
 import java.util.Locale;
-
-import com.dosth.backend.service.LoginAttemptLimiter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -36,10 +38,19 @@ public class AdminAuthController {
 
     private final AdminAuthService adminAuthService;
     private final LoginAttemptLimiter loginAttemptLimiter;
+    private final AuthRateLimitService authRateLimitService;
+    private final ClientIpResolver clientIpResolver;
 
-    public AdminAuthController(AdminAuthService adminAuthService, LoginAttemptLimiter loginAttemptLimiter) {
+    public AdminAuthController(
+            AdminAuthService adminAuthService,
+            LoginAttemptLimiter loginAttemptLimiter,
+            AuthRateLimitService authRateLimitService,
+            ClientIpResolver clientIpResolver
+    ) {
         this.adminAuthService = adminAuthService;
         this.loginAttemptLimiter = loginAttemptLimiter;
+        this.authRateLimitService = authRateLimitService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     // Step 1: Username and password authentication.
@@ -51,8 +62,7 @@ public class AdminAuthController {
         String normalizedUsername = request.username() != null
                 ? request.username().trim().toLowerCase(Locale.ROOT)
                 : null;
-        // Behind a reverse proxy getRemoteAddr is the proxy address, and X-Forwarded-For must not be trusted unless the team configures server.forward-headers-strategy.
-        String clientIp = servletRequest.getRemoteAddr();
+        String clientIp = clientIpResolver.resolve(servletRequest);
         loginAttemptLimiter.consume(normalizedUsername, clientIp);
         AdminLoginResponse response = adminAuthService.login(request);
         loginAttemptLimiter.recordSuccess(normalizedUsername, clientIp);
@@ -62,8 +72,10 @@ public class AdminAuthController {
     // Step 2: Start TOTP enrollment.
     @PostMapping("/totp/enroll")
     public ResponseEntity<AdminTotpEnrollmentResponse> startTotpEnrollment(
-            @Valid @RequestBody AdminTotpEnrollmentRequest request
+            @Valid @RequestBody AdminTotpEnrollmentRequest request,
+            HttpServletRequest servletRequest
     ) {
+        authRateLimitService.consumeAdminMfa(clientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(
                 adminAuthService.startTotpEnrollment(request)
         );
@@ -72,8 +84,10 @@ public class AdminAuthController {
     // Step 3: Verify TOTP, activate enrollment, and retrieve initial recovery codes.
     @PostMapping("/totp/enroll/verify")
     public ResponseEntity<AdminTotpEnrollmentVerifyResponse> verifyTotpEnrollment(
-            @Valid @RequestBody AdminTotpEnrollmentVerifyRequest request
+            @Valid @RequestBody AdminTotpEnrollmentVerifyRequest request,
+            HttpServletRequest servletRequest
     ) {
+        authRateLimitService.consumeAdminMfa(clientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(
                 adminAuthService.verifyTotpEnrollment(request)
         );
@@ -82,8 +96,10 @@ public class AdminAuthController {
     // Step 4: Normal login TOTP verification.
     @PostMapping("/totp/verify")
     public ResponseEntity<AdminTokenResponse> verifyTotp(
-            @Valid @RequestBody AdminTotpVerifyRequest request
+            @Valid @RequestBody AdminTotpVerifyRequest request,
+            HttpServletRequest servletRequest
     ) {
+        authRateLimitService.consumeAdminMfa(clientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(
                 adminAuthService.verifyTotp(request)
         );
@@ -92,8 +108,10 @@ public class AdminAuthController {
     // Step 5: Normal login recovery code verification.
     @PostMapping("/recovery/verify")
     public ResponseEntity<AdminTokenResponse> verifyRecoveryCode(
-            @Valid @RequestBody AdminRecoveryCodeVerifyRequest request
+            @Valid @RequestBody AdminRecoveryCodeVerifyRequest request,
+            HttpServletRequest servletRequest
     ) {
+        authRateLimitService.consumeAdminMfa(clientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(
                 adminAuthService.verifyRecoveryCode(request)
         );
@@ -127,11 +145,12 @@ public class AdminAuthController {
             HttpServletRequest servletRequest
     ) {
         Long userId = parseAdminUserId(jwt);
+        AuthInputNormalizer.validateNewPasswordRequest(request.newPassword(), request.currentPassword());
         String limiterKey = "pwchange:" + userId;
-        String clientIp = servletRequest.getRemoteAddr();
-        loginAttemptLimiter.consume(limiterKey, clientIp);
+        String clientIp = clientIpResolver.resolve(servletRequest);
+        loginAttemptLimiter.consume(RedisLoginAttemptLimiter.SURFACE_ADMIN_PWCHANGE, limiterKey, clientIp);
         AdminTokenResponse response = adminAuthService.changePassword(userId, request);
-        loginAttemptLimiter.recordSuccess(limiterKey, clientIp);
+        loginAttemptLimiter.recordSuccess(RedisLoginAttemptLimiter.SURFACE_ADMIN_PWCHANGE, limiterKey, clientIp);
         return ResponseEntity.ok(response);
     }
 

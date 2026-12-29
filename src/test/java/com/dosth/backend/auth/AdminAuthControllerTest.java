@@ -14,8 +14,10 @@ import com.dosth.backend.dto.AdminTotpEnrollmentVerifyRequest;
 import com.dosth.backend.dto.AdminTotpEnrollmentVerifyResponse;
 import com.dosth.backend.dto.AdminTotpVerifyRequest;
 import com.dosth.backend.service.AdminAuthService;
+import com.dosth.backend.service.AuthRateLimitService;
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -40,6 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dosth.backend.security.ClientIpResolver;
 import com.dosth.backend.service.LoginAttemptLimiter;
 import com.dosth.backend.security.LoginRateLimitExceededException;
 
@@ -55,6 +58,17 @@ class AdminAuthControllerTest {
 
     @MockitoBean
     private LoginAttemptLimiter loginAttemptLimiter;
+
+    @MockitoBean
+    private AuthRateLimitService authRateLimitService;
+
+    @MockitoBean
+    private ClientIpResolver clientIpResolver;
+
+    @BeforeEach
+    void stubClientIp() {
+        when(clientIpResolver.resolve(any())).thenReturn("127.0.0.1");
+    }
 
     @Test
     @DisplayName("1. POST /refresh returns 200 with new tokens")
@@ -368,5 +382,7 @@ class AdminAuthControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.fieldErrors[?(@.field == 'totpCode')].message").exists());
+
+        verify(loginAttemptLimiter, never()).consume(any(), any(), any());
     }
 }

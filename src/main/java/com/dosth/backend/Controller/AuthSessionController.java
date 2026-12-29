@@ -4,8 +4,11 @@ import com.dosth.backend.dto.LogoutRequest;
 import com.dosth.backend.dto.RefreshTokenRequest;
 import com.dosth.backend.dto.UserAuthResponse;
 import com.dosth.backend.dto.UserSummaryResponse;
+import com.dosth.backend.security.ClientIpResolver;
+import com.dosth.backend.service.AuthRateLimitService;
 import com.dosth.backend.service.UserAccountService;
 import com.dosth.backend.service.UserTokenService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,19 +25,27 @@ public class AuthSessionController {
 
     private final UserTokenService userTokenService;
     private final UserAccountService userAccountService;
+    private final AuthRateLimitService authRateLimitService;
+    private final ClientIpResolver clientIpResolver;
 
     public AuthSessionController(
             UserTokenService userTokenService,
-            UserAccountService userAccountService
+            UserAccountService userAccountService,
+            AuthRateLimitService authRateLimitService,
+            ClientIpResolver clientIpResolver
     ) {
         this.userTokenService = userTokenService;
         this.userAccountService = userAccountService;
+        this.authRateLimitService = authRateLimitService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @PostMapping("/refresh")
     public ResponseEntity<UserAuthResponse> refresh(
-            @Valid @RequestBody RefreshTokenRequest request
+            @Valid @RequestBody RefreshTokenRequest request,
+            HttpServletRequest servletRequest
     ) {
+        authRateLimitService.consumeRefresh(clientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(userTokenService.rotateRefreshToken(request.refreshToken()));
     }
 

@@ -50,6 +50,9 @@ spring:
 server:
   port: 8080
   forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
+  tomcat:
+    remoteip:
+      internal-proxies: ${SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES:}
 
 management:
   endpoints:
@@ -94,6 +97,30 @@ user-auth:
     window-seconds: 900
     max-attempts-per-username: 5
     max-attempts-per-ip: 100
+    customer:
+      max-attempts-per-ip: ${USER_AUTH_CUSTOMER_MAX_ATTEMPTS_PER_IP:${user-auth.login.max-attempts-per-ip}}
+    helper:
+      max-attempts-per-ip: ${USER_AUTH_HELPER_MAX_ATTEMPTS_PER_IP:${user-auth.login.max-attempts-per-ip}}
+
+auth:
+  rate-limit:
+    admin-pwchange:
+      window-seconds: ${admin.login.window-seconds}
+      max-attempts-per-username: ${admin.login.max-attempts-per-username}
+      max-attempts-per-ip: ${admin.login.max-attempts-per-ip}
+    register:
+      window-seconds: ${AUTH_RATE_LIMIT_REGISTER_WINDOW_SECONDS:3600}
+      max-attempts-per-ip: ${AUTH_RATE_LIMIT_REGISTER_MAX_ATTEMPTS_PER_IP:10}
+      customer:
+        max-attempts-per-ip: ${auth.rate-limit.register.max-attempts-per-ip}
+      helper:
+        max-attempts-per-ip: ${auth.rate-limit.register.max-attempts-per-ip}
+    refresh:
+      window-seconds: ${AUTH_RATE_LIMIT_REFRESH_WINDOW_SECONDS:900}
+      max-attempts-per-ip: ${AUTH_RATE_LIMIT_REFRESH_MAX_ATTEMPTS_PER_IP:60}
+    admin-mfa:
+      window-seconds: ${AUTH_RATE_LIMIT_ADMIN_MFA_WINDOW_SECONDS:900}
+      max-attempts-per-ip: ${AUTH_RATE_LIMIT_ADMIN_MFA_MAX_ATTEMPTS_PER_IP:10}
 
 google:
   maps:

@@ -119,7 +119,9 @@ public class GlobalExceptionHandler {
         ResponseEntity<ApiError> response = buildError(
             HttpStatus.TOO_MANY_REQUESTS,
             "TOO_MANY_REQUESTS",
-            "Too many login attempts. Try again later.",
+            ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : "Too many login attempts. Try again later.",
             request
         );
 

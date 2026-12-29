@@ -54,9 +54,11 @@ class RejectedHelperAuthIntegrationTest {
     private final List<Long> createdCategoryIds = new ArrayList<>();
 
     private void clearRateLimitKeys() {
-        Set<String> keys = redisTemplate.keys("user-login:*");
-        if (keys != null && !keys.isEmpty()) {
-            redisTemplate.delete(keys);
+        for (String pattern : List.of("dosth:auth-rl:*", "user-login:*")) {
+            Set<String> keys = redisTemplate.keys(pattern);
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
         }
     }
 
