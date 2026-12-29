@@ -37,10 +37,28 @@ public final class HelperWorkflowDtos {
             String category,BigDecimal estimatedHours,BigDecimal estimateAmount,Double latitude,Double longitude,
             String bookingType,Instant scheduledAt,List<com.dosth.backend.service.HelperBookingReadSupport.Task> tasks,
             com.dosth.backend.service.HelperBookingReadSupport.PricePreview pricePreview,
-            String locationVisibility,Instant serverTime,long expiresInSeconds){}
+            String locationVisibility,Instant serverTime,long expiresInSeconds,boolean futureCommitmentRequired){}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Window(@NotNull Instant startsAt,@NotNull Instant endsAt,@NotBlank String zoneId){}
     public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record WindowPreferences(List<Window> windows,boolean availabilityConfigured){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ServiceAreaPreference(
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @NotNull @Min(250) @Max(100000) Integer radiusMeters,
+            @NotNull Instant validFrom,Instant validUntil,@NotNull Boolean active) {}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ServiceAreas(@NotNull @Size(max=100) List<@NotNull @Valid ServiceAreaPreference> areas) {}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ServiceAreaView(long id,double latitude,double longitude,int radiusMeters,Instant validFrom,
+            Instant validUntil,boolean active) {}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Reconfirmation(@NotNull Boolean available,@NotNull @Min(0) Integer expectedGeneration){}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ReconfirmationResult(long bookingId,int assignmentGeneration,String status,Instant respondedAt,
+            Instant responseDeadline,Instant readinessDueAt){}
     public record Start(@NotBlank @Pattern(regexp="[0-9]{6}") String code){
         @JsonCreator(mode=JsonCreator.Mode.DELEGATING)
         public static Start parse(JsonNode body){

@@ -34,6 +34,8 @@ public class HelperJobService {
     private BookingCancellationCleanup cancellationCleanup;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingAssignmentLifecycle lifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReplacementService scheduledReplacement;
     private final BillService bills;
     private final org.springframework.beans.factory.ObjectProvider<HelperJobOtpDelivery> otpDelivery;
     private final SecureRandom random=new SecureRandom();
@@ -183,7 +185,7 @@ public class HelperJobService {
         if(b.status().equals("STARTED")&&b.startedAt()!=null&&Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM job_sessions WHERE booking_id=? AND otp_verified_at IS NOT NULL AND start_otp_hash IS NULL)",Boolean.class,id)))return b;
         if(!b.status().equals("EN_ROUTE")||!hasArrivalForCurrentGeneration(id))throw conflict();
         if(strictLifecycle())requireArrival(id);
-        if(b.scheduledAt()!=null&&now.isBefore(b.scheduledAt()))throw conflict();
+        ScheduledServiceStartPolicy.requireAllowed(b.bookingType(),b.scheduledAt(),now);
         otpGuard.check(actor.id(),id,false,b.assignmentGeneration());
         var rows=jdbc.queryForList("SELECT * FROM job_sessions WHERE booking_id=? FOR UPDATE",id);
         if(rows.isEmpty())throw new OtpRejected();var s=rows.getFirst();
@@ -226,12 +228,20 @@ public class HelperJobService {
         if(lifecycle!=null&&lifecycle.enabled()){lifecycle.cancel(auth,id,reason,null,"NORMAL");return bookings.find(id,false);}
         var actor=actors.participant(auth,true);var b=bookings.owned(actor,id,true);
         if(reason==null||reason.isBlank()||reason.length()>500)throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_REASON","A cancellation reason is required");
+        Instant now=clock.instant();
+        if(actor.role().equals("HELPER")&&"SCHEDULED".equals(b.bookingType())&&b.scheduledAt()!=null&&b.scheduledAt().isAfter(now)
+                &&Set.of("ASSIGNED","EN_ROUTE").contains(b.status())&&scheduledReplacement!=null){
+            if(hasFinancialRecord(id)||hasCancellationLedger(id)||hasStartedSession(id))
+                throw new ApiException(HttpStatus.CONFLICT,"CANCELLATION_POLICY_REQUIRED","Booking state or financial records do not permit cancellation");
+            scheduledReplacement.replaceCurrent(id,b.assignmentGeneration(),reason.trim(),actor.id());
+            return bookings.find(id,false);
+        }
         if(b.status().equals("CANCELLED"))return b;
         boolean customerSearching=actor.role().equals("CUSTOMER")&&b.status().equals("SEARCHING");
         boolean assignedHelper=actor.role().equals("HELPER")&&b.status().equals("ASSIGNED");
         if(!(customerSearching||assignedHelper)||hasFinancialRecord(id)||hasCancellationLedger(id)||hasStartedSession(id))
             throw new ApiException(HttpStatus.CONFLICT,"CANCELLATION_POLICY_REQUIRED","Booking state or financial records do not permit cancellation");
-        Instant now=clock.instant();jdbc.update("INSERT INTO cancellations(booking_id,cancelled_by,reason,cancelled_at) VALUES (?,?,?,?)",id,actor.id(),reason.trim(),at(now));
+        jdbc.update("INSERT INTO cancellations(booking_id,cancelled_by,reason,cancelled_at) VALUES (?,?,?,?)",id,actor.id(),reason.trim(),at(now));
         bookings.transition(id,b.status(),"CANCELLED",now);
         cancellationCleanup.apply(id,now);
         record(b,actor.id(),"booking.cancelled",now);return bookings.find(id,false);

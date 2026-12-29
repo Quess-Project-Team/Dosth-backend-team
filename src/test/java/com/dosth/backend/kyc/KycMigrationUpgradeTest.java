@@ -58,9 +58,11 @@ class KycMigrationUpgradeTest {
                 "legacy.png","a".repeat(64));
         }
 
-        var migration=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().migrate();
+        var flyway=Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).target("29").load();
+        var migration=flyway.migrate();
 
         assertThat(migration.migrationsExecuted).isEqualTo(1);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("29");
         assertThat(jdbc.queryForObject("SELECT profile_photo_required FROM helper_kyc_applications WHERE helper_id=?",Boolean.class,id)).isFalse();
         assertThat(jdbc.queryForObject("SELECT status FROM helper_kyc_applications WHERE helper_id=?",String.class,id)).isEqualTo("SUBMITTED");
         assertThat(jdbc.queryForObject("SELECT photo_object_key FROM helper_profiles WHERE user_id=?",String.class,id)).isEqualTo("helpers/legacy/photo.png");

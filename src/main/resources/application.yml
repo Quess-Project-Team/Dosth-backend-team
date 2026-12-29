@@ -104,6 +104,23 @@ google:
     daily-budget-per-api: 90
     requests-per-user-per-minute: 20
 
+scheduled-fulfilment:
+  enabled: ${SCHEDULED_FULFILMENT_ENABLED:false}
+  policy-approved: ${SCHEDULED_FULFILMENT_POLICY_APPROVED:false}
+  minimum-advance-time: ${SCHEDULED_FULFILMENT_MINIMUM_ADVANCE_TIME:PT1H}
+  scheduling-horizon: ${SCHEDULED_FULFILMENT_SCHEDULING_HORIZON:P7D}
+  readiness-lead-time: ${SCHEDULED_FULFILMENT_READINESS_LEAD_TIME:PT30M}
+  reminder-lead-time: ${SCHEDULED_FULFILMENT_REMINDER_LEAD_TIME:PT60M}
+  reconfirmation-deadline-lead-time: ${SCHEDULED_FULFILMENT_RECONFIRMATION_DEADLINE_LEAD_TIME:PT45M}
+  offer-expiration: ${SCHEDULED_FULFILMENT_OFFER_EXPIRATION:PT10M}
+  discovery-retry-interval: ${SCHEDULED_FULFILMENT_DISCOVERY_RETRY_INTERVAL:PT15M}
+  replacement-discovery-interval: ${SCHEDULED_FULFILMENT_REPLACEMENT_DISCOVERY_INTERVAL:PT60S}
+  capacity-hold-ttl: ${SCHEDULED_FULFILMENT_CAPACITY_HOLD_TTL:PT10M}
+  capacity-safety-buffer: ${SCHEDULED_FULFILMENT_CAPACITY_SAFETY_BUFFER:0.20}
+  availability-weight: ${SCHEDULED_FULFILMENT_AVAILABILITY_WEIGHT:0.40}
+  rating-weight: ${SCHEDULED_FULFILMENT_RATING_WEIGHT:0.30}
+  acceptance-weight: ${SCHEDULED_FULFILMENT_ACCEPTANCE_WEIGHT:0.30}
+
 payment:
   gateway:
     provider: ${PAYMENT_GATEWAY_PROVIDER:mock}

@@ -57,6 +57,33 @@ class DirectBookingFallbackPricingTest {
     }
 
     @Test
+    void enablesScheduledHourlyFallbackWhenNoPublishedConfigurationExists() {
+        StubJdbc jdbc = new StubJdbc();
+        jdbc.published = null;
+        jdbc.rate = new DirectBookingFallbackPricing.ActiveRate(5L, new BigDecimal("350.00"),
+                new BigDecimal("1.5"), new BigDecimal("12.00"), NOW);
+        DirectBookingFallbackPricing pricing = new DirectBookingFallbackPricing(jdbc, approvedEnv(), payment("INR"), json);
+
+        assertThat(pricing.supportsScheduledFallback(3, 11, NOW)).isTrue();
+        ObjectNode def = pricing.buildScheduledFallbackDefinition(3, 11, NOW).orElseThrow();
+        validator.validate("HOURLY", def);
+        assertThat(def.path("currency").asText()).isEqualTo("INR");
+        assertThat(def.path("duration").path("minimum").decimalValue()).isEqualByComparingTo("1.5");
+    }
+
+    @Test
+    void activePublishedConfigurationPreventsScheduledFallbackWhenSchedulingIsDisabled() {
+        StubJdbc jdbc = new StubJdbc();
+        jdbc.published = new DirectBookingFallbackPricing.PublishedState(true, 10L, 20L, true, false, 2);
+        jdbc.rate = new DirectBookingFallbackPricing.ActiveRate(5L, new BigDecimal("350.00"),
+                new BigDecimal("1.5"), new BigDecimal("12.00"), NOW);
+        DirectBookingFallbackPricing pricing = new DirectBookingFallbackPricing(jdbc, approvedEnv(), payment("INR"), json);
+
+        assertThat(pricing.supportsScheduledFallback(3, 11, NOW)).isFalse();
+        assertThat(pricing.buildScheduledFallbackDefinition(3, 11, NOW)).isEmpty();
+    }
+
+    @Test
     void adjustsStepForNonHalfHourMinimumAndStillPassesValidator() {
         StubJdbc jdbc = new StubJdbc();
         jdbc.rate = new DirectBookingFallbackPricing.ActiveRate(5L, new BigDecimal("350.00"),

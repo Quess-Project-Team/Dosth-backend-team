@@ -316,6 +316,19 @@ class HelperWorkflowIntegrationTest {
         assertThat(race(()->dispatch.accept(auth(h,"HELPER"),b1),()->dispatch.accept(auth(h,"HELPER"),b2))).containsExactlyInAnyOrder(true,false);
         assertThatThrownBy(()->schedules.save(auth(h,"HELPER"),List.of())).isInstanceOf(ApiException.class);
     }
+    @Test void unsetAvailabilityIsOptionalWhileAnEmptySavedScheduleMeansUnavailable()throws Exception{
+        long h=helper(20,85);Instant start=Instant.now().plusSeconds(7200);long id=booking(start);
+        var future=new Booking(id,customer,h,category,"Synthetic","SCHEDULED","SEARCHING","Synthetic address",20,85,
+                start,java.math.BigDecimal.valueOf(2),java.math.BigDecimal.valueOf(300),null,null,0);
+        assertThat(schedules.availabilityConfigured(auth(h,"HELPER"))).isFalse();
+        assertThat(schedules.available(h,future,Instant.now())).isTrue();
+        schedules.save(auth(h,"HELPER"),List.of());
+        assertThat(schedules.availabilityConfigured(auth(h,"HELPER"))).isTrue();
+        assertThat(schedules.available(h,future,Instant.now())).isFalse();
+        mvc.perform(get("/api/v1/helpers/me/availability-windows").header("Authorization","Bearer "+token(h,"HELPER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availability_configured").value(true))
+                .andExpect(jsonPath("$.windows").isEmpty());
+    }
     @Test void databaseConstraintRejectsOverlapEvenOutsideApplicationLocks(){
         long h=helper(20,85),a=booking(null),b=booking(null);Instant now=Instant.now();
         jdbc.update("INSERT INTO helper_booking_reservations VALUES (?,?,?,?,NULL)",a,h,at(now),at(now.plusSeconds(3600)));

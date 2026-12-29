@@ -45,6 +45,7 @@ public class HelperWorkflowConfiguration {
             UrlBasedCorsConfigurationSource corsConfigurationSource)throws Exception{
         // Exact scoped routes; the existing shared Bill and Payment security chains retain ownership.
         http.securityMatcher("/api/v1/helpers/me/job-requests","/api/v1/helpers/me/availability-windows","/api/v1/helpers/events",
+            "/api/v1/bookings/{id}/reconfirmation",
             "/api/v1/bookings","/api/v1/bookings/{id}","/api/v1/bookings/{id}/accept","/api/v1/bookings/{id}/reject",
             "/api/v1/bookings/{id}/en-route","/api/v1/bookings/{id}/arrived","/api/v1/bookings/{id}/cancel","/api/v1/bookings/{id}/assignment-cancellations","/api/v1/bookings/{id}/support-termination-requests",
             "/api/v1/bookings/{id}/start","/api/v1/bookings/{id}/complete","/api/v1/bookings/{id}/overtime-requests",
@@ -53,7 +54,7 @@ public class HelperWorkflowConfiguration {
             .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable)
             .sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a->a
-                .requestMatchers("/api/v1/helpers/**","/api/v1/bookings/{id}/accept","/api/v1/bookings/{id}/reject",
+                .requestMatchers("/api/v1/helpers/**","/api/v1/bookings/{id}/accept","/api/v1/bookings/{id}/reject","/api/v1/bookings/{id}/reconfirmation",
                     "/api/v1/bookings/{id}/en-route","/api/v1/bookings/{id}/arrived","/api/v1/bookings/{id}/start",
                     "/api/v1/bookings/{id}/complete","/api/v1/bookings/{id}/overtime-requests").hasRole("HELPER")
                 .anyRequest().hasAnyRole("HELPER","CUSTOMER"))

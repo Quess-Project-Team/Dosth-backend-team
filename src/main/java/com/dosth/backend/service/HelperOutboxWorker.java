@@ -15,6 +15,12 @@ public class HelperOutboxWorker {
     @org.springframework.beans.factory.annotation.Autowired private HelperDispatchDiagnostics diagnostics;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperFanoutService fanout;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReconfirmationService scheduledReconfirmation;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReadinessService scheduledReadiness;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledReplacementService scheduledReplacement;
     private final HelperWorkflowMetrics metrics;
     private final JdbcTemplate jdbc;private final HelperBroker broker;private final HelperDispatchService dispatch;
     private final HelperNotificationAudience audience;private final ObjectProvider<HelperRealtimeHandler> realtime;private final ObjectMapper json;
@@ -48,6 +54,30 @@ public class HelperOutboxWorker {
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Invalid stored Helper event");}
         if(type.equals("dispatch.work")){dispatch.dispatch(booking);consumed(id);return;}
         if(type.equals("dispatch.timeout")){dispatch.timeout(booking);consumed(id);return;}
+        if(type.equals("scheduled.reconfirmation.deadline")){
+            if(scheduledReconfirmation==null)throw new IllegalStateException("Scheduled reconfirmation processing is not enabled");
+            scheduledReconfirmation.expire(booking,generation);consumed(id);return;
+        }
+        if(type.equals("scheduled.readiness.verify")){
+            if(scheduledReadiness==null)throw new IllegalStateException("Scheduled readiness processing is not enabled");
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization(){
+                    @Override public void afterCommit(){
+                        try{scheduledReadiness.verify(booking,generation);}
+                        catch(RuntimeException failure){
+                            org.slf4j.LoggerFactory.getLogger(HelperOutboxWorker.class).warn(
+                                    "scheduled_readiness_verification_deferred booking={} generation={} reason={}",
+                                    booking,generation,failure.getClass().getSimpleName());
+                        }
+                    }
+                });
+            consumed(id);return;
+        }
+        if(type.equals("scheduled.replacement.requested")){
+            if(scheduledReplacement==null)throw new IllegalStateException("Scheduled replacement processing is not enabled");
+            scheduledReplacement.replaceCurrent(booking,generation,"SCHEDULED_HELPER_UNAVAILABLE",null);
+            consumed(id);return;
+        }
         if(type.equals("dispatch.fanout")||type.equals("dispatch.notify")){
             if(fanout==null||!fanout.enabled())throw new IllegalStateException("Fan-out processing is not enabled");
             if(type.equals("dispatch.fanout"))fanout.page(booking);else fanout.notifyPage(booking);

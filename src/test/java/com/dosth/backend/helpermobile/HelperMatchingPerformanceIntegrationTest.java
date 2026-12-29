@@ -206,6 +206,7 @@ class HelperMatchingPerformanceIntegrationTest {
     @Test
     void batchSchedulingMatchesScalarReservationLegacyAndWindowChecks() throws Exception {
         seed(4);long owner=customer();Instant now=Instant.now(),start=now.plusSeconds(3600);
+        for(long helper:helpers)jdbc.update("INSERT INTO helper_scheduling_preferences(helper_id,availability_configured,updated_at) VALUES (?,true,now())",helper);
         long reserved=booking(owner,helpers.get(0),null),legacy=booking(owner,helpers.get(1),null);
         jdbc.update("INSERT INTO helper_booking_reservations(booking_id,helper_id,occupied_start,occupied_end) VALUES (?,?,?,?)",
             reserved,helpers.get(0),at(now.minusSeconds(30)),at(now.plusSeconds(14400)));
@@ -219,6 +220,7 @@ class HelperMatchingPerformanceIntegrationTest {
             assertThat(schedules.available(helpers,context,now)).isEqualTo(scalar);
         }
         assertThat(schedules.available(helpers,immediate,now)).containsExactlyInAnyOrder(helpers.get(2),helpers.get(3));
+        // An explicitly configured empty schedule is unavailable for scheduled work.
         assertThat(schedules.available(helpers,scheduled,now)).containsExactly(helpers.get(3));
         assertThat(legacy).isPositive();
     }

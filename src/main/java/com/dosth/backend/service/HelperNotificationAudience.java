@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 public class HelperNotificationAudience {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private BookingAssignmentLifecycle lifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
     private final JdbcTemplate jdbc;
     public HelperNotificationAudience(JdbcTemplate jdbc){this.jdbc=jdbc;}
     /** Match actor-before-booking order; never acquire identity locks after a booking lock. */
@@ -55,9 +57,11 @@ public class HelperNotificationAudience {
             """,Boolean.class,booking,type));
     }
     public boolean validGeneration(long user,long booking,String type,int generation){
-        if(lifecycle==null||!lifecycle.enabled())return true;
-        if(type.equals("assignment.cancelled"))return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_assignment_history WHERE booking_id=? AND helper_id=? AND assignment_generation=? AND status='CANCELLED')",Boolean.class,booking,user,generation));
+        boolean generationManaged=lifecycle!=null&&lifecycle.enabled()||scheduledPolicy!=null&&scheduledPolicy.enabled();
+        if(!generationManaged)return true;
+        if(type.equals("assignment.cancelled")&&lifecycle!=null&&lifecycle.enabled())return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_assignment_history WHERE booking_id=? AND helper_id=? AND assignment_generation=? AND status='CANCELLED')",Boolean.class,booking,user,generation));
         if(type.equals("dispatch.withdrawn"))return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND assignment_generation=? AND status='WITHDRAWN')",Boolean.class,booking,user,generation));
-        return lifecycle.generation(booking)==generation;
+        int current=lifecycle!=null&&lifecycle.enabled()?lifecycle.generation(booking):jdbc.queryForObject("SELECT assignment_generation FROM bookings WHERE id=?",Integer.class,booking);
+        return current==generation;
     }
 }

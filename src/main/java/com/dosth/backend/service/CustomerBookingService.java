@@ -2,6 +2,8 @@ package com.dosth.backend.service;
 
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.PaymentProperties;
+import com.dosth.backend.config.ScheduledFulfilmentProperties;
+import com.dosth.backend.dynamic.ScheduledBookingTimePolicy;
 import com.dosth.backend.dto.CustomerMobileDtos.*;
 import com.dosth.backend.entity.User;
 import com.dosth.backend.entity.UserRole;
@@ -18,6 +20,7 @@ import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
@@ -32,11 +35,18 @@ public class CustomerBookingService {
     private final ObjectProvider<HelperJobService> helperJobService;
     private final ObjectProvider<HelperOvertimeService> helperOvertimeService;
     private final JdbcTemplate jdbcTemplate;
+    private final ScheduledBookingTimePolicy scheduledTimePolicy;
+    private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledCapacityAdmissionService scheduledCapacity;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private HelperDispatchService dispatch;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledFulfilmentProjectionService scheduledProjection;
     @org.springframework.beans.factory.annotation.Value("${helper.workflows.automatic-dispatch:false}")
     private boolean automaticDispatch;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public CustomerBookingService(
             CustomerBookingRepository bookingRepository,
             CustomerCatalogRepository catalogRepository,
@@ -44,7 +54,9 @@ public class CustomerBookingService {
             PaymentProperties paymentProperties,
             ObjectProvider<HelperJobService> helperJobService,
             ObjectProvider<HelperOvertimeService> helperOvertimeService,
-            JdbcTemplate jdbcTemplate
+            JdbcTemplate jdbcTemplate,
+            ScheduledBookingTimePolicy scheduledTimePolicy,
+            @org.springframework.beans.factory.annotation.Qualifier("helperMobileClock") Clock clock
     ) {
         this.bookingRepository = bookingRepository;
         this.catalogRepository = catalogRepository;
@@ -53,6 +65,17 @@ public class CustomerBookingService {
         this.helperJobService = helperJobService;
         this.helperOvertimeService = helperOvertimeService;
         this.jdbcTemplate = jdbcTemplate;
+        this.scheduledTimePolicy = scheduledTimePolicy;
+        this.clock = clock;
+    }
+
+    public CustomerBookingService(CustomerBookingRepository bookingRepository,
+            CustomerCatalogRepository catalogRepository, UserRepository userRepository,
+            PaymentProperties paymentProperties, ObjectProvider<HelperJobService> helperJobService,
+            ObjectProvider<HelperOvertimeService> helperOvertimeService, JdbcTemplate jdbcTemplate) {
+        this(bookingRepository, catalogRepository, userRepository, paymentProperties, helperJobService,
+                helperOvertimeService, jdbcTemplate,
+                new ScheduledBookingTimePolicy(ScheduledFulfilmentProperties.defaults()), Clock.systemUTC());
     }
 
     @Transactional(readOnly = true)
@@ -113,7 +136,9 @@ public class CustomerBookingService {
 
         String bookingType = "INSTANT";
         if (request.scheduledAt() != null) {
-            if (request.scheduledAt().isBefore(OffsetDateTime.now())) {
+            if (scheduledTimePolicy.enabled()) {
+                scheduledTimePolicy.validate(request.scheduledAt().toInstant(), clock.instant());
+            } else if (request.scheduledAt().toInstant().isBefore(clock.instant())) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SCHEDULE", "Scheduled time must be in the future");
             }
             bookingType = "SCHEDULED";
@@ -151,8 +176,12 @@ public class CustomerBookingService {
                 request.taskIds()
         );
 
+        if ("SCHEDULED".equals(bookingType) && scheduledCapacity != null) {
+            scheduledCapacity.admit(bookingId, clock.instant());
+        }
+
         // request() joins this transaction; the broker sees only committed durable intent.
-        if(automaticDispatch&&dispatch!=null)dispatch.request(bookingId);
+        if(dispatch!=null&&(automaticDispatch||("SCHEDULED".equals(bookingType)&&scheduledCapacity!=null)))dispatch.request(bookingId);
         return bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BOOKING_FAILED", "Failed to retrieve created booking"));
     }
@@ -177,6 +206,21 @@ public class CustomerBookingService {
         }
 
         return booking;
+    }
+
+    @Transactional(readOnly = true)
+    public ScheduledFulfilmentProjectionService.Progress getScheduledFulfilment(Long customerId,long bookingId) {
+        validateActiveCustomer(customerId);
+        CustomerBookingDetailResponse booking=bookingRepository.findById(bookingId)
+                .orElseThrow(()->new ApiException(HttpStatus.NOT_FOUND,"BOOKING_NOT_FOUND","Booking not found"));
+        if(!booking.customerId().equals(customerId))
+            throw new ApiException(HttpStatus.FORBIDDEN,"FORBIDDEN","You do not have access to this booking");
+        if(scheduledProjection==null)
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"SCHEDULED_FULFILMENT_NOT_ENABLED","Scheduled fulfilment is not active");
+        var progress=scheduledProjection.get(bookingId);
+        if(progress==null)
+            throw new ApiException(HttpStatus.CONFLICT,"NOT_A_SCHEDULED_BOOKING","Fulfilment progress is available for scheduled bookings");
+        return progress;
     }
 
     @Transactional(readOnly = true)

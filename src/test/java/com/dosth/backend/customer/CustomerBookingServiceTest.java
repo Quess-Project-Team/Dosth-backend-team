@@ -2,6 +2,8 @@ package com.dosth.backend.customer;
 
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.PaymentProperties;
+import com.dosth.backend.config.ScheduledFulfilmentProperties;
+import com.dosth.backend.dynamic.ScheduledBookingTimePolicy;
 import com.dosth.backend.dto.CustomerMobileDtos.*;
 import com.dosth.backend.entity.User;
 import com.dosth.backend.entity.UserRole;
@@ -21,7 +23,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -150,6 +155,67 @@ class CustomerBookingServiceTest {
 
         assertThat(response.id()).isEqualTo(505L);
         assertThat(response.status()).isEqualTo("SEARCHING");
+    }
+
+    @Test
+    void enabledScheduledFulfilmentRejectsTimeBelowTheMinimumAdvanceBoundary() {
+        stubActiveCustomer();
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+        when(catalogRepository.getCategoryFormConfig(1L)).thenReturn(Optional.of(config));
+        CustomerBookingService guardedService = new CustomerBookingService(
+                bookingRepository, catalogRepository, userRepository, paymentProperties,
+                helperJobService, helperOvertimeService, jdbcTemplate,
+                new ScheduledBookingTimePolicy(enabledSchedulingPolicy()),
+                Clock.fixed(Instant.parse("2026-12-28T06:30:00Z"), ZoneOffset.UTC));
+        CustomerBookingCreateRequest request = new CustomerBookingCreateRequest(
+                1L, List.of(10L), "123 Street", new BigDecimal("12.9716"), new BigDecimal("77.5946"),
+                OffsetDateTime.parse("2026-12-28T12:29:59+05:30"), new BigDecimal("2.00"), null);
+
+        assertThatThrownBy(() -> guardedService.createBooking(101L, request))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("SCHEDULED_TIME_TOO_SOON"));
+        verifyNoInteractions(bookingRepository);
+    }
+
+    @Test
+    void disabledScheduledFulfilmentPreservesNearTermFutureBooking() {
+        stubActiveCustomer();
+        when(userRepository.findById(101L)).thenReturn(Optional.of(activeCustomer));
+        when(catalogRepository.getCategoryFormConfig(1L)).thenReturn(Optional.of(config));
+        when(bookingRepository.insertBooking(eq(101L), eq(1L), eq("SCHEDULED"), anyString(),
+                any(BigDecimal.class), any(BigDecimal.class), any(OffsetDateTime.class),
+                any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
+                any(BigDecimal.class), any(BigDecimal.class), anyList())).thenReturn(506L);
+        CustomerBookingDetailResponse detail = new CustomerBookingDetailResponse(
+                506L, 101L, null, null, null, 1L, "Cleaning", "SCHEDULED", "SEARCHING",
+                "123 Street", 12.9716, 77.5946, OffsetDateTime.parse("2026-12-28T12:45:00+05:30"),
+                new BigDecimal("2.00"), new BigDecimal("300.00"), new BigDecimal("614.16"),
+                null, null, OffsetDateTime.now());
+        when(bookingRepository.findById(506L)).thenReturn(Optional.of(detail));
+        CustomerBookingService legacyService = new CustomerBookingService(
+                bookingRepository, catalogRepository, userRepository, paymentProperties,
+                helperJobService, helperOvertimeService, jdbcTemplate,
+                new ScheduledBookingTimePolicy(ScheduledFulfilmentProperties.defaults()),
+                Clock.fixed(Instant.parse("2026-12-28T06:30:00Z"), ZoneOffset.UTC));
+        CustomerBookingCreateRequest request = new CustomerBookingCreateRequest(
+                1L, List.of(10L), "123 Street", new BigDecimal("12.9716"), new BigDecimal("77.5946"),
+                OffsetDateTime.parse("2026-12-28T12:45:00+05:30"), new BigDecimal("2.00"), null);
+
+        assertThat(legacyService.createBooking(101L, request).bookingType()).isEqualTo("SCHEDULED");
+        verify(bookingRepository).insertBooking(eq(101L), eq(1L), eq("SCHEDULED"), anyString(),
+                any(BigDecimal.class), any(BigDecimal.class), eq(request.scheduledAt()),
+                any(BigDecimal.class), any(BigDecimal.class), any(BigDecimal.class),
+                any(BigDecimal.class), any(BigDecimal.class), anyList());
+    }
+
+    private ScheduledFulfilmentProperties enabledSchedulingPolicy() {
+        ScheduledFulfilmentProperties defaults = ScheduledFulfilmentProperties.defaults();
+        return new ScheduledFulfilmentProperties(true, true, defaults.minimumAdvanceTime(),
+                defaults.schedulingHorizon(), defaults.readinessLeadTime(), defaults.reminderLeadTime(),
+                defaults.reconfirmationDeadlineLeadTime(), defaults.offerExpiration(),
+                defaults.discoveryRetryInterval(), defaults.replacementDiscoveryInterval(),
+                defaults.capacityHoldTtl(), defaults.capacitySafetyBuffer(), defaults.availabilityWeight(),
+                defaults.ratingWeight(), defaults.acceptanceWeight());
     }
 
     @Test

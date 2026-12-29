@@ -31,6 +31,7 @@ final class HelperWorkflowTestMigrations {
         registry.add("spring.data.redis.database",()->15);
         registry.add("helper.mobile.redis-key-prefix",()->"dosth:helper-mobile:test:"+schema+":");
         registry.add("kyc.storage.root",()->Path.of("target",schema,"storage").toAbsolutePath().toString());
+        registry.add("profile.storage.root",()->Path.of("target",schema,"profile-pictures").toAbsolutePath().toString());
         registry.add("helper.workflows.enabled",()->true);
         registry.add("helper.workflows.policy-approved",()->true);
         registry.add("helper.workflows.radius-meters",()->5000);
