@@ -24,6 +24,8 @@ public class ScheduledCapacityEstimator {
     private final HelperEligibilityService eligibility;
     private final ScheduledFulfilmentProperties policy;
     private final HelperWorkflowProperties helperPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledAvailabilityProtection scheduledProtection;
 
     public ScheduledCapacityEstimator(JdbcTemplate jdbc, HelperEligibilityService eligibility,
             ScheduledFulfilmentProperties policy, HelperWorkflowProperties helperPolicy) {
@@ -41,9 +43,9 @@ public class ScheduledCapacityEstimator {
                 || estimatedHours == null || estimatedHours.signum() <= 0 || now == null) {
             throw new IllegalArgumentException("Invalid scheduled capacity request");
         }
-        long occupiedSeconds = estimatedHours.multiply(BigDecimal.valueOf(3600))
-                .setScale(0, java.math.RoundingMode.CEILING).longValueExact()
-                + helperPolicy.travelBuffer().toSeconds();
+        long serviceSeconds = estimatedHours.multiply(BigDecimal.valueOf(3600))
+                .setScale(0, java.math.RoundingMode.CEILING).longValueExact();
+        long occupiedSeconds = serviceSeconds + helperPolicy.travelBuffer().toSeconds();
         Instant occupiedEnd = serviceStart.plusSeconds(occupiedSeconds);
         List<Object> args = new ArrayList<>();
         args.add(categoryId); args.add(at(serviceStart)); args.add(at(serviceStart));
@@ -71,6 +73,8 @@ public class ScheduledCapacityEstimator {
                            COALESCE(x.scheduled_at,x.assigned_at,x.created_at)+(x.estimated_hours*3600+?)*interval '1 second'>?)))
                 ORDER BY h.user_id
                 """, (r,n)->r.getLong(1), args.toArray());
+        if(scheduledProtection!=null) candidates=new ArrayList<>(scheduledProtection.available(candidates,
+                excludedBookingId,serviceStart,serviceStart.plusSeconds(serviceSeconds)));
         var states = eligibility.checkAll(candidates);
         int eligible = (int)candidates.stream().filter(id -> states.get(id) != null && states.get(id).eligible()).count();
         int reservable = ScheduledCapacityPolicy.reservableHelpers(eligible, policy.capacitySafetyBuffer());

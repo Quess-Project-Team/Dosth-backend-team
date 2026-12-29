@@ -23,6 +23,8 @@ public class HelperSchedulingService {
     private final JdbcTemplate jdbc;private final HelperMobileActor actors;private final HelperWorkflowProperties policy;private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.dosth.backend.config.ScheduledFulfilmentProperties scheduledPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ScheduledAvailabilityProtection scheduledProtection;
     public HelperSchedulingService(JdbcTemplate jdbc,HelperMobileActor actors,HelperWorkflowProperties policy,@Qualifier("helperMobileClock") Clock clock){this.jdbc=jdbc;this.actors=actors;this.policy=policy;this.clock=clock;}
     @Transactional public List<Window> read(Authentication auth){return windows(actors.requireOperationalHelper(auth,false));}
     @Transactional public List<Window> save(Authentication auth,List<Window> requested){
@@ -50,7 +52,8 @@ public class HelperSchedulingService {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT COALESCE((SELECT availability_configured FROM helper_scheduling_preferences WHERE helper_id=?),false)",Boolean.class,id));
     }
     public Instant start(Booking b,Instant now){if("SCHEDULED".equals(b.bookingType())&&b.scheduledAt()==null)throw conflict();return "SCHEDULED".equals(b.bookingType())?b.scheduledAt():now;}
-    public Instant end(Booking b,Instant now){return start(b,now).plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).setScale(0,RoundingMode.CEILING).longValueExact()).plus(policy.travelBuffer());}
+    public Instant end(Booking b,Instant now){return serviceEnd(b,now).plus(policy.travelBuffer());}
+    private Instant serviceEnd(Booking b,Instant now){return start(b,now).plusSeconds(b.estimatedHours().multiply(java.math.BigDecimal.valueOf(3600)).setScale(0,RoundingMode.CEILING).longValueExact());}
     /** Same availability policy as acceptance, evaluated in one bounded discovery query. */
     public Set<Long> available(List<Long> helpers,Booking b,Instant now){
         if(helpers.isEmpty())return Set.of();
@@ -63,7 +66,7 @@ public class HelperSchedulingService {
         args.add(b.bookingType());args.add(at(start));args.add(at(end));
         args.add(b.id());args.add(at(end));args.add(at(start));
         args.add(b.id());args.add(at(end));args.add(policy.travelBuffer().toSeconds());args.add(at(start));
-        return new HashSet<>(jdbc.query("""
+        Set<Long> available=new HashSet<>(jdbc.query("""
             WITH candidates(helper_id) AS (VALUES %s)
             SELECT c.helper_id FROM candidates c
             WHERE (?<>'INSTANT' OR NOT EXISTS(SELECT 1 FROM bookings x WHERE x.helper_id=c.helper_id AND x.id<>?
@@ -77,6 +80,7 @@ public class HelperSchedulingService {
                 AND (x.status='STARTED' OR (COALESCE(x.scheduled_at,x.assigned_at,x.created_at)<? AND
                     COALESCE(x.scheduled_at,x.assigned_at,x.created_at)+(x.estimated_hours*3600+?)*interval '1 second'>?)))
             """.formatted(values),(r,n)->r.getLong(1),args.toArray()));
+        return scheduledProtection==null?available:scheduledProtection.available(available,b.id(),start,serviceEnd(b,now));
     }
     public boolean available(long helper,Booking b,Instant now){
         Instant start=start(b,now),end=end(b,now);
@@ -89,12 +93,13 @@ public class HelperSchedulingService {
         }
         if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM helper_booking_reservations WHERE helper_id=? AND booking_id<>? AND released_at IS NULL AND occupied_start<? AND occupied_end>?)",Boolean.class,helper,b.id(),at(end),at(start))))return false;
         // Legacy assignments are also checked: V8 deliberately does not rewrite/backfill other developers' bookings.
-        return !Boolean.TRUE.equals(jdbc.queryForObject("""
+        boolean conflicts=Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM bookings x WHERE x.helper_id=? AND x.id<>? AND x.status IN ('ASSIGNED','EN_ROUTE','STARTED')
             AND NOT EXISTS(SELECT 1 FROM helper_booking_reservations r WHERE r.booking_id=x.id AND r.released_at IS NULL)
             AND (x.status='STARTED' OR (COALESCE(x.scheduled_at,x.assigned_at,x.created_at)<? AND
                 COALESCE(x.scheduled_at,x.assigned_at,x.created_at)+(x.estimated_hours*3600+?)*interval '1 second'>?)))
             """,Boolean.class,helper,b.id(),at(end),policy.travelBuffer().toSeconds(),at(start)));
+        return !conflicts&&(scheduledProtection==null||scheduledProtection.available(helper,b.id(),start,serviceEnd(b,now)));
     }
     @Transactional(propagation=Propagation.MANDATORY)
     public void reserve(long helper,Booking booking,Instant now){
