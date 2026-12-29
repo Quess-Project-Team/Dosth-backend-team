@@ -28,6 +28,8 @@ public class DirectBookingEligibility {
     private final HelperMobilePresenceStore presence;
     private final HelperMobileProperties mobile;
     private final HelperWorkflowProperties workflow;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.dosth.backend.service.ScheduledAvailabilityProtection scheduledProtection;
 
     public DirectBookingEligibility(JdbcTemplate jdbc, HelperEligibilityService helpers,
             HelperMobilePresenceStore presence, HelperMobileProperties mobile,
@@ -109,8 +111,11 @@ public class DirectBookingEligibility {
 
         long durationSeconds = durationHours.multiply(BigDecimal.valueOf(3600))
                 .setScale(0, RoundingMode.CEILING).longValueExact();
-        Instant end = now.plusSeconds(durationSeconds).plus(workflow.travelBuffer());
-        if (hasBusyConflict(helperId, now, end)) {
+        Instant serviceEnd = now.plusSeconds(durationSeconds);
+        Instant end = serviceEnd.plus(workflow.travelBuffer());
+        if (hasBusyConflict(helperId, now, end)
+                || scheduledProtection != null
+                        && !scheduledProtection.available(helperId, null, now, serviceEnd)) {
             throw new ApiException(HttpStatus.CONFLICT, "HELPER_UNAVAILABLE",
                     "The selected helper has a conflicting booking or reservation");
         }
