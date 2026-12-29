@@ -3,10 +3,13 @@ package com.dosth.backend.admin;
 import com.dosth.backend.Controller.AdminCustomerController;
 import com.dosth.backend.dto.AdminCustomerPageResponse;
 import com.dosth.backend.service.AdminCustomerService;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
@@ -96,6 +99,21 @@ class AdminCustomerControllerSecurityTest {
                         .queryParam("size", "101")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void customerProfileEditEndpointIsRemovedWhileReadRemainsAvailable() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/customers/42")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/admin/customers/42")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Blocked Edit\"}"))
+                .andExpect(status().isMethodNotAllowed());
+
+        verify(adminCustomerService, never()).updateCustomer(any(), any(), any());
     }
 
     private Jwt token(String role) {

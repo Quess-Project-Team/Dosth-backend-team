@@ -20,55 +20,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class AdminCustomerNumericNameRegressionTest extends AdminCustomerNameApiTestSupport {
-    @ParameterizedTest(name = "Bug_032 rejects numeric customer name [{index}]")
-    @ValueSource(strings = {"12345", "1234567890", "00000", "१२३४५", "١٢٣٤٥", "１２３４５",
-            "ⅫⅧ", "²³", "Omm123", "123Omm", "Omm 123", "Omm१२३"})
-    void rejectsNumericNamesBeforeAnyCustomerOrAuditInteraction(String name) throws Exception {
-        assertRejectedName(name);
-    }
-
     @ParameterizedTest
-    @MethodSource("approvedNames")
-    void preservesApprovedUnicodeNamesAndNormalizesOnlySpaces(String input, String expected) throws Exception {
-        adminPatch(Map.of("fullName", input))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.fullName").value(expected))
-                .andExpect(jsonPath("$.email").value(ORIGINAL_EMAIL))
-                .andExpect(jsonPath("$.phone").value(ORIGINAL_PHONE));
-        assertThat(profile.getFullName()).isEqualTo(expected);
-        verify(profiles).save(profile);
-        verify(profiles).flush();
-        verify(users, never()).save(any());
-        verify(auditJdbc).update(contains("INSERT INTO audit_logs"), eq(1L),
-                eq("ADMIN_CUSTOMER_PROFILE_UPDATED"), eq(CUSTOMER_ID), anyString());
-    }
-
-    static Stream<Arguments> approvedNames() {
-        return Stream.of(
-                Arguments.of("  Omm   Snehasish Parida  ", "Omm Snehasish Parida"),
-                Arguments.of("ସ୍ନେହାଶିଷ", "ସ୍ନେହାଶିଷ"),
-                Arguments.of("Jose\u0301 Alvarez", "Jose\u0301 Alvarez"),
-                Arguments.of("अनन्या शर्मा", "अनन्या शर्मा"),
-                Arguments.of("محمد علي", "محمد علي"),
-                Arguments.of("李 小龍", "李 小龍"),
-                Arguments.of("\uD801\uDC00 Name", "\uD801\uDC00 Name"),
-                Arguments.of("José\u00a0  Álvarez", "José Álvarez"));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"{\"email\":\"changed@example.invalid\"}",
-            "{\"fullName\":null,\"email\":\"changed@example.invalid\"}",
-            "{\"phone\":\"9123456789\"}",
-            "{\"fullName\":null,\"phone\":\"9123456789\"}"})
-    void omittedOrNullNamePreservesExistingNameForContactOnlyUpdates(String payload) throws Exception {
-        patchAs(payload, "admin-token").andExpect(status().isOk())
-                .andExpect(jsonPath("$.fullName").value(ORIGINAL_NAME));
-        assertThat(profile.getFullName()).isEqualTo(ORIGINAL_NAME);
-    }
-
-    @Test
-    void normalizedEquivalentNameIsANoOpWithoutWritesOrAudit() throws Exception {
-        adminPatch(Map.of("fullName", "  Original   Customer  ")).andExpect(status().isOk());
+    @ValueSource(strings = {
+            "{\"fullName\":\"12345\"}",
+            "{\"fullName\":\"  Omm   Snehasish Parida  \"}",
+            "{\"email\":\"changed@example.invalid\"}",
+            "{\"phone\":\"9123456789\"}"})
+    void adminCustomerProfilePatchEndpointIsRemovedBeforeAnyCustomerOrAuditInteraction(String payload) throws Exception {
+        patchAs(payload, "admin-token").andExpect(status().isMethodNotAllowed());
         assertOriginalState();
         verify(profiles, never()).save(any());
         verify(profiles, never()).flush();
