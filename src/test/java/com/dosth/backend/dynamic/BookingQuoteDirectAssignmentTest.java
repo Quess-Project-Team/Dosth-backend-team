@@ -42,7 +42,7 @@ class BookingQuoteDirectAssignmentTest {
                 new CategoryFormConfigResponse(3L, "Cleaning", new BigDecimal("300.00"),
                         BigDecimal.ONE, BigDecimal.TEN, true, true)));
 
-        ObjectMapper json = new ObjectMapper();
+        ObjectMapper json = new ObjectMapper().registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
         BookingQuoteService service = service(jdbc, eligibility, pricing, catalog, json, environment());
         BookingQuoteService.Quote quote = service.create(CUSTOMER, request("INSTANT", "DIRECT", SELECTED_HELPER, null));
 
@@ -67,7 +67,7 @@ class BookingQuoteDirectAssignmentTest {
                 new CategoryFormConfigResponse(3L, "Cleaning", new BigDecimal("300.00"),
                         BigDecimal.ONE, BigDecimal.TEN, true, true)));
         DirectBookingFallbackPricing fallback = mock(DirectBookingFallbackPricing.class);
-        ObjectMapper json = new ObjectMapper();
+        ObjectMapper json = new ObjectMapper().registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
         var fallbackDef = json.createObjectNode().put("currency", "INR");
         fallbackDef.putObject("duration").put("minimum", 1).put("maximum", 24).put("step", 0.5)
                 .put("defaultValue", 1).put("unitLabel", "hours");
@@ -92,14 +92,89 @@ class BookingQuoteDirectAssignmentTest {
     }
 
     @Test
-    void scheduledDirectQuoteReturnsStructuredUnsupportedError() {
-        BookingQuoteService service = service(new QuoteJdbc(), mock(DirectBookingEligibility.class),
-                mock(DynamicPricingEngine.class), mock(CustomerCatalogRepository.class), new ObjectMapper(), environment());
+    void scheduledDirectQuoteValidatesScheduledEligibilityAndPersistsSelectedHelper() throws Exception {
+        QuoteJdbc jdbc = new QuoteJdbc();
+        DirectBookingEligibility eligibility = mock(DirectBookingEligibility.class);
+        DynamicPricingEngine pricing = mock(DynamicPricingEngine.class);
+        when(pricing.price(eq(3L), eq("HOURLY"), any(JsonNode.class), any(JsonNode.class)))
+                .thenReturn(new DynamicPricingEngine.Price("INR", 30000, 0, 0, 0, 30000, List.of()));
+        CustomerCatalogRepository catalog = mock(CustomerCatalogRepository.class);
+        when(catalog.getCategoryFormConfig(3L)).thenReturn(java.util.Optional.of(
+                new CategoryFormConfigResponse(3L, "Cleaning", new BigDecimal("300.00"),
+                        BigDecimal.ONE, BigDecimal.TEN, true, true)));
+
+        ObjectMapper json = new ObjectMapper().registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        Instant scheduledAt = NOW.plusSeconds(7200);
+        MockEnvironment env = environment()
+                .withProperty("dynamic.booking.scheduling-policy-approved", "true")
+                .withProperty("dynamic.booking.scheduling-horizon", "P7D");
+        BookingQuoteService service = service(jdbc, eligibility, pricing, catalog, json, env);
+        BookingQuoteService.Quote quote = service.create(CUSTOMER,
+                request("SCHEDULED", "DIRECT", SELECTED_HELPER, scheduledAt));
+
+        assertThat(quote.assignmentMode()).isEqualTo("DIRECT");
+        assertThat(quote.bookingMode()).isEqualTo("SCHEDULED");
+        assertThat(quote.selectedHelperId()).isEqualTo(SELECTED_HELPER);
+        verify(eligibility).requireDirectScheduledBookingEnabled();
+        verify(eligibility).requireScheduledEligible(eq(SELECTED_HELPER), eq(3L), eq(11L), eq(Long.valueOf(19L)),
+                eq(LATITUDE), eq(LONGITUDE), eq(BigDecimal.ONE), eq(scheduledAt), eq(NOW));
+        verify(eligibility, never()).requireEligible(anyLong(), anyLong(), anyLong(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void scheduledDirectQuoteFailsClosedWhenScheduledFulfilmentIsDisabled() {
+        DirectBookingEligibility eligibility = mock(DirectBookingEligibility.class);
+        doThrow(new ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "SCHEDULED_FULFILMENT_NOT_ENABLED", "Scheduled fulfilment is not active"))
+                .when(eligibility).requireDirectScheduledBookingEnabled();
+        BookingQuoteService service = service(new QuoteJdbc(), eligibility,
+                mock(DynamicPricingEngine.class), mock(CustomerCatalogRepository.class),
+                new ObjectMapper(), environment());
 
         assertThatThrownBy(() -> service.create(CUSTOMER,
                 request("SCHEDULED", "DIRECT", SELECTED_HELPER, NOW.plusSeconds(3600))))
                 .isInstanceOfSatisfying(ApiException.class,
-                        error -> assertThat(error.getCode()).isEqualTo("DIRECT_SCHEDULED_UNSUPPORTED"));
+                        error -> assertThat(error.getCode()).isEqualTo("SCHEDULED_FULFILMENT_NOT_ENABLED"));
+    }
+
+    @Test
+    void scheduledDirectFallbackQuoteSucceedsWithoutPublishedConfiguration() throws Exception {
+        QuoteJdbc jdbc = new QuoteJdbc(false);
+        DirectBookingEligibility eligibility = mock(DirectBookingEligibility.class);
+        DynamicPricingEngine pricing = mock(DynamicPricingEngine.class);
+        when(pricing.price(eq(3L), eq("HOURLY"), any(JsonNode.class), any(JsonNode.class)))
+                .thenReturn(new DynamicPricingEngine.Price("INR", 30000, 600, 108, 0, 30708, List.of()));
+        CustomerCatalogRepository catalog = mock(CustomerCatalogRepository.class);
+        when(catalog.getCategoryFormConfig(3L)).thenReturn(java.util.Optional.of(
+                new CategoryFormConfigResponse(3L, "Cleaning", new BigDecimal("300.00"),
+                        BigDecimal.ONE, BigDecimal.TEN, true, true)));
+        DirectBookingFallbackPricing fallback = mock(DirectBookingFallbackPricing.class);
+        ObjectMapper json = new ObjectMapper().registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        var fallbackDef = json.createObjectNode().put("currency", "INR");
+        fallbackDef.putObject("duration").put("minimum", 1).put("maximum", 24).put("step", 0.5)
+                .put("defaultValue", 1).put("unitLabel", "hours");
+        fallbackDef.putArray("fields");
+        Instant scheduledAt = NOW.plusSeconds(7200);
+        when(fallback.buildScheduledFallbackDefinition(eq(3L), eq(11L), eq(NOW)))
+                .thenReturn(java.util.Optional.of(fallbackDef));
+
+        MockEnvironment env = environment()
+                .withProperty("dynamic.booking.pricing-approved", "true")
+                .withProperty("dynamic.booking.scheduling-policy-approved", "true")
+                .withProperty("dynamic.booking.scheduling-horizon", "P7D");
+        BookingQuoteService service = new BookingQuoteService(jdbc, json, env, pricing, new DynamicFieldValidation(),
+                catalog, new DynamicBookingClock(Clock.fixed(NOW, ZoneOffset.UTC)),
+                mock(PromotionalDiscounts.class), eligibility, fallback);
+
+        BookingQuoteService.Quote quote = service.create(CUSTOMER,
+                request("SCHEDULED", "DIRECT", SELECTED_HELPER, scheduledAt));
+        assertThat(quote.assignmentMode()).isEqualTo("DIRECT");
+        assertThat(quote.bookingMode()).isEqualTo("SCHEDULED");
+        assertThat(quote.selectedHelperId()).isEqualTo(SELECTED_HELPER);
+        assertThat(jdbc.savedConfigurationId).isNull();
+        assertThat(jdbc.savedPricingSource).isEqualTo(DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK);
+        verify(eligibility).requireScheduledEligible(eq(SELECTED_HELPER), eq(3L), eq(11L), isNull(),
+                eq(LATITUDE), eq(LONGITUDE), eq(BigDecimal.ONE), eq(scheduledAt), eq(NOW));
     }
 
     @Test
@@ -129,7 +204,7 @@ class BookingQuoteDirectAssignmentTest {
 
     private static BookingQuoteService.Request request(String bookingMode, String assignmentMode,
             Long selectedHelperId, Instant scheduledAt) {
-        ObjectMapper json = new ObjectMapper();
+        ObjectMapper json = new ObjectMapper().registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
         JsonNode draft = json.createObjectNode().put("categoryId", 3).put("taskId", 11)
                 .put("schemaVersion", 1).put("durationHours", 1).set("fieldValues", json.createObjectNode());
         return new BookingQuoteService.Request(draft, bookingMode, "12 Test Road", LATITUDE, LONGITUDE,
@@ -158,7 +233,7 @@ class BookingQuoteDirectAssignmentTest {
         public List<Map<String, Object>> queryForList(String sql, Object... args) {
             if (sql.contains("SELECT s.id AS configuration_id")) {
                 return hasPublished ? List.of(Map.of("configuration_id", 19L, "id", 21L, "schema_version", 1,
-                        "supports_instant", true, "definition", "{\"fields\":[]}", "pricing_model", "HOURLY"))
+                        "supports_instant", true, "supports_scheduled", true, "definition", "{\"fields\":[]}", "pricing_model", "HOURLY"))
                         : List.of();
             }
             if (sql.contains("SELECT id,effective_from FROM category_rates")) return List.of();

@@ -50,6 +50,7 @@ public class ScheduledAdvanceDiscoveryService {
     }
 
     @Transactional public void discover(long bookingId) {
+        if (isDirectBooking(bookingId)) return;
         Booking snapshot=bookings.find(bookingId,false);
         if (!"SEARCHING".equals(snapshot.status()) || snapshot.scheduledAt()==null) return;
         Instant now=clock.instant();
@@ -106,6 +107,7 @@ public class ScheduledAdvanceDiscoveryService {
     }
 
     @Transactional public void timeout(long bookingId) {
+        if (isDirectBooking(bookingId)) return;
         Booking b=bookings.find(bookingId,true);
         if (!"SEARCHING".equals(b.status()) || b.scheduledAt()==null) return;
         Instant now=clock.instant();
@@ -117,6 +119,12 @@ public class ScheduledAdvanceDiscoveryService {
         if(expired==0) return;
         jdbc.update("UPDATE helper_job_offers SET status='EXPIRED',responded_at=? WHERE booking_id=? AND assignment_generation=? AND status='PENDING'",at(now),bookingId,b.assignmentGeneration());
         retryAt(b,now);
+    }
+
+    private boolean isDirectBooking(long bookingId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND assignment_mode='DIRECT')",
+                Boolean.class, bookingId));
     }
 
     /** Acceptance rechecks the declared service area without using live coordinates. */

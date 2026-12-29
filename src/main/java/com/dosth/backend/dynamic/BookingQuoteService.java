@@ -44,9 +44,9 @@ public class BookingQuoteService {
   require(request.bookingMode()!=null&&Set.of("INSTANT","SCHEDULED").contains(request.bookingMode()),"Booking mode required");
   String assignmentMode=request.assignmentMode()==null||request.assignmentMode().isBlank()?"AUTOMATIC":request.assignmentMode().trim().toUpperCase(Locale.ROOT);
   if(!Set.of("AUTOMATIC","DIRECT").contains(assignmentMode))throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_ASSIGNMENT_MODE","assignmentMode must be AUTOMATIC or DIRECT");
-  if(assignmentMode.equals("DIRECT")&&request.bookingMode().equals("SCHEDULED"))throw new ApiException(HttpStatus.BAD_REQUEST,"DIRECT_SCHEDULED_UNSUPPORTED","Direct booking is available for instant services only");
   if(assignmentMode.equals("DIRECT")&&(request.selectedHelperId()==null||request.selectedHelperId()<=0))throw new ApiException(HttpStatus.BAD_REQUEST,"INVALID_SELECTED_HELPER","A positive selectedHelperId is required for direct booking");
   if(assignmentMode.equals("AUTOMATIC")&&request.selectedHelperId()!=null)throw new ApiException(HttpStatus.BAD_REQUEST,"SELECTED_HELPER_NOT_ALLOWED","selectedHelperId is only valid with DIRECT assignmentMode");
+  if(assignmentMode.equals("DIRECT")&&request.bookingMode().equals("SCHEDULED"))directEligibility.requireDirectScheduledBookingEnabled();
   Instant now=time.now(),expiry;try{expiry=now.plus(ttl).truncatedTo(java.time.temporal.ChronoUnit.MICROS);if(!expiry.isAfter(now))throw unavailable();}catch(DateTimeException|ArithmeticException e){throw unavailable();}
   if(request.bookingMode().equals("SCHEDULED")){
    if(!env.getProperty("dynamic.booking.scheduling-policy-approved",Boolean.class,false))throw unavailable();
@@ -66,7 +66,7 @@ public class BookingQuoteService {
    configurationId=null;revisionId=null;schema=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
    require(draft.path("schemaVersion").isIntegralNumber()&&draft.path("schemaVersion").canConvertToInt()&&draft.path("schemaVersion").asInt()==schema,"Unsupported configuration schemaVersion");
    definition=fallbackDef;model="HOURLY";pricingSource=DirectBookingFallbackPricing.SOURCE_CATEGORY_RATE_FALLBACK;
-  }else if(fallbackPricing!=null&&assignmentMode.equals("AUTOMATIC")&&request.bookingMode().equals("SCHEDULED")){
+  }else if(fallbackPricing!=null&&request.bookingMode().equals("SCHEDULED")){
    if(!env.getProperty("dynamic.booking.pricing-approved",Boolean.class,false))throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"DYNAMIC_PRICING_POLICY_UNAPPROVED","Dynamic pricing policy has not been approved");
    var fallbackDef=fallbackPricing.buildScheduledFallbackDefinition(category,task,now).orElseThrow(this::missing);
    configurationId=null;revisionId=null;schema=DirectBookingFallbackPricing.FALLBACK_SCHEMA_VERSION;
@@ -75,8 +75,16 @@ public class BookingQuoteService {
   }else throw missing();
   ObjectNode normalized=json.createObjectNode();for(String key:List.of("categoryId","taskId","schemaVersion","durationHours","quantity","packageId"))if(draft.has(key))normalized.set(key,draft.get(key).deepCopy());normalized.set("fieldValues",fields.validate(definition.path("fields"),draft.path("fieldValues")));
   var price=pricing.price(category,model,definition,normalized);require(price.totalMinor()<=999999999999L,"Amount exceeds booking and billing storage capacity");
-  if(assignmentMode.equals("DIRECT"))directEligibility.requireEligible(request.selectedHelperId().longValue(),category,task,
-      configurationId,request.latitude(),request.longitude(),serviceDuration(model,normalized,definition),now);
+  if(assignmentMode.equals("DIRECT")){
+   BigDecimal duration=serviceDuration(model,normalized,definition);
+   if(request.bookingMode().equals("SCHEDULED")){
+    directEligibility.requireScheduledEligible(request.selectedHelperId().longValue(),category,task,
+        configurationId,request.latitude(),request.longitude(),duration,request.scheduledAt(),now);
+   }else{
+    directEligibility.requireEligible(request.selectedHelperId().longValue(),category,task,
+        configurationId,request.latitude(),request.longitude(),duration,now);
+   }
+  }
   var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);ObjectNode rateSnapshot=json.valueToTree(rate);
   var rateVersions=db.queryForList("SELECT id,effective_from FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);if(!rateVersions.isEmpty())rateSnapshot.set("rateVersion",json.valueToTree(rateVersions.getFirst()));
   com.dosth.backend.promotions.PromotionalDiscounts.Selection promotion=null;if(request.offerId()!=null){promotion=discounts.apply(customer,request.offerId(),request,model,normalized,price,rate.commissionPercent());price=promotion.price();}
@@ -94,8 +102,8 @@ public class BookingQuoteService {
   try{
    var context=json.readTree(q.get("context_snapshot").toString());var draft=context.path("bookingDraft");long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
    Instant now=time.now();
-    if("SCHEDULED".equals(q.get("booking_mode")))validateScheduledTime(
-        context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null,now);
+   Instant scheduledAt=context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()):null;
+   if("SCHEDULED".equals(q.get("booking_mode")))validateScheduledTime(scheduledAt,now);
    String pricingSource=q.get("pricing_source")==null?DirectBookingFallbackPricing.SOURCE_SERVICE_CONFIGURATION:q.get("pricing_source").toString();
    Long configurationId=q.get("configuration_id")==null?null:((Number)q.get("configuration_id")).longValue();
    int schemaVersion;
@@ -112,9 +120,18 @@ public class BookingQuoteService {
    }
    String assignmentMode=context.path("assignmentMode").asText("AUTOMATIC").toUpperCase(Locale.ROOT);
    Long selectedHelperId=context.path("selectedHelperId").canConvertToLong()&&context.path("selectedHelperId").isIntegralNumber()?context.path("selectedHelperId").asLong():null;
-   if(assignmentMode.equals("DIRECT"))directEligibility.requireEligible(selectedHelperId==null?0:selectedHelperId,category,task,
-       configurationId,context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),
-       serviceDuration(q.get("pricing_model").toString(),draft,json.readTree(q.get("configuration_snapshot").toString())),now);
+   if(assignmentMode.equals("DIRECT")){
+    BigDecimal duration=serviceDuration(q.get("pricing_model").toString(),draft,json.readTree(q.get("configuration_snapshot").toString()));
+    if("SCHEDULED".equals(q.get("booking_mode"))){
+     directEligibility.requireScheduledEligible(selectedHelperId==null?0:selectedHelperId,category,task,
+         configurationId,context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),
+         duration,scheduledAt,now);
+    }else{
+     directEligibility.requireEligible(selectedHelperId==null?0:selectedHelperId,category,task,
+         configurationId,context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),
+         duration,now);
+    }
+   }
    var savedRate=json.readTree(q.get("rate_snapshot").toString());var rate=catalog.getCategoryFormConfig(category).orElseThrow(this::missing);
    var versions=db.queryForList("SELECT id FROM category_rates WHERE category_id=? AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now()) ORDER BY effective_from DESC LIMIT 1",category);
    boolean sameVersion=versions.isEmpty()?!savedRate.has("rateVersion"):savedRate.has("rateVersion")&&savedRate.path("rateVersion").path("id").asLong()==((Number)versions.getFirst().get("id")).longValue();

@@ -19,6 +19,8 @@ public class BookingConfirmationService {
   public Result(long bookingId,String status,String quoteId,Instant createdAt){this(bookingId,status,quoteId,createdAt,"AUTOMATIC",null);}
  }
  private final JdbcTemplate db;private final ObjectMapper json;private final Environment env;private final BookingQuoteService quotes;private final DynamicPricingEngine pricing;private final CustomerBookingService bookings;private final Validator validator;private final DynamicBookingClock time;private final NonHourlyBookingPlacement nonHourly;private final com.dosth.backend.promotions.OfferRedemption redemption;
+ @org.springframework.beans.factory.annotation.Autowired(required=false)
+ private DirectBookingEligibility directEligibility;
  public BookingConfirmationService(JdbcTemplate db,ObjectMapper json,Environment env,BookingQuoteService quotes,DynamicPricingEngine pricing,CustomerBookingService bookings,Validator validator,DynamicBookingClock time,NonHourlyBookingPlacement nonHourly,com.dosth.backend.promotions.OfferRedemption redemption){this.db=db;this.json=json;this.env=env;this.quotes=quotes;this.pricing=pricing;this.bookings=bookings;this.validator=validator;this.time=time;this.nonHourly=nonHourly;this.redemption=redemption;}
  private ApiException conflict(String code,String message){return new ApiException(HttpStatus.CONFLICT,code,message);}
  @Transactional(isolation=Isolation.READ_COMMITTED) public Result confirm(long customer,Request request){
@@ -34,6 +36,10 @@ public class BookingConfirmationService {
   var initial=db.queryForList("SELECT configuration_id,context_snapshot,pricing_model FROM dynamic_booking_quotes WHERE id=? AND customer_id=?",request.quoteId(),customer);if(initial.isEmpty())throw new ApiException(HttpStatus.NOT_FOUND,"QUOTE_NOT_FOUND","Quote not found");
   try{
    JsonNode context=json.readTree(initial.getFirst().get("context_snapshot").toString()),draft=context.path("bookingDraft");long category=draft.path("categoryId").asLong(),task=draft.path("taskId").asLong();
+   if("DIRECT".equalsIgnoreCase(context.path("assignmentMode").asText("AUTOMATIC"))&&directEligibility!=null
+     &&context.path("selectedHelperId").canConvertToLong()&&context.path("selectedHelperId").isIntegralNumber()){
+    directEligibility.lockHelperBeforeCategoryLocks(context.path("selectedHelperId").asLong());
+   }
    db.queryForList("SELECT id FROM categories WHERE id=? FOR SHARE",category);db.queryForList("SELECT id FROM tasks WHERE id=? AND category_id=? FOR SHARE",task,category);
    Object configurationId=initial.getFirst().get("configuration_id");
    if(configurationId!=null)db.queryForList("SELECT id FROM service_configurations WHERE id=? FOR SHARE",configurationId);
@@ -54,7 +60,9 @@ public class BookingConfirmationService {
    if(quote.pricingModel().equals("HOURLY")){
    var create=new CustomerBookingCreateRequest(category,List.of(task),context.path("addressText").asText(),context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),scheduled==null?null:scheduled.atOffset(ZoneOffset.UTC),draft.path("durationHours").decimalValue(),null);
    if(!validator.validate(create).isEmpty())throw conflict("QUOTE_CONTEXT_UNSUPPORTED","Quote context is incompatible with the existing booking lifecycle");
-   booking=bookings.createBooking(customer,create);
+   booking="DIRECT".equals(quote.assignmentMode())&&"SCHEDULED".equals(quote.bookingMode())
+     ?bookings.createDirectScheduledBooking(customer,create)
+     :bookings.createBooking(customer,create);
    if(context.hasNonNull("offerSnapshot")){
     if(booking.estimateAmount().movePointRight(2).longValueExact()!=expectedPrice.totalMinor())throw conflict("QUOTE_STALE","Booking price changed; request a fresh quote");
     db.update("UPDATE bookings SET estimate_amount=? WHERE id=?",java.math.BigDecimal.valueOf(quote.breakdown().totalMinor(),2),booking.id());booking=bookings.getBookingDetails(customer,booking.id());

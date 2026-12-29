@@ -119,6 +119,17 @@ public class CustomerBookingService {
 
     @Transactional
     public CustomerBookingDetailResponse createBooking(Long customerId, CustomerBookingCreateRequest request) {
+        return createBookingInternal(customerId, request, true, true);
+    }
+
+    /** Creates a direct scheduled booking without pooled capacity admission or premature automatic dispatch. */
+    @Transactional
+    public CustomerBookingDetailResponse createDirectScheduledBooking(Long customerId, CustomerBookingCreateRequest request) {
+        return createBookingInternal(customerId, request, false, false);
+    }
+
+    private CustomerBookingDetailResponse createBookingInternal(Long customerId, CustomerBookingCreateRequest request,
+            boolean admitScheduledCapacity, boolean enqueueAutomaticDispatch) {
         validateActiveCustomer(customerId);
 
         if (request.categoryId() == null) {
@@ -176,12 +187,14 @@ public class CustomerBookingService {
                 request.taskIds()
         );
 
-        if ("SCHEDULED".equals(bookingType) && scheduledCapacity != null) {
+        if (admitScheduledCapacity && "SCHEDULED".equals(bookingType) && scheduledCapacity != null) {
             scheduledCapacity.admit(bookingId, clock.instant());
         }
 
         // request() joins this transaction; the broker sees only committed durable intent.
-        if(dispatch!=null&&(automaticDispatch||("SCHEDULED".equals(bookingType)&&scheduledCapacity!=null)))dispatch.request(bookingId);
+        if (enqueueAutomaticDispatch && dispatch != null && (automaticDispatch || ("SCHEDULED".equals(bookingType) && scheduledCapacity != null))) {
+            dispatch.request(bookingId);
+        }
         return bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BOOKING_FAILED", "Failed to retrieve created booking"));
     }
