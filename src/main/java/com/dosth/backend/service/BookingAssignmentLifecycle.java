@@ -128,7 +128,7 @@ public class BookingAssignmentLifecycle {
     }
     private CancellationResult reassign(Booking b,long helper,int generation,String reason,String kind,Instant now){
         boolean direct=Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM bookings WHERE id=? AND assignment_mode='DIRECT')",Boolean.class,b.id()));
-        if(!direct&&scheduledPolicy!=null&&scheduledPolicy.enabled()&&b.scheduledAt()!=null&&b.scheduledAt().isAfter(now)&&scheduledReplacement!=null){
+        if(scheduledPolicy!=null&&scheduledPolicy.enabled()&&b.scheduledAt()!=null&&scheduledReplacement!=null){
             scheduledReplacement.replaceCurrent(b.id(),generation,reason,helper);
             return result(bookings.find(b.id(),false),BigDecimal.ZERO,"HELPER_CANCELLED");
         }

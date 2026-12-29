@@ -37,7 +37,18 @@ public final class HelperWorkflowDtos {
             String category,BigDecimal estimatedHours,BigDecimal estimateAmount,Double latitude,Double longitude,
             String bookingType,Instant scheduledAt,List<com.dosth.backend.service.HelperBookingReadSupport.Task> tasks,
             com.dosth.backend.service.HelperBookingReadSupport.PricePreview pricePreview,
-            String locationVisibility,Instant serverTime,long expiresInSeconds,boolean futureCommitmentRequired){}
+            String locationVisibility,Instant serverTime,long expiresInSeconds,boolean futureCommitmentRequired,
+            String assignmentMode){
+        public Offer(long id,long bookingId,String status,Instant createdAt,Instant expiresAt,
+                String category,BigDecimal estimatedHours,BigDecimal estimateAmount,Double latitude,Double longitude,
+                String bookingType,Instant scheduledAt,List<com.dosth.backend.service.HelperBookingReadSupport.Task> tasks,
+                com.dosth.backend.service.HelperBookingReadSupport.PricePreview pricePreview,
+                String locationVisibility,Instant serverTime,long expiresInSeconds,boolean futureCommitmentRequired){
+            this(id,bookingId,status,createdAt,expiresAt,category,estimatedHours,estimateAmount,latitude,longitude,
+                    bookingType,scheduledAt,tasks,pricePreview,locationVisibility,serverTime,expiresInSeconds,
+                    futureCommitmentRequired,"AUTOMATIC");
+        }
+    }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Window(@NotNull Instant startsAt,@NotNull Instant endsAt,@NotBlank String zoneId){}
     public record Windows(@NotNull @Size(max=100) List<@Valid Window> windows){}

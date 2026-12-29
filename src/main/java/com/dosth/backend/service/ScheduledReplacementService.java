@@ -20,7 +20,7 @@ import static com.dosth.backend.repository.HelperBookingRepository.at;
 @ConditionalOnProperty(name="scheduled-fulfilment.enabled",havingValue="true")
 public class ScheduledReplacementService {
     public record Result(String status,int assignmentGeneration,Instant nextDiscoveryAt) {}
-    private record Current(long bookingId,long customerId,long helperId,String bookingStatus,int generation,Instant scheduledAt) {}
+    private record Current(long bookingId,long customerId,long helperId,String bookingStatus,int generation,Instant scheduledAt,String assignmentMode) {}
     private record Ineligible(long bookingId,int generation) {}
 
     private final JdbcTemplate jdbc;
@@ -43,16 +43,20 @@ public class ScheduledReplacementService {
     public Result replaceCurrent(long bookingId,int expectedGeneration,String reason,Long actorId) {
         Instant now=clock.instant();
         List<Current> rows=jdbc.query("""
-                SELECT b.id,b.customer_id,b.helper_id,b.status::text,b.assignment_generation,b.scheduled_at
+                SELECT b.id,b.customer_id,b.helper_id,b.status::text,b.assignment_generation,b.scheduled_at,b.assignment_mode::text
                 FROM bookings b JOIN scheduled_fulfilment_assignments a
                   ON a.booking_id=b.id AND a.assignment_generation=b.assignment_generation
                 WHERE b.id=? AND b.booking_type='SCHEDULED' AND b.assignment_generation=?
                   AND b.status IN ('ASSIGNED','EN_ROUTE') FOR UPDATE OF b,a
                 """,(r,n)->new Current(r.getLong(1),r.getLong(2),r.getLong(3),r.getString(4),r.getInt(5),
-                    r.getObject(6,OffsetDateTime.class).toInstant()),bookingId,expectedGeneration);
+                    r.getObject(6,OffsetDateTime.class).toInstant(),r.getString(7)),bookingId,expectedGeneration);
         if(rows.isEmpty())return new Result("STALE_ASSIGNMENT",expectedGeneration,null);
         Current current=rows.getFirst();
-        if(!current.scheduledAt().isAfter(now))return closeAtDeadline(current,expectedGeneration,reason,actorId,now);
+        if("DIRECT".equalsIgnoreCase(current.assignmentMode())) {
+            String assessment=current.scheduledAt().isAfter(now)?"DIRECT_ASSIGNMENT_CLOSED":"SERVICE_START_REACHED";
+            return closeAsNoHelper(current,expectedGeneration,reason,actorId,now,assessment);
+        }
+        if(!current.scheduledAt().isAfter(now))return closeAsNoHelper(current,expectedGeneration,reason,actorId,now,"SERVICE_START_REACHED");
 
         jdbc.update("""
                 INSERT INTO booking_assignment_history(booking_id,assignment_generation,helper_id,assigned_at,status,occupied_start,occupied_end)
@@ -110,7 +114,7 @@ public class ScheduledReplacementService {
         return new Result("SEARCHING",nextGeneration,discovery);
     }
 
-    private Result closeAtDeadline(Current current,int generation,String reason,Long actorId,Instant now) {
+    private Result closeAsNoHelper(Current current,int generation,String reason,Long actorId,Instant now,String readinessAssessment) {
         jdbc.update("""
                 INSERT INTO booking_assignment_history(booking_id,assignment_generation,helper_id,assigned_at,status,occupied_start,occupied_end)
                 SELECT b.id,b.assignment_generation,b.helper_id,b.assigned_at,'ASSIGNED',r.occupied_start,r.occupied_end
@@ -119,8 +123,8 @@ public class ScheduledReplacementService {
                 WHERE b.id=? AND b.assignment_generation=? ON CONFLICT(booking_id,assignment_generation) DO NOTHING
                 """,current.bookingId(),generation);
         cleanup.apply(current.bookingId(),now);
-        jdbc.update("UPDATE scheduled_fulfilment_assignments SET reconfirmation_status=CASE WHEN reconfirmation_status='PENDING' THEN 'UNAVAILABLE' ELSE reconfirmation_status END,readiness_status='UNAVAILABLE',readiness_assessment='SERVICE_START_REACHED',readiness_checked_at=COALESCE(readiness_checked_at,?),updated_at=? WHERE booking_id=? AND assignment_generation=?",
-                at(now),at(now),current.bookingId(),generation);
+        jdbc.update("UPDATE scheduled_fulfilment_assignments SET reconfirmation_status=CASE WHEN reconfirmation_status='PENDING' THEN 'UNAVAILABLE' ELSE reconfirmation_status END,readiness_status='UNAVAILABLE',readiness_assessment=?,readiness_checked_at=COALESCE(readiness_checked_at,?),updated_at=? WHERE booking_id=? AND assignment_generation=?",
+                readinessAssessment,at(now),at(now),current.bookingId(),generation);
         if(actorId!=null)jdbc.update("INSERT INTO booking_lifecycle_incidents(booking_id,assignment_generation,actor_user_id,incident_type,justification) VALUES (?,?,?,'SCHEDULED_HELPER_CANCELLATION',?) ON CONFLICT DO NOTHING",
                 current.bookingId(),generation,actorId,boundedReason(reason));
         Integer next=jdbc.queryForObject("""
@@ -128,10 +132,10 @@ public class ScheduledReplacementService {
                     search_started_at=NULL,validated_arrived_at=NULL,arrived_generation=NULL,customer_ready_at=NULL,
                     customer_ready_generation=NULL,committed_arrival_eta=NULL,committed_eta_generation=NULL,updated_at=?
                 WHERE id=? AND booking_type='SCHEDULED' AND status IN ('ASSIGNED','EN_ROUTE')
-                  AND assignment_generation=? AND helper_id=? AND scheduled_at<=?
+                  AND assignment_generation=? AND helper_id=?
                 RETURNING assignment_generation
-                """,Integer.class,at(now),current.bookingId(),generation,current.helperId(),at(now));
-        if(next==null)throw new IllegalStateException("Scheduled assignment changed at its terminal deadline");
+                """,Integer.class,at(now),current.bookingId(),generation,current.helperId());
+        if(next==null)throw new IllegalStateException("Scheduled assignment changed during terminal close");
         jdbc.update("UPDATE booking_assignment_history SET status='CANCELLED',ended_at=?,reason=? WHERE booking_id=? AND assignment_generation=? AND status='ASSIGNED'",
                 at(now),boundedReason(reason),current.bookingId(),generation);
         jdbc.update("INSERT INTO booking_events(booking_id,event_type,occurred_at,assignment_generation) VALUES (?,'booking.no_helper',?,?)",
@@ -139,8 +143,8 @@ public class ScheduledReplacementService {
         jdbc.update("UPDATE scheduled_capacity_holds SET status='RELEASED',updated_at=? WHERE booking_id=? AND status<>'RELEASED'",at(now),current.bookingId());
         events.emit(current.bookingId(),current.customerId(),"booking.no_helper",now,next);
         if(metrics!=null)metrics.record(ScheduledFulfilmentMetrics.Stage.REPLACEMENT,ScheduledFulfilmentMetrics.Outcome.NO_HELPER);
-        org.slf4j.LoggerFactory.getLogger(getClass()).info("scheduled_replacement_closed booking={} generation={} cause={}",
-                current.bookingId(),next,reasonCode(reason));
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("scheduled_replacement_closed booking={} generation={} mode={} cause={}",
+                current.bookingId(),next,current.assignmentMode(),reasonCode(reason));
         return new Result("NO_HELPER",next,null);
     }
 

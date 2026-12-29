@@ -44,7 +44,9 @@ public class HelperOutboxWorker {
         var candidates=jdbc.queryForList("SELECT aggregate_id,coalesce((payload->>'recipient_user_id')::bigint,0) AS recipient FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED') AND available_at<=now()",id);
         if(candidates.isEmpty())return;
         var candidate=candidates.getFirst();
-        audience.lockDelivery(((Number)candidate.get("recipient")).longValue(),((Number)candidate.get("aggregate_id")).longValue());
+        long candidateRecipient=((Number)candidate.get("recipient")).longValue();
+        // Acquire actor-before-booking locks only for user-targeted deliveries; workflow commands manage canonical helper->booking lock order.
+        if(candidateRecipient>0)audience.lockDelivery(candidateRecipient,((Number)candidate.get("aggregate_id")).longValue());
         var rows=jdbc.queryForList("SELECT aggregate_id,event_type,payload::text,created_at FROM outbox WHERE id=? AND aggregate_type='HELPER_MOBILE' AND helper_consumed_at IS NULL AND status IN ('PENDING','PUBLISHED') AND available_at<=now() FOR UPDATE",id);
         if(rows.isEmpty())return;var row=rows.getFirst();long booking=((Number)row.get("aggregate_id")).longValue();String type=(String)row.get("event_type");
         int generation;

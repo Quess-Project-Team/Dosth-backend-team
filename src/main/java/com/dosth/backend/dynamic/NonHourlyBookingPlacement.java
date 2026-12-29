@@ -38,7 +38,7 @@ public class NonHourlyBookingPlacement {
   var scheduled=context.path("scheduledAt").isTextual()?Instant.parse(context.path("scheduledAt").asText()).atOffset(ZoneOffset.UTC):null;
   if(scheduled!=null&&!scheduled.isAfter(OffsetDateTime.now()))throw new ApiException(HttpStatus.CONFLICT,"QUOTE_STALE","Scheduled time is no longer in the future");
   long id=bookings.insertBooking(customer,quote.categoryId(),quote.bookingMode(),context.path("addressText").asText().trim(),context.path("latitude").decimalValue(),context.path("longitude").decimalValue(),scheduled,duration.decimalValue(),rate.hourlyRate(),rate.minimumHours(),rate.commissionPercent(),BigDecimal.valueOf(quote.breakdown().totalMinor(),2),List.of(quote.taskId()));
-  if(env.getProperty("helper.workflows.automatic-dispatch",Boolean.class,false)){var service=dispatch.getIfAvailable();if(service!=null)service.request(id);}
+  if(!"DIRECT".equals(quote.assignmentMode())&&env.getProperty("helper.workflows.automatic-dispatch",Boolean.class,false)){var service=dispatch.getIfAvailable();if(service!=null)service.request(id);}
   return bookings.findById(id).orElseThrow();
  }
 }
