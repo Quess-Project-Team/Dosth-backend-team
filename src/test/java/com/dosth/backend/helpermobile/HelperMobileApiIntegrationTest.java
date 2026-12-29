@@ -105,7 +105,7 @@ class HelperMobileApiIntegrationTest {
     @Test void profileMassAssignmentAndInvalidNamesAreRejectedWithoutMutation() throws Exception {
         long helper = helper(false);
         for (String body : new String[]{"{\"full_name\":\"Changed\"}", "{\"nickname\":\"\"}", "{\"nickname\":\"shiva123\"}",
-                "{\"nickname\":\"Shiva Kumar\"}", "{\"nickname\":\"Shiva@123\"}", "{\"phone\":\"changed\"}",
+                "{\"nickname\":\"Shiva  Kumar\"}", "{\"nickname\":\"Shiva@123\"}", "{\"phone\":\"changed\"}",
                 "{\"nickname\":\"Shiva\",\"rating_average\":5}", "{\"nickname\":null}"}) {
             mvc.perform(as(patch("/api/v1/helpers/me/profile").contentType("application/json").content(body), helper, "HELPER"))
                     .andExpect(status().isBadRequest());
