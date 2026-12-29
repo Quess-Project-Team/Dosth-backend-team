@@ -58,6 +58,27 @@ public class HelperManagementService {
         managementRepository.recordAudit(adminId, "HELPER_DEACTIVATED", helperId);
     }
 
+    @Transactional
+    public HelperDirectoryItemResponse reactivateHelper(Long helperId, String adminSubject) {
+        Long adminId = requireActiveAdmin(adminSubject);
+        HelperManagementRepository.LockedHelper current = managementRepository.lockHelper(helperId)
+                .orElseThrow(this::helperNotFound);
+        if (!"APPROVED".equals(current.approvalStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only approved helpers can be reactivated");
+        }
+        if ("ACTIVE".equals(current.accountStatus())) {
+            return directoryService.getHelper(helperId);
+        }
+        if (!"DEACTIVATED".equals(current.accountStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only deactivated helpers can be reactivated");
+        }
+        managementRepository.reactivateAccount(helperId, OffsetDateTime.now(ZoneOffset.UTC));
+        managementRepository.recordAudit(adminId, "HELPER_REACTIVATED", helperId);
+        return directoryService.getHelper(helperId);
+    }
+
     /** Recheck the database account before exposing or changing protected Helper data. */
     @Transactional(readOnly = true)
     public Long requireActiveAdmin(String subject) {

@@ -17,14 +17,15 @@ public class HelperManagementRepository {
 
     public Optional<LockedHelper> lockHelper(Long id) {
         return jdbcTemplate.query("""
-                SELECT h.full_name, h.photo_object_key, u.status::text
+                SELECT h.full_name, h.photo_object_key, u.status::text, h.approval_status::text
                 FROM helper_profiles h
                 JOIN users u ON u.id = h.user_id
                 WHERE h.user_id = ? AND u.role = 'HELPER'
                 FOR UPDATE OF h, u
                 """, resultSet -> resultSet.next()
                         ? Optional.of(new LockedHelper(resultSet.getString(1),
-                                resultSet.getString(2), resultSet.getString(3)))
+                                resultSet.getString(2), resultSet.getString(3),
+                                resultSet.getString(4)))
                         : Optional.empty(), id);
     }
 
@@ -53,6 +54,13 @@ public class HelperManagementRepository {
                 """, updatedAt, helperId);
     }
 
+    public void reactivateAccount(Long helperId, OffsetDateTime updatedAt) {
+        jdbcTemplate.update("""
+                UPDATE users SET status = 'ACTIVE', updated_at = ?
+                WHERE id = ?
+                """, updatedAt, helperId);
+    }
+
     public void recordAudit(Long actorUserId, String action, Long helperId) {
         jdbcTemplate.update("""
                 INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id)
@@ -60,6 +68,10 @@ public class HelperManagementRepository {
                 """, actorUserId, action, helperId);
     }
 
-    public record LockedHelper(String fullName, String photoObjectKey, String accountStatus) {
+    public record LockedHelper(String fullName, String photoObjectKey, String accountStatus,
+            String approvalStatus) {
+        public LockedHelper(String fullName, String photoObjectKey, String accountStatus) {
+            this(fullName, photoObjectKey, accountStatus, null);
+        }
     }
 }
