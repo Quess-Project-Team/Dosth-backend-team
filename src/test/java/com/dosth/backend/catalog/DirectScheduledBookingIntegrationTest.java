@@ -12,6 +12,7 @@ import com.dosth.backend.admin.AdminTestSupport;
 import com.dosth.backend.common.exception.ApiException;
 import com.dosth.backend.config.ScheduledFulfilmentProperties;
 import com.dosth.backend.dto.CustomerMobileDtos.BookingCancellationRequest;
+import com.dosth.backend.dto.CustomerMobileDtos.CustomerBookingCreateRequest;
 import com.dosth.backend.dto.HelperMobileDtos.LocationRequest;
 import com.dosth.backend.dynamic.BookingConfirmationService;
 import com.dosth.backend.dynamic.BookingQuoteService;
@@ -19,6 +20,7 @@ import com.dosth.backend.dynamic.ServiceConfigurationManagement;
 import com.dosth.backend.entity.KycDocumentType;
 import com.dosth.backend.service.CustomerBookingService;
 import com.dosth.backend.service.HelperDispatchService;
+import com.dosth.backend.service.HelperFanoutService;
 import com.dosth.backend.service.HelperJobService;
 import com.dosth.backend.service.HelperMobilePresenceStore;
 import com.dosth.backend.service.HelperOutboxWorker;
@@ -62,6 +64,7 @@ import org.springframework.transaction.support.TransactionTemplate;
         "dynamic.booking.confirmation-policy-approved=true",
         "helper.workflows.enabled=true", "helper.workflows.policy-approved=true",
         "helper.workflows.automatic-dispatch=true",
+        "helper.workflows.fanout.enabled=true",
         "helper.workflows.radius-meters=5000", "helper.workflows.batch-size=10",
         "helper.workflows.max-attempts=3", "helper.workflows.radius-expansion=2",
         "helper.workflows.offer-timeout=60s", "helper.workflows.travel-buffer=15m",
@@ -77,6 +80,7 @@ class DirectScheduledBookingIntegrationTest extends CatalogApiTestSupport {
     @Autowired BookingQuoteService quotes;
     @Autowired BookingConfirmationService confirmations;
     @Autowired HelperDispatchService dispatch;
+    @Autowired HelperFanoutService fanout;
     @Autowired HelperJobService helperJobs;
     @Autowired ScheduledReconfirmationService reconfirmation;
     @Autowired ScheduledReplacementService replacement;
@@ -609,6 +613,89 @@ class DirectScheduledBookingIntegrationTest extends CatalogApiTestSupport {
             assertThat(db.queryForObject(
                     "SELECT count(*) FROM helper_booking_reservations WHERE helper_id=? AND released_at IS NULL",
                     Integer.class, selected)).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void directScheduledAndAutomaticInstantAcceptancesCannotCommitConflictingReservations() throws Exception {
+        long[] ids = fallbackService();
+        Instant scheduledAt = Instant.now().plusSeconds(90 * 60L).truncatedTo(ChronoUnit.SECONDS);
+        long selected = createHelper(ids[0], true, 20.000, 85.000, 5000,
+                Instant.now().minusSeconds(3600), null);
+        Instant locationTime = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        presence.online(selected, locationTime);
+        presence.location(selected, new LocationRequest(20.000, 85.000, 5d, locationTime), locationTime);
+        db.update("""
+                INSERT INTO helper_locations(helper_id,location,updated_at)
+                VALUES (?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?)
+                ON CONFLICT(helper_id) DO UPDATE SET location=EXCLUDED.location,updated_at=EXCLUDED.updated_at
+                """, selected, 85.000, 20.000, locationTime.atOffset(ZoneOffset.UTC));
+
+        long automaticCustomer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+        var automatic = customerBookings.createBooking(automaticCustomer, new CustomerBookingCreateRequest(
+                ids[0], List.of(ids[1]), "Automatic instant conflict", new BigDecimal("20.000"),
+                new BigDecimal("85.000"), null, new BigDecimal("2.0"), null));
+
+        dispatch.dispatch(automatic.id());
+        int fanoutPages = 0;
+        while (fanout.preparing(automatic.id())) {
+            fanout.page(automatic.id());
+            assertThat(++fanoutPages).as("automatic dispatch fanout page count").isLessThan(100);
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='PENDING'",
+                Integer.class, automatic.id(), selected)).isEqualTo(1);
+
+        // Publish the overlapping future commitment after instant discovery has offered the helper.
+        long directCustomer = AdminTestSupport.createCustomerUser(db, "ACTIVE");
+        var quote = createDirectScheduledQuote(directCustomer, ids[0], ids[1], selected, scheduledAt);
+        var direct = confirmations.confirm(directCustomer, new BookingConfirmationService.Request(
+                UUID.fromString(quote.quoteId()), "direct-auto-race-" + UUID.randomUUID()));
+        dispatch.dispatch(direct.bookingId());
+        assertThat(db.queryForObject("SELECT count(*) FROM helper_job_offers WHERE booking_id=? AND helper_id=? AND status='PENDING'",
+                Integer.class, direct.bookingId(), selected)).isEqualTo(1);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<String>> futures = new ArrayList<>();
+            for (long bookingId : List.of(direct.bookingId(), automatic.id())) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await(10, TimeUnit.SECONDS);
+                    try {
+                        dispatch.accept(helperAuth(selected), bookingId);
+                        return "ACCEPTED";
+                    } catch (ApiException conflict) {
+                        return conflict.getCode();
+                    }
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            List<String> outcomes = new ArrayList<>();
+            for (Future<String> future : futures) outcomes.add(future.get(20, TimeUnit.SECONDS));
+            assertThat(outcomes.stream().filter("ACCEPTED"::equals).count()).isEqualTo(1);
+            String conflict = outcomes.stream().filter(result -> !"ACCEPTED".equals(result)).findFirst().orElseThrow();
+            assertThat(conflict).isIn("SCHEDULE_CONFLICT", "HELPER_UNAVAILABLE");
+            assertThat(db.queryForObject("""
+                    SELECT count(*) FROM helper_booking_reservations
+                    WHERE helper_id=? AND released_at IS NULL AND booking_id IN (?,?)
+                    """, Integer.class, selected, direct.bookingId(), automatic.id())).isEqualTo(1);
+            assertThat(db.queryForObject("""
+                    SELECT count(*) FROM bookings WHERE helper_id=? AND status IN ('ASSIGNED','EN_ROUTE','STARTED')
+                      AND id IN (?,?)
+                    """, Integer.class, selected, direct.bookingId(), automatic.id())).isEqualTo(1);
+            assertThat(db.queryForObject("""
+                    SELECT count(*) FROM helper_booking_reservations a JOIN helper_booking_reservations b
+                      ON a.helper_id=b.helper_id AND a.booking_id<b.booking_id
+                     AND a.released_at IS NULL AND b.released_at IS NULL
+                     AND tstzrange(a.occupied_start,a.occupied_end,'[)') && tstzrange(b.occupied_start,b.occupied_end,'[)')
+                    WHERE a.helper_id=? AND a.booking_id IN (?,?) AND b.booking_id IN (?,?)
+                    """, Integer.class, selected, direct.bookingId(), automatic.id(), direct.bookingId(), automatic.id()))
+                    .isZero();
         } finally {
             pool.shutdownNow();
             pool.awaitTermination(10, TimeUnit.SECONDS);

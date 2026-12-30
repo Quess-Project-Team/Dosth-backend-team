@@ -16,12 +16,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
 @Transactional
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL", matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL", matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class CustomerBookingTrackingIntegrationTest {
     private static final String SCHEMA="tracking_"+UUID.randomUUID().toString().replace("-", "");
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r) {
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"))
             throw new IllegalStateException("Dedicated test database required");
         r.add("spring.datasource.url",()->url+"?currentSchema="+SCHEMA+",public");
         r.add("spring.flyway.schemas",()->SCHEMA);

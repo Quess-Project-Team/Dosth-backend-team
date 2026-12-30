@@ -30,11 +30,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Committed HTTP/service transactions against synthetic fixtures only; never joins an outer test transaction. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class AdminCustomerFunctionalRetestIntegrationTest {
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry registry){
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"))
             throw new IllegalStateException("A dedicated Helper test database is required");
         registry.add("spring.datasource.url",()->url);
     }

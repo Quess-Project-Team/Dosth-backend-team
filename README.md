@@ -134,6 +134,23 @@ Management console: <http://localhost:15672>. For the local development login, c
 
 The full integration suite requires a dedicated, explicitly provisioned `dosth_helper_mobile_test_*` PostgreSQL database and reserved Redis logical database 15. Do not point it at the main local database or shared services. Use the guarded `scripts/test-helper-mobile.ps1` runner only after that isolated test environment has been approved and provisioned. GitHub Actions provisions isolated resources for CI. Do not use `-DskipTests` when checking whether a branch is ready for review.
 
+Scheduled capacity keeps the existing safety-buffer calculation for helper pools of two or more. When exactly one eligible helper exists and the configured safety buffer is below 100%, capacity may admit one unit and fulfilment confidence remains `LOW`. No replacement helper is guaranteed if that sole helper becomes unavailable before the booking.
+
+For separately isolated local containers, the runner accepts non-default loopback ports and verifies each named container's `com.dosth.test.isolation` label and published port before testing. It checks the requested PostgreSQL database and public schema, PostGIS availability, and that Redis DB 15 is empty; it does not create or clean containers, databases, or volumes. Supply `SPRING_DATASOURCE_PASSWORD`, `SPRING_RABBITMQ_USERNAME`, and `SPRING_RABBITMQ_PASSWORD` through the calling PowerShell process with test-only credentials. Example:
+
+```powershell
+.\scripts\test-helper-mobile.ps1 `
+  -TestDatabaseUrl 'jdbc:postgresql://127.0.0.1:25432/dosth_helper_mobile_test_scheduled_capacity' `
+  -TestDatabaseUsername 'dosth_test' `
+  -PostgresContainerName 'dosth_scheduled_capacity_test_pg_20261230' `
+  -RedisContainerName 'dosth_scheduled_capacity_test_redis_20261230' `
+  -RabbitMqContainerName 'dosth_scheduled_capacity_test_rabbit_20261230' `
+  -TestIsolationLabel 'dosth-scheduled-capacity-20261230' `
+  -RedisPort 26379 -RabbitMqPort 25672 -Verify
+```
+
+On Windows, if `mvnw.cmd` cannot start, pass the full path to an installed Maven `mvn.cmd` with `-MavenExecutable`.
+
 ## 7. Run Spring Boot directly on Windows (advanced)
 
 The portable setup is designed for the Docker API. It keeps durable local credentials in ignored `.env` and injects them only during the guarded Compose operation; it does not export those credentials for a separately launched JVM. Running Spring Boot directly therefore needs a separately approved local secret-injection method and is outside the quick-start path. Keep Docker as the API runtime for the workflow documented here.

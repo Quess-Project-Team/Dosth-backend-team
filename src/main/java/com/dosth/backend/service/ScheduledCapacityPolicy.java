@@ -2,7 +2,7 @@ package com.dosth.backend.service;
 
 import java.math.BigDecimal;
 
-/** Discrete capacity math that preserves the configured reserve in whole-helper units. */
+/** Discrete capacity math with an explicit exception for one-helper low-supply pools. */
 public final class ScheduledCapacityPolicy {
     private ScheduledCapacityPolicy() {}
 
@@ -11,6 +11,9 @@ public final class ScheduledCapacityPolicy {
                 || safetyBuffer.compareTo(BigDecimal.ONE) > 0) {
             throw new IllegalArgumentException("Invalid scheduled capacity inputs");
         }
+        // A fractional reserve cannot be represented for a one-helper pool without
+        // making that helper unusable. Permit one unit unless policy reserves 100%.
+        if (eligibleHelpers == 1 && safetyBuffer.compareTo(BigDecimal.ONE) < 0) return 1;
         return BigDecimal.valueOf(eligibleHelpers)
                 .multiply(BigDecimal.ONE.subtract(safetyBuffer))
                 .setScale(0, java.math.RoundingMode.FLOOR)

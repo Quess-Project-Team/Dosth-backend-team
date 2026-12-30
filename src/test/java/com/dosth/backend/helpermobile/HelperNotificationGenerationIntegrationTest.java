@@ -14,7 +14,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 /** Current-schema generation checks complement the unchanged legacy V1-V8 broker/WebSocket coverage. */
 @org.springframework.boot.test.context.SpringBootTest
 @org.springframework.test.annotation.DirtiesContext(classMode=org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
-@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class HelperNotificationGenerationIntegrationTest {
     @DynamicPropertySource static void lifecyclePolicy(DynamicPropertyRegistry r){
         HelperWorkflowTestMigrations.configureCurrent(r,HelperWorkflowTestMigrations.SCHEMA+"_ng");

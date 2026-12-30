@@ -17,7 +17,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest
-@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class BookingLifecycleMigrationUpgradeTest {
     @org.springframework.test.context.DynamicPropertySource
     static void isolated(org.springframework.test.context.DynamicPropertyRegistry registry) {
@@ -27,7 +27,7 @@ class BookingLifecycleMigrationUpgradeTest {
     @Autowired Environment environment;
     @Test void upgradesExistingV12RowsThroughEachLifecycleMigrationWithoutChangingAppliedChecksums(){
         String original=environment.getProperty("spring.datasource.url");
-        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+.*");
+        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+.*");
         String schema="booking_upgrade_"+UUID.randomUUID().toString().replace("-","");
         String url=original.contains("currentSchema=")?original.replaceAll("currentSchema=[^&]+","currentSchema="+schema+",public")
                 :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";
@@ -61,7 +61,7 @@ class BookingLifecycleMigrationUpgradeTest {
     }
     @Test void initializesFreshSchemaAndValidatesWithoutRepair() throws Exception {
         String original=environment.getRequiredProperty("spring.datasource.url");
-        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+.*");
+        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+.*");
         String schema="booking_fresh_"+UUID.randomUUID().toString().replace("-","");
         String url=original.contains("currentSchema=")?original.replaceAll("currentSchema=[^&]+","currentSchema="+schema+",public")
                 :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";

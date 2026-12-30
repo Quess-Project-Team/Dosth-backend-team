@@ -25,12 +25,12 @@ import static org.mockito.ArgumentMatchers.*;
 
 /** Actual transaction proxies, PostgreSQL/PostGIS and dedicated Redis; provider always mocked. */
 @SpringBootTest
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class BookingMapsIntegrationTest {
     static final String SCHEMA="maps_"+UUID.randomUUID().toString().replace("-","");
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))throw new IllegalStateException("Dedicated test database required");
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"))throw new IllegalStateException("Dedicated test database required");
         r.add("spring.datasource.url",()->url+"?currentSchema="+SCHEMA+",public");r.add("spring.flyway.schemas",()->SCHEMA);r.add("spring.flyway.default-schema",()->SCHEMA);
         r.add("spring.flyway.init-sqls",()->List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));
         r.add("spring.data.redis.database",()->15);r.add("helper.mobile.redis-key-prefix",()->"dosth:helper-mobile:test:"+SCHEMA+":");

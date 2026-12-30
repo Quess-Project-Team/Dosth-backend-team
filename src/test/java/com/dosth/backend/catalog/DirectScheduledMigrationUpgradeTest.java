@@ -17,7 +17,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 @SpringBootTest
-@EnabledIfEnvironmentVariable(named = "DOSTH_HELPER_MOBILE_TEST_URL", matches = "jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named = "DOSTH_HELPER_MOBILE_TEST_URL", matches = "jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class DirectScheduledMigrationUpgradeTest {
     @Autowired
     Environment environment;
@@ -25,7 +25,7 @@ class DirectScheduledMigrationUpgradeTest {
     @DynamicPropertySource
     static void isolated(DynamicPropertyRegistry registry) {
         String url = System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")) {
+        if (url == null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")) {
             throw new IllegalStateException("Dedicated test database required");
         }
         String contextSchema = "direct_sched_ctx_" + UUID.randomUUID().toString().replace("-", "");

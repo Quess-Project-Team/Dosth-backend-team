@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest
 @DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class HelperFanoutIntegrationTest {
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){
         HelperWorkflowTestMigrations.configureCurrent(r,HelperWorkflowTestMigrations.SCHEMA+"_fanout");
