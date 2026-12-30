@@ -21,12 +21,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL", matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL", matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class CatalogSchemaMigrationTest {
     @Autowired Environment environment;
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry registry) {
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"))
             throw new IllegalStateException("Dedicated catalog test database required");
         String contextSchema="catalog_context_"+UUID.randomUUID().toString().replace("-", "");
         registry.add("spring.datasource.url",()->url+"?currentSchema="+contextSchema+",public");
@@ -38,7 +38,7 @@ class CatalogSchemaMigrationTest {
     private String schema() { return "catalog_schema_" + UUID.randomUUID().toString().replace("-", ""); }
     private DriverManagerDataSource data(String schema) {
         String original=environment.getRequiredProperty("spring.datasource.url");
-        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+(?:\\?.*)?");
+        assertThat(original).matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+(?:\\?.*)?");
         String url=original.contains("currentSchema=")?original.replaceAll("currentSchema=[^&]+","currentSchema="+schema+",public")
                 :original+(original.contains("?")?"&":"?")+"currentSchema="+schema+",public";
         return new DriverManagerDataSource(url,environment.getRequiredProperty("spring.datasource.username"),

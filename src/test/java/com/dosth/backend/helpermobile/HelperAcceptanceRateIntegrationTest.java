@@ -45,7 +45,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SpringBootTest
 @EnabledIfEnvironmentVariable(
         named = "DOSTH_HELPER_MOBILE_TEST_URL",
-        matches = "jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"
+        matches = "jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"
 )
 class HelperAcceptanceRateIntegrationTest {
 

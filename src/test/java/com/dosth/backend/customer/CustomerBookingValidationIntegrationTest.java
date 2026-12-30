@@ -21,12 +21,12 @@ import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest
 @Transactional
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class CustomerBookingValidationIntegrationTest {
     private static final String SCHEMA="booking_validation_"+UUID.randomUUID().toString().replace("-", "");
     @DynamicPropertySource static void isolated(DynamicPropertyRegistry r){
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))throw new IllegalStateException("Dedicated database required");
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"))throw new IllegalStateException("Dedicated database required");
         r.add("spring.datasource.url",()->url+"?currentSchema="+SCHEMA+",public");
         r.add("spring.flyway.schemas",()->SCHEMA);r.add("spring.flyway.default-schema",()->SCHEMA);
         r.add("spring.flyway.init-sqls",()->List.of("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public"));

@@ -6,11 +6,18 @@ import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
 class ScheduledCapacityPolicyTest {
-    @Test void reservesWholeHelperUnitsAfterConfiguredBuffer() {
+    @Test void reservesOneHelperWhenLowSupplyCannotRepresentTheConfiguredFractionalBuffer() {
         assertThat(ScheduledCapacityPolicy.reservableHelpers(0, new BigDecimal("0.20"))).isZero();
-        assertThat(ScheduledCapacityPolicy.reservableHelpers(1, new BigDecimal("0.20"))).isZero();
+        assertThat(ScheduledCapacityPolicy.reservableHelpers(1, new BigDecimal("0.20"))).isEqualTo(1);
+        assertThat(ScheduledCapacityPolicy.reservableHelpers(1, BigDecimal.ZERO)).isEqualTo(1);
+        assertThat(ScheduledCapacityPolicy.reservableHelpers(1, BigDecimal.ONE)).isZero();
+    }
+
+    @Test void preservesTheExistingBufferCalculationForPoolsOfTwoOrMore() {
+        assertThat(ScheduledCapacityPolicy.reservableHelpers(2, new BigDecimal("0.20"))).isEqualTo(1);
         assertThat(ScheduledCapacityPolicy.reservableHelpers(5, new BigDecimal("0.20"))).isEqualTo(4);
         assertThat(ScheduledCapacityPolicy.reservableHelpers(10, new BigDecimal("0.20"))).isEqualTo(8);
+        assertThat(ScheduledCapacityPolicy.reservableHelpers(2, BigDecimal.ONE)).isZero();
     }
 
     @Test void labelsLowSupplyWithoutClaimingHistoricalConfidence() {
@@ -23,6 +30,10 @@ class ScheduledCapacityPolicyTest {
         assertThatThrownBy(() -> ScheduledCapacityPolicy.reservableHelpers(-1, BigDecimal.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ScheduledCapacityPolicy.reservableHelpers(1, new BigDecimal("1.1")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ScheduledCapacityPolicy.reservableHelpers(1, new BigDecimal("-0.1")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ScheduledCapacityPolicy.reservableHelpers(1, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

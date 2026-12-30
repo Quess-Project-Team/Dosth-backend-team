@@ -17,7 +17,7 @@ final class HelperWorkflowTestMigrations {
 
     private static String testUrl(){
         String url=System.getenv("DOSTH_HELPER_MOBILE_TEST_URL");
-        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+"))
+        if(url==null||!url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+"))
             throw new IllegalStateException("Dedicated test database required");
         return url;
     }

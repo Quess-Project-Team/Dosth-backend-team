@@ -19,6 +19,12 @@ Flyway migrations V30 through V34 must be applied. Startup fails closed if the w
 
 The configurable defaults are 60 minutes minimum advance time, a seven day horizon, 20% capacity buffer, ten minute capacity hold and offer expiry, 15 minute advance discovery, 60 second catch-up and replacement discovery, 60 minute reminder, 15 minute reconfirmation response window, and readiness verification 30 minutes before service. The initial ranking weights are availability confidence 40%, verified customer ratings 30%, and acceptance reliability 30%.
 
+## Scheduled capacity and confidence
+
+For pools with two or more eligible helpers, reservable capacity keeps the existing whole-helper calculation: `floor(eligible helpers × (1 − capacity buffer))`. When exactly one helper is eligible and the configured buffer is below 100%, capacity admits one reservable unit; a 100% buffer still admits none. A one-helper estimate remains `LOW` confidence.
+
+The one-helper exception only allows a booking demand to enter the normal guarded commitment flow. It does not provide a backup: if the sole eligible helper later becomes unavailable, a replacement helper may not be available. Eligibility checks, transactional capacity holds, durable helper reservations, and overlap protection continue to apply.
+
 ## Customer progress
 
 `GET /api/v1/bookings/{id}/scheduled-fulfilment` returns durable SSFE state for an owned scheduled booking:

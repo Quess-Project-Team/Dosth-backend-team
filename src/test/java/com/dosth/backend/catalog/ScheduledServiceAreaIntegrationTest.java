@@ -30,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "helper.messaging.enabled=true","spring.rabbitmq.listener.simple.auto-startup=false",
         "scheduled-fulfilment.enabled=true","scheduled-fulfilment.policy-approved=true"
 })
-@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:5432/dosth_helper_mobile_test_[a-z0-9_]+")
+@EnabledIfEnvironmentVariable(named="DOSTH_HELPER_MOBILE_TEST_URL",matches="jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/dosth_helper_mobile_test_[a-z0-9_]+")
 class ScheduledServiceAreaIntegrationTest extends CatalogApiTestSupport {
     @Autowired ScheduledServiceAreaService areas;
 
