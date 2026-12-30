@@ -11,7 +11,11 @@ final class HelperWorkflowTestMigrations {
 
     /** Uses the canonical migration classpath for tests that exercise current application behavior. */
     static void configureCurrent(DynamicPropertyRegistry registry,String schema){
-        try{register(registry,testUrl(),schema,"classpath:db/migration");}
+        configureCurrent(registry,schema,Path.of("target",schema,"storage"));
+    }
+
+    static void configureCurrent(DynamicPropertyRegistry registry,String schema,Path storageRoot){
+        try{register(registry,testUrl(),schema,"classpath:db/migration",storageRoot);}
         catch(Exception e){throw new IllegalStateException("Cannot configure current isolated migration sequence",e);}
     }
 
@@ -22,7 +26,7 @@ final class HelperWorkflowTestMigrations {
         return url;
     }
 
-    private static void register(DynamicPropertyRegistry registry,String url,String schema,String locations){
+    private static void register(DynamicPropertyRegistry registry,String url,String schema,String locations,Path storageRoot){
         registry.add("spring.datasource.url",()->url+"?currentSchema="+schema+",public");
         registry.add("spring.flyway.schemas",()->schema);
         registry.add("spring.flyway.default-schema",()->schema);
@@ -30,7 +34,7 @@ final class HelperWorkflowTestMigrations {
         registry.add("spring.flyway.locations",()->locations);
         registry.add("spring.data.redis.database",()->15);
         registry.add("helper.mobile.redis-key-prefix",()->"dosth:helper-mobile:test:"+schema+":");
-        registry.add("kyc.storage.root",()->Path.of("target",schema,"storage").toAbsolutePath().toString());
+        registry.add("kyc.storage.root",()->storageRoot.toAbsolutePath().toString());
         registry.add("profile.storage.root",()->Path.of("target",schema,"profile-pictures").toAbsolutePath().toString());
         registry.add("helper.workflows.enabled",()->true);
         registry.add("helper.workflows.policy-approved",()->true);
