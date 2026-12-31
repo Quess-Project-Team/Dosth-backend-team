@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$ProjectName)
+param([string]$ProjectName, [switch]$BookingDev)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dev-common.ps1')
@@ -21,6 +21,9 @@ if (-not [string]::IsNullOrWhiteSpace($lanAddress)) {
     $composeArgs += @('-f', (Join-Path $repoRoot 'compose.lan.yml'))
 }
 
+if ($BookingDev) {
+    $composeArgs += @('-f', (Join-Path $repoRoot 'compose.booking-dev.yml'))
+}
 $credentialEnvironment = Set-DosthComposeEnvironment -Values $values
 Push-Location $repoRoot
 try {
@@ -65,6 +68,35 @@ try {
     }
 
     Write-Host 'Customer-Helper dispatch and lifecycle flags: PASS'
+    if ($BookingDev) {
+        $expectedBookingSettings = [ordered]@{
+            DYNAMIC_BOOKING_QUOTE_POLICY_APPROVED = 'true'
+            DYNAMIC_BOOKING_CONFIRMATION_POLICY_APPROVED = 'true'
+            DYNAMIC_BOOKING_PRICING_APPROVED = 'true'
+            DYNAMIC_BOOKING_SCHEDULING_POLICY_APPROVED = 'true'
+            DYNAMIC_BOOKING_QUOTE_TTL = 'PT10M'
+            DYNAMIC_BOOKING_SCHEDULING_HORIZON = 'P7D'
+            SCHEDULED_FULFILMENT_ENABLED = 'true'
+            SCHEDULED_FULFILMENT_POLICY_APPROVED = 'true'
+            SCHEDULED_FULFILMENT_MINIMUM_ADVANCE_TIME = 'PT60M'
+            SCHEDULED_FULFILMENT_SCHEDULING_HORIZON = 'P7D'
+            SCHEDULED_FULFILMENT_PRE_SERVICE_BUFFER = 'PT30M'
+        }
+
+        foreach ($name in $expectedBookingSettings.Keys) {
+            $actual = Get-DosthInspectedEnvValue `
+                -Container $apiContainer `
+                -VariableName $name
+
+            if ($actual -cne $expectedBookingSettings[$name]) {
+                throw "Booking development configuration mismatch: $name"
+            }
+
+            Write-Host ("Booking configuration PASS: " + $name)
+        }
+
+        Write-Host 'Booking development configuration: PASS'
+    }
 
     if ($lanAddress) {
         try {

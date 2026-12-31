@@ -17,6 +17,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -54,7 +55,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 class HelperMatchingPerformanceIntegrationTest {
     @DynamicPropertySource
     static void isolated(DynamicPropertyRegistry registry) {
-        HelperWorkflowTestMigrations.configureCurrent(registry, HelperWorkflowTestMigrations.SCHEMA + "_perf");
+        String schema = HelperWorkflowTestMigrations.SCHEMA + "_perf";
+        HelperWorkflowTestMigrations.configureCurrent(registry, schema,
+                Path.of(System.getProperty("java.io.tmpdir"), schema, "storage"));
     }
 
     @Autowired private JdbcTemplate jdbc;

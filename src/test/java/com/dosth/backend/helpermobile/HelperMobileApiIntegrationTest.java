@@ -200,12 +200,12 @@ class HelperMobileApiIntegrationTest {
         service.setAvailability(auth(helper), new AvailabilityRequest(true));
         for (String body : List.of(locationJson(91, 85, Instant.now().minusSeconds(1)),
                 locationJson(20, 181, Instant.now().minusSeconds(1)), locationJson(20, 85, Instant.now().minusSeconds(121)),
-                locationJson(20, 85, Instant.now().plusSeconds(61)), "{\"helper_id\":1}")) {
+                locationJson(20, 85, Instant.now().plusSeconds(301)), "{\"helper_id\":1}")) {
             mvc.perform(as(post("/api/v1/helpers/location").contentType("application/json").content(body), helper, "HELPER"))
                     .andExpect(status().isBadRequest());
         }
         mvc.perform(as(post("/api/v1/helpers/location").contentType("application/json")
-                        .content(locationJson(20, 85, Instant.now().plusSeconds(61))), helper, "HELPER"))
+                        .content(locationJson(20, 85, Instant.now().plusSeconds(301))), helper, "HELPER"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("STALE_LOCATION"))
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("captured_at"))

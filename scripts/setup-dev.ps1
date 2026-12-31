@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+    [switch]$BookingDev,
     [switch]$Lan,
     [string]$LanAddress,
     [Alias('SkipMapsPrompt')][switch]$SkipMaps,
@@ -116,6 +117,9 @@ try {
     )
     if (-not [string]::IsNullOrWhiteSpace([string]$values['API_LAN_BIND_ADDRESS'])) {
         $composeArgs += @('-f', (Join-Path $repoRoot 'compose.lan.yml'))
+    }
+    if ($BookingDev) {
+        $composeArgs += @('-f', (Join-Path $repoRoot 'compose.booking-dev.yml'))
     }
     $composeArgs += @('config', '--quiet')
     $null = & docker compose @composeArgs 2>&1
