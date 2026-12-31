@@ -172,3 +172,48 @@ Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\tes
 Run this suite manually. Windows PowerShell 5.1 validation passed; PowerShell 7 validation remains pending. Automated cross-platform CI integration is deferred to a separate PR following team review. Existing backend integration and health smoke tests remain separate and require their usual isolated infrastructure.
 
 The suite also covers startup ownership, legacy adoption, port conflicts, workflow recovery safeguards, API-only dependency checks and JSON-based Maps/workflow validation. It mocks the Git revision and host listener data in the temporary copy. A native fixture barrier records and rejects planned pull/build/start commands, so tests never perform those operations. Use `-Suite Credentials` to run the original 41 credential tests or `-Suite Startup` to run the additional startup and native-argument regressions; omitting `-Suite` runs both.
+
+
+## Booking development and regression testing
+
+Use the explicit -BookingDev option to activate Dynamic Booking and
+Smart Scheduled Booking and Fulfilment for local development.
+
+### Standard startup commands
+
+    .\scripts\setup-dev.ps1 -Lan -BookingDev
+    .\scripts\start-dev.ps1 -Lan -BookingDev -AllowWorkflowRecovery
+    .\scripts\check-dev.ps1 -BookingDev
+
+### API-only refresh
+
+    .\scripts\start-dev.ps1 -Lan -BookingDev -ApiOnly -AllowWorkflowRecovery
+
+Review pending bookings and outbox work before authorizing workflow
+recovery against an existing persistent database.
+
+### Local booking policies
+
+- Dynamic quote policy approved.
+- Dynamic confirmation policy approved.
+- Dynamic pricing policy approved.
+- Dynamic scheduling policy approved.
+- Quote validity: 10 minutes.
+- Scheduling horizon: 7 days.
+- Scheduled Fulfilment enabled and policy approved.
+- Minimum advance booking: 60 minutes.
+- Pre-service availability protection: 30 minutes.
+
+The shared compose.booking-dev.yml override supplies these settings.
+
+Use -BookingDev consistently during subsequent startups and verification.
+Starting without this option may remove the development booking overrides.
+
+Each developer must use their own credentials and Google Maps API key.
+Existing database volumes are preserved by the standard startup scripts.
+
+The booking development override must not be included in production
+deployments. Production approval defaults remain unchanged.
+
+Machine-specific Compose overrides and the generated .env file must
+never be committed.

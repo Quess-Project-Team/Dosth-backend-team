@@ -7,7 +7,8 @@ param(
     [Alias('SkipMapsPrompt')][switch]$SkipMaps,
     [switch]$PromptForMapsKey,
     [switch]$PersistMapsKey,
-    [switch]$ApiOnly
+    [switch]$ApiOnly,
+    [switch]$BookingDev
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,10 @@ $composeArgs = @('--project-name', $projectName, '--env-file', $envPath, '-f', $
 if (-not [string]::IsNullOrWhiteSpace($lanAddressToBind)) {
     $composeArgs += @('-f', $lanComposePath)
 }
+if ($BookingDev) {
+    $composeArgs += @('-f', (Join-Path $repoRoot 'compose.booking-dev.yml'))
+    Write-Host 'Local booking development configuration enabled.'
+}
 $workflowEnabled = [string]$values['HELPER_WORKFLOWS_ENABLED'] -eq 'true' -or
     [string]$values['HELPER_WORKFLOWS_AUTOMATIC_DISPATCH'] -eq 'true' -or
     [string]$values['HELPER_WORKFLOWS_FANOUT_ENABLED'] -eq 'true' -or
@@ -49,7 +54,7 @@ $workflowEnabled = [string]$values['HELPER_WORKFLOWS_ENABLED'] -eq 'true' -or
 $volumeName = $projectName + '_postgres_data'
 $volumeNames = @(Invoke-DosthDockerRead -Arguments @('volume', 'ls', '--format', '{{.Name}}'))
 $existingDatabaseVolume = $volumeNames -contains $volumeName
-if ($existingDatabaseVolume -and $workflowEnabled -and -not $AllowWorkflowRecovery) {
+if ($existingDatabaseVolume -and ($workflowEnabled -or $BookingDev) -and -not $AllowWorkflowRecovery) {
     throw 'This development project already has a PostgreSQL volume. Startup can run booking or outbox recovery. Review its contents, then rerun with -AllowWorkflowRecovery only if that is intended.'
 }
 
@@ -115,7 +120,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Compose startup failed. Containers were left in place for diagnosis; volumes were not removed.' }
     }
 
-    & (Join-Path $PSScriptRoot 'check-dev.ps1') -ProjectName $projectName
+    & (Join-Path $PSScriptRoot 'check-dev.ps1') -ProjectName $projectName -BookingDev:$BookingDev
     if ($LASTEXITCODE -ne 0) { throw 'Startup completed, but one or more development health checks failed.' }
 } finally {
     if ($null -ne $credentialEnvironment) {

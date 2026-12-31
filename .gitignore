@@ -38,3 +38,6 @@ api-build.log
 
 # Private identity documents must never enter Git.
 /uploads/
+/compose.dynamic-local.yaml
+/compose.image-local.yaml
+/compose.runtime-local.yaml
